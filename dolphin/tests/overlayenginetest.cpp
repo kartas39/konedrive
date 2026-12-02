@@ -20,10 +20,10 @@ using namespace testsupport;
 
 namespace
 {
-const QStringList Cloud{QStringLiteral("cloudstatus")};
+const QStringList Cloud{QStringLiteral(":/konedrive/overlays/online-only.svg")};
 const QStringList Syncing{QStringLiteral("state-sync")};
-const QStringList CheckOutline{QStringLiteral("dialog-ok")};
-const QStringList CheckFilled{QStringLiteral("emblem-checked")};
+const QStringList CheckOutline{QStringLiteral(":/konedrive/overlays/locally-available.svg")};
+const QStringList CheckFilled{QStringLiteral(":/konedrive/overlays/kept-on-device.svg")};
 const QStringList Error{QStringLiteral("state-error")};
 
 /// inotify watches this process holds, as the kernel counts them
@@ -268,9 +268,8 @@ private Q_SLOTS:
         QCOMPARE(physicalDirectory(path), expected);
     }
 
-    /// The names handed to Dolphin -- the four emblems and the two menu
-    /// icons -- are real icons of the installed Breeze and Breeze Dark
-    /// themes, not guesses.
+    /// The transfer and error badges and menu icons come from the installed
+    /// Breeze and Breeze Dark themes.
     void iconNamesExistInBreeze_data()
     {
         QTest::addColumn<QString>("theme");
@@ -281,10 +280,9 @@ private Q_SLOTS:
     void iconNamesExistInBreeze()
     {
         QFETCH(QString, theme);
-        QStringList names = overlayNames(Emblem::Cloud) + overlayNames(Emblem::Syncing) + overlayNames(Emblem::CheckOutline) + overlayNames(Emblem::CheckFilled)
-            + overlayNames(Emblem::Error);
+        QStringList names = overlayNames(Emblem::Syncing) + overlayNames(Emblem::Error);
         names << QString::fromLatin1(AlwaysKeepIcon) << QString::fromLatin1(FreeUpSpaceIcon);
-        QCOMPARE(names.size(), 7);
+        QCOMPARE(names.size(), 4);
         // The installed themes (XDG_DATA_DIRS/icons), not the copy of Breeze
         // some KDE libraries compile in under :/icons.
         QIcon::setThemeSearchPaths(QStandardPaths::locateAll(QStandardPaths::GenericDataLocation, QStringLiteral("icons"), QStandardPaths::LocateDirectory));

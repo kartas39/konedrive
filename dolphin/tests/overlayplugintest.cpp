@@ -11,6 +11,8 @@
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QFileInfo>
+#include <QIcon>
+#include <QImage>
 #include <QPluginLoader>
 #include <QSignalSpy>
 #include <QStandardPaths>
@@ -20,10 +22,10 @@ using namespace testsupport;
 
 namespace
 {
-const QStringList Cloud{QStringLiteral("cloudstatus")};
+const QStringList Cloud{QStringLiteral(":/konedrive/overlays/online-only.svg")};
 const QStringList Syncing{QStringLiteral("state-sync")};
-const QStringList CheckOutline{QStringLiteral("dialog-ok")};
-const QStringList CheckFilled{QStringLiteral("emblem-checked")};
+const QStringList CheckOutline{QStringLiteral(":/konedrive/overlays/locally-available.svg")};
+const QStringList CheckFilled{QStringLiteral(":/konedrive/overlays/kept-on-device.svg")};
 const QStringList Error{QStringLiteral("state-error")};
 } // namespace
 
@@ -61,6 +63,28 @@ private Q_SLOTS:
         QVERIFY2(ours.isValid(), "kf6/overlayicon does not list the built plugin");
         QCOMPARE(ours.pluginId(), QStringLiteral("konedriveoverlay"));
         QCOMPARE(qobject_cast<KOverlayIconPlugin *>(QPluginLoader(ours.fileName()).instance()), m_plugin);
+    }
+
+    void availabilityBadgesRender_data()
+    {
+        QTest::addColumn<QString>("path");
+        QTest::newRow("online-only") << Cloud.first();
+        QTest::newRow("locally-available") << CheckOutline.first();
+        QTest::newRow("kept-on-device") << CheckFilled.first();
+    }
+
+    /// Load the embedded artwork as Dolphin does for its overlay sizes.
+    void availabilityBadgesRender()
+    {
+        QFETCH(QString, path);
+        const QIcon icon = QIcon::fromTheme(path);
+        for (const int side : {8, 16, 22, 32, 64}) {
+            const QSize size(side, side);
+            const QImage image = icon.pixmap(size).toImage();
+            QCOMPARE(image.size(), size);
+            QCOMPARE(image.pixelColor(0, 0).alpha(), 0);
+            QVERIFY(image.pixelColor(side / 2, side / 2).alpha() >= 224);
+        }
     }
 
     void emblemForEachState_data()

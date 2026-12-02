@@ -1089,6 +1089,12 @@ Each has its file in `crates/konedrived/src/dbus/`.
 - `generated/refusaltexts.h`, `generated/refusaltexts.cpp` — generated from `konedrive-text`,
   not edited: the plugin's sentence for every operation and refusal, and the menu's tooltips.
 
+### `dolphin/icons/`
+
+- `online-only.svg` — a blue cloud for a file available from OneDrive.
+- `locally-available.svg` — a green check in an outlined circle for a downloaded file.
+- `kept-on-device.svg` — a white check in a solid green circle for a pinned file or folder.
+
 ### `dolphin/tests/`
 
 - `CMakeLists.txt` — the tests' build, and their private bus.
