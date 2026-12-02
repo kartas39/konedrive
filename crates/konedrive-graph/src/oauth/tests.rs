@@ -29,6 +29,23 @@ fn authorize_url_carries_all_parameters() {
     assert_eq!(q["code_challenge_method"], "S256");
 }
 
+/// Every audience keeps PKCE and the account picker, and only changes the identity route.
+#[test]
+fn each_audience_uses_its_own_authority() {
+    let pkce = Pkce::from_verifier("verifier".into());
+    for (tenant, name) in [(Tenant::Consumers, "consumers"), (Tenant::Organizations, "organizations"), (Tenant::Common, "common")] {
+        let endpoints = Endpoints::microsoft().with_tenant(tenant);
+        assert_eq!(endpoints.graph, Endpoints::microsoft().graph);
+        let oauth = OAuthClient::new(reqwest::Client::new(), endpoints, "cid".into());
+        let url = oauth.picker_authorize_url("http://localhost:4321", &pkce, "state");
+        assert_eq!(url.path(), format!("/{name}/oauth2/v2.0/authorize"));
+        let query: HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(query["prompt"], "select_account");
+        assert_eq!(query["code_challenge"], pkce.challenge);
+        assert_eq!(query["scope"], SCOPES);
+    }
+}
+
 /// Each mode asks for its own scope; only read-write asks to change files.
 #[test]
 fn each_mode_asks_for_its_own_scope() {
@@ -113,6 +130,33 @@ async fn exchange_code_posts_pkce_verifier_and_parses_tokens() {
     assert_eq!(tokens.access_token, "AT");
     assert_eq!(tokens.expires_in, 3600);
     assert_eq!(tokens.refresh_token.as_deref(), Some("RT"));
+}
+
+/// An organizational sign-in must exchange and renew at the same authority it opened.
+#[tokio::test]
+async fn every_audience_exchanges_and_refreshes_at_its_own_token_endpoint() {
+    let server = MockServer::start().await;
+    for (tenant, name) in [(Tenant::Consumers, "consumers"), (Tenant::Organizations, "organizations"), (Tenant::Common, "common")] {
+        let endpoints = Endpoints {
+            authority: Url::parse(&format!("{}/", server.uri())).unwrap(),
+            graph: Url::parse("https://graph.microsoft.com/v1.0/").unwrap(),
+        }.with_tenant(tenant);
+        let oauth = OAuthClient::new(reqwest::Client::new(), endpoints, "cid".into());
+        for grant in ["authorization_code", "refresh_token"] {
+            Mock::given(method("POST"))
+                .and(path(format!("/{name}/oauth2/v2.0/token")))
+                .and(body_string_contains(format!("grant_type={grant}")))
+                .and(body_string_contains("scope=Files.Read+User.Read+offline_access"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "access_token": "AT", "expires_in": 3600, "refresh_token": "RT"
+                })))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        assert_eq!(oauth.exchange_code("code", "verifier", "http://localhost:1").await.unwrap().access_token, "AT");
+        assert_eq!(oauth.refresh("RT").await.unwrap().refresh_token.as_deref(), Some("RT"));
+    }
 }
 
 #[tokio::test]

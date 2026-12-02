@@ -417,7 +417,7 @@ impl AccountService {
     /// A client asking for `mode`'s scope, for the authorization, the code exchange or a
     /// refresh.
     fn oauth_client(&self, client_id: &str, mode: Mode) -> OAuthClient {
-        attempt::oauth_client(self.http.clone(), self.endpoints.clone(), client_id, mode)
+        attempt::oauth_client(self.http.clone(), self.config.oauth_endpoints(&self.endpoints), client_id, mode)
     }
 
     /// Every refresh asks for the scope of the mode the account runs in. A read-write account

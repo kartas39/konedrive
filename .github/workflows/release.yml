@@ -40,6 +40,10 @@ jobs:
     container: fedora:${{ matrix.fedora }}
     timeout-minutes: 120
     env:
+      # Optional maintainer overrides of the bundled public registration and audience.
+      # Without overrides, the project's committed defaults are packaged unchanged.
+      KONEDRIVE_CLIENT_ID: ${{ vars.KONEDRIVE_CLIENT_ID }}
+      KONEDRIVE_OAUTH_TENANT: ${{ vars.KONEDRIVE_OAUTH_TENANT }}
       # A release only from main: a push, or a run by hand with the dry run
       # turned off. Anything else is a dry run.
       RELEASE: >-

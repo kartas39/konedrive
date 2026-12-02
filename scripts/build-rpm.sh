@@ -12,6 +12,9 @@
 # the RPMs are listed at the end. Needs rpmbuild (`sudo dnf install rpm-build`)
 # and the spec's build dependencies (`sudo dnf builddep packaging/rpm/konedrive.spec`).
 # Uncommitted changes are not packaged.
+# A maintainer can bundle one shared registration for every user with
+# KONEDRIVE_CLIENT_ID and, optionally, KONEDRIVE_OAUTH_TENANT (common by default).
+# Those public values are written into the source tarball as well as the binary build.
 #
 # The version: Cargo.toml's (scripts/version.sh). Without --version, a local
 # build's, such as 0.1.2~dev.57 (57 commits in HEAD's history), which the
@@ -69,6 +72,14 @@ cargo_version=$(konedrive_cargo_version "$version")
 commit=$(konedrive_commit "$root")
 name=konedrive-$version
 
+# Refuse invalid shared registration settings before replacing any build output.
+if [ -n "${KONEDRIVE_CLIENT_ID:-}" ]; then
+    sh "$root/scripts/oauth-defaults.sh" validate "$KONEDRIVE_CLIENT_ID" "${KONEDRIVE_OAUTH_TENANT:-common}"
+elif [ -n "${KONEDRIVE_OAUTH_TENANT:-}" ]; then
+    echo "KONEDRIVE_OAUTH_TENANT requires KONEDRIVE_CLIENT_ID" >&2
+    exit 2
+fi
+
 if [ -n "$(git -C "$root" status --porcelain --untracked-files=no)" ]; then
     echo "note: the working tree has uncommitted changes; only what HEAD holds is packaged." >&2
 fi
@@ -85,6 +96,12 @@ mkdir -p "$top/SOURCES" "$top/SPECS" "$top/tree" "$top/vendor-stage"
 # it expects is not there.
 tree="$top/tree/$name"
 git -C "$root" archive --format=tar --prefix="$name/" HEAD | tar -xf - -C "$top/tree"
+
+# The bundled defaults live in Source0: rebuilding a source RPM keeps the same identity
+# without depending on the original builder's environment or GitHub variables.
+if [ -n "${KONEDRIVE_CLIENT_ID:-}" ]; then
+    sh "$tree/scripts/oauth-defaults.sh" write "$tree" "$KONEDRIVE_CLIENT_ID" "${KONEDRIVE_OAUTH_TENANT:-common}"
+fi
 
 # The version the workspace's packages have in git: only they take the build's version in
 # Cargo.lock. A package with no source that is not the workspace's (vendor/fuser) keeps its own.

@@ -1,5 +1,65 @@
 # Releasing
 
+## Bundled Microsoft registration and sign-in audience
+
+A package can bundle one public client ID and sign-in audience for all its users, as other
+OneDrive clients do. Users of such a package just sign in; they do not register an application
+or add `client_id` or `oauth_tenant` to their configuration. An existing explicit configuration
+override still takes precedence.
+
+The existing project client ID is retained: `384b100c-c384-4a68-99b2-17a596bb66b9`. The source
+default also retains `consumers`, so an unconfigured build keeps the existing personal sign-in.
+The maintainer must enable organizational accounts in the project's Entra registration before
+shipping a `common` audience. For personal, work and school accounts together, select
+**Accounts in any organizational directory and personal Microsoft accounts**, configure
+**Mobile and desktop applications** with the redirect URI `http://localhost`, and use delegated
+Graph permissions `Files.Read` and `User.Read` (and `Files.ReadWrite` for two-way sync).
+The client also requests `offline_access`. There is no client secret. Organizations still
+control consent and Conditional Access. Work/school sign-in and initial listing have been
+reported working with a separate compatible registration; wider Business sync validation is
+still needed, especially for writes and conflicts.
+
+To configure official packages after updating the registration, use GitHub
+**Settings → Secrets and variables → Actions → Variables**:
+
+| Repository variable | Value |
+| --- | --- |
+| `KONEDRIVE_CLIENT_ID` | The registration's public **Application (client) ID** GUID |
+| `KONEDRIVE_OAUTH_TENANT` | `common` for both audiences; optional, defaults to `common` when a client ID is supplied |
+
+Use `organizations` with an organization-only multi-tenant registration, or `consumers` with
+a personal-only registration. These are public identifiers/settings, not secrets. Never put
+an access token, refresh token or client secret in these variables.
+
+The Release workflow passes optional overrides to `scripts/build-rpm.sh`. With neither variable
+set, it retains the committed client ID and audience. To keep the project's registration while
+enabling both account types, set `KONEDRIVE_CLIENT_ID` to the existing ID above and
+`KONEDRIVE_OAUTH_TENANT` to `common`. Installed users then just sign in, without per-user
+registration configuration. Run the workflow as a **dry run** to test Fedora RPM artifacts.
+
+For a local package build, the same settings are environment variables:
+
+```sh
+KONEDRIVE_CLIENT_ID="your-application-client-id" KONEDRIVE_OAUTH_TENANT=common scripts/build-rpm.sh
+```
+
+The packager validates them, then writes `config/oauth_defaults.rs` in the archived staging
+tree before creating Source0. Both the binary RPM and a rebuild of its source RPM therefore
+carry the same defaults, without runtime environment variables. The checkout and users'
+configuration are untouched. Without build variables, a local build retains the committed
+defaults (the project's personal registration). A plain `cargo build` uses those committed defaults
+too; a developer can use `sh scripts/oauth-defaults.sh write . CLIENT_ID common` to change them
+in a checkout before compiling or committing them.
+
+Before switching an existing installation to a different registration, sign out of all
+accounts using the old registration, install the new package, restart the service and sign in
+again. Old-client refresh tokens cannot be used with a new client ID. Remove per-user
+`client_id`/`oauth_tenant` overrides if you want to use the package defaults.
+
+Changing GitHub variables does not configure the Microsoft registration itself. If a separate
+registration is needed for a downstream build, the same overrides can supply it without
+changing the project's defaults.
+
 ## How a release happens
 
 By hand, two steps:

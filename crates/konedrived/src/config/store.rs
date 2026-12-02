@@ -177,6 +177,15 @@ impl ConfigStore {
         if set.is_empty() { DEFAULT_CLIENT_ID.to_owned() } else { set }
     }
 
+    /// The configured Microsoft audience, shared by new sign-ins, existing accounts and
+    /// token refreshes. With no override, even a test's endpoints stay exactly as supplied.
+    pub(crate) fn oauth_endpoints(&self, endpoints: &konedrive_graph::oauth::Endpoints) -> konedrive_graph::oauth::Endpoints {
+        match self.lock().config.oauth_tenant {
+            Some(tenant) => endpoints.clone().with_tenant(tenant),
+            None => endpoints.clone(),
+        }
+    }
+
     pub(crate) fn is_poisoned(&self) -> bool {
         self.lock().poisoned.is_some()
     }

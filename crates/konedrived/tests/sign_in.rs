@@ -39,16 +39,69 @@ struct Setup {
 }
 
 async fn setup(sign_in_timeout: Duration) -> Setup {
+    setup_with_tenant(sign_in_timeout, None).await
+}
+
+async fn setup_with_tenant(sign_in_timeout: Duration, tenant: Option<&str>) -> Setup {
     let bus = TestBus::start();
     let server = MockServer::start().await;
     mock_microsoft(&server).await;
     let dir = tempfile::tempdir().unwrap();
+    if let Some(tenant) = tenant {
+        std::fs::write(Paths::in_dir(dir.path()).config_file,
+            format!("config_version = 2\nclient_id = \"{CLIENT_ID}\"\noauth_tenant = \"{tenant}\"\n")).unwrap();
+    }
     let wallet = Arc::new(MemoryWallet::default());
     let daemon = start_daemon(&bus, dir.path(), endpoints(&server), wallet.clone(), sign_in_timeout).await;
     let client = bus.connect().await;
     let manager = AccountsProxy::builder(&client).cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
     let finished = manager.receive_sign_in_finished().await.unwrap();
     Setup { daemon, client, manager, finished, wallet, server, dir, _bus: bus }
+}
+
+/// A custom-domain work account uses its configured authority both before it exists and
+/// once it is an account. Refreshes stay there too, and its opaque drive id is preserved.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_organizational_account_signs_in_signs_in_again_and_refreshes() {
+    for tenant in ["organizations", "common"] {
+        let mut s = setup_with_tenant(Duration::from_secs(10), Some(tenant)).await;
+        let drive = "b!AbC9D1E2_Gh-Jk";
+        Mock::given(method("POST"))
+            .and(path(format!("/{tenant}/oauth2/v2.0/token")))
+            .and(body_string_contains(format!("client_id={CLIENT_ID}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "access_token": "WORK-AT", "expires_in": 3600, "refresh_token": "WORK-RT"
+            })))
+            .expect(3)
+            .mount(&s.server).await;
+        Mock::given(method("GET")).and(path("/me")).and(header("authorization", "Bearer WORK-AT"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "displayName": "Work User", "mail": null, "userPrincipalName": "user@school.example"
+            }))).mount(&s.server).await;
+        Mock::given(method("GET")).and(path("/me/drive")).and(header("authorization", "Bearer WORK-AT"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": drive, "driveType": "business", "quota": {"used": 10, "total": 1000, "remaining": 990}
+            }))).mount(&s.server).await;
+
+        let (_, url) = s.manager.sign_in().await.unwrap();
+        assert_eq!(url::Url::parse(&url).unwrap().path(), format!("/{tenant}/oauth2/v2.0/authorize"));
+        assert_eq!(simulate_browser(&url, "code=work-code").await.status(), 200);
+        let (_, outcome, _, path) = s.next_finished().await;
+        assert_eq!(outcome, SIGNED_IN);
+        let account = s.daemon.manager.accounts().into_iter().next().unwrap().account.clone();
+        assert!(s.config_text().contains(&format!("drive_id = \"{drive}\"")));
+        wait_for(account.state(), |state| state.email == "user@school.example").await;
+        assert_eq!(s.account(&path).await.email().await.unwrap(), "user@school.example");
+
+        account.tokens().invalidate().await;
+        assert_eq!(account.tokens().access_token().await.unwrap(), "WORK-AT");
+        account.sign_out().await.unwrap();
+        let url = account.begin_sign_in().await.unwrap();
+        assert_eq!(url::Url::parse(&url).unwrap().path(), format!("/{tenant}/oauth2/v2.0/authorize"));
+        let page = simulate_browser(&url, "code=work-code").await.text().await.unwrap();
+        assert!(page.contains("Signed in as user@school.example."), "{page}");
+        assert_eq!(s.wallet.current(&Slot::Account(account.id().clone())).as_deref(), Some("WORK-RT"));
+    }
 }
 
 /// Another Microsoft account: the code `code` signs it in, with `email` (or none) and `drive`.

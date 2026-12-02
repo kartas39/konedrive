@@ -41,8 +41,70 @@ The folder starts read-only; **Two-way sync** on OneDrive Settings turns on uplo
 Your OneDrive appears in that folder: every file with its real name and size, taking no space until
 it is read.
 
-A cancelled or failed sign-in leaves nothing behind. Only personal Microsoft accounts work; work and
-school accounts are not supported yet.
+A cancelled or failed sign-in leaves nothing behind. The built-in app registration signs in
+personal Microsoft accounts. Work and school sign-in needs the configuration below.
+
+## Work and school accounts (experimental)
+
+Packages built by a maintainer can bundle a shared registration for personal, work and
+school accounts. With such a package, sign in normally: no registration or configuration is
+needed from each user. The maintainer's one-time setup is in [releasing.md](releasing.md#bundled-microsoft-registration-and-sign-in-audience).
+
+Unconfigured source builds retain the project's personal registration. A different sign-in URL cannot change
+what that registration permits. For a work or school account, use an Entra application that
+your organization allows, with the appropriate supported account types:
+
+| `oauth_tenant` | Supported account types in Entra |
+| --- | --- |
+| `consumers` | Personal Microsoft accounts |
+| `organizations` | Accounts in any organizational directory (`AzureADMultipleOrgs`) |
+| `common` | Accounts in any organizational directory and personal Microsoft accounts (`AzureADandPersonalMicrosoftAccount`) |
+
+When `oauth_tenant` is absent, the package's bundled audience is used. The following manual
+configuration is only for overriding the package's registration.
+
+Register it as a **Mobile and desktop application** (a public client), with the redirect URI
+`http://localhost`. KOneDrive uses an ephemeral loopback port, authorization code flow and PKCE;
+there is no client secret. Configure delegated Microsoft Graph permissions `Files.Read` and
+`User.Read`; KOneDrive also requests `offline_access`. `Files.ReadWrite` is requested only when
+you enable Two-way sync. Do not configure application permissions for this desktop sign-in.
+
+Before changing the registration for an existing installation, sign out of all accounts. Quit
+the window, stop the service with `systemctl --user stop konedrived.service`, and edit
+`~/.config/konedrive/config.toml`. Set these **top-level** keys, before any `[section]` or
+`[[accounts]]`; keep the existing configuration and accounts:
+
+```toml
+config_version = 2
+client_id = "YOUR-APPLICATION-CLIENT-ID"
+oauth_tenant = "common"
+```
+
+Replace the placeholder with your application's GUID. On a fresh installation where the file
+does not exist, create it with those keys. Restart with `systemctl --user start konedrived.service`,
+open KOneDrive, then sign in. These settings apply to every account, including code exchanges
+and token refreshes. Changing them requires a restart and a fresh sign-in; tokens for the old
+client id cannot be reused with the new one. Use `common` with a registration supporting both
+audiences to keep personal and organizational accounts together.
+
+Your organization may require administrator consent or block the application through Conditional
+Access, including a compliant-device requirement. This client cannot grant that approval or
+satisfy every device-management policy. Follow the Microsoft sign-in page's approval instructions
+or contact your administrator. A provisioned, licensed OneDrive is also required.
+
+Work/school sign-in and initial listing have been reported working with a compatible
+registration. Broader Business sync support remains experimental.
+Automated tests cover authorization, code exchange, refresh, re-sign-in, profile fallback to
+`userPrincipalName`, and preservation of case-sensitive Business drive ids. A Microsoft 365
+test tenant must still check listing, download, quotas, throttling and upload conflicts. Keep a
+trial account read-only until those behaviors have been checked. SharePoint document libraries
+and shared-folder shortcuts remain separate work ([#70](https://github.com/kartas39/konedrive/issues/70),
+[#51](https://github.com/kartas39/konedrive/issues/51)).
+
+Microsoft references: [sign-in audiences](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc),
+[registration account types](https://learn.microsoft.com/en-us/entra/identity-platform/howto-modify-supported-accounts),
+[desktop redirect URIs](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url),
+and [case-sensitive resource ids](https://learn.microsoft.com/en-us/graph/call-api).
 
 ## The sync folder
 

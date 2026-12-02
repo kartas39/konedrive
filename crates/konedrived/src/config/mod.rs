@@ -17,6 +17,7 @@ mod config_trouble;
 mod ids;
 pub(crate) mod migrate;
 mod model;
+mod oauth_defaults;
 mod paths;
 mod store;
 
@@ -25,8 +26,9 @@ pub use config_trouble::{AccountHold, ConfigTrouble};
 pub use ids::{AccountId, DriveId};
 pub use model::{DOWNLOAD_AFTER, 
     check_label, is_valid_client_id, signed_in_label, AccountConfig, Config, HoldSettings, Mode, OnBattery, Origin, RootConfig,
-    TransfersConfig, CONFIG_VERSION, DEFAULT_CLIENT_ID, DEFAULT_FREE_SPACE_RESERVE_GB, FALLBACK_LABEL, MIGRATED_LABEL,
+    TransfersConfig, CONFIG_VERSION, DEFAULT_FREE_SPACE_RESERVE_GB, FALLBACK_LABEL, MIGRATED_LABEL,
 };
+pub use oauth_defaults::{DEFAULT_CLIENT_ID, DEFAULT_OAUTH_TENANT};
 pub use paths::{AccountPaths, Paths};
 pub use store::{ConfigError, ConfigStore, WriteStanding};
 

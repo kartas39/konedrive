@@ -1,6 +1,6 @@
 //! Microsoft identity platform: authorization URL and token endpoint.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::pkce::Pkce;
@@ -46,10 +46,29 @@ pub fn is_read_only(scope: &str) -> bool {
     })
 }
 
+/// Microsoft sign-in audience. The app registration must support the chosen audience too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tenant {
+    Consumers,
+    Organizations,
+    Common,
+}
+
+impl Tenant {
+    fn path(self) -> &'static str {
+        match self {
+            Self::Consumers => "/consumers/oauth2/v2.0/",
+            Self::Organizations => "/organizations/oauth2/v2.0/",
+            Self::Common => "/common/oauth2/v2.0/",
+        }
+    }
+}
+
 /// Base URLs, both ending in `/`. Tests point them at a mock server.
 #[derive(Debug, Clone)]
 pub struct Endpoints {
-    /// `https://login.microsoftonline.com/consumers/oauth2/v2.0/`
+    /// Microsoft's OAuth authority; `microsoft()` defaults to the `consumers` audience.
     pub authority: Url,
     /// `https://graph.microsoft.com/v1.0/`
     pub graph: Url,
@@ -61,6 +80,13 @@ impl Endpoints {
             authority: Url::parse("https://login.microsoftonline.com/consumers/oauth2/v2.0/").unwrap(),
             graph: Url::parse("https://graph.microsoft.com/v1.0/").unwrap(),
         }
+    }
+
+    /// Selects the audience for authorization, code exchange and refresh alike. The host
+    /// and Graph URL stay as supplied, so tests can exercise every audience on a mock server.
+    pub fn with_tenant(mut self, tenant: Tenant) -> Self {
+        self.authority.set_path(tenant.path());
+        self
     }
 }
 

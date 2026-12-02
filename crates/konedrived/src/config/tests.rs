@@ -2,6 +2,28 @@ use std::path::Path;
 
 use super::*;
 
+/// The audience survives normal configuration writes; an absent setting preserves the
+/// supplied endpoints. Unknown audiences fail to load rather than silently using personal.
+#[tokio::test]
+async fn the_oauth_audience_is_kept_and_used_for_the_endpoints() {
+    use konedrive_graph::oauth::Endpoints;
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::in_dir(dir.path());
+    let defaults = Endpoints::microsoft();
+    assert_eq!(open(&paths).await.oauth_endpoints(&defaults).authority, defaults.authority);
+    for tenant in ["consumers", "organizations", "common"] {
+        std::fs::write(&paths.config_file, format!("config_version = 2\noauth_tenant = \"{tenant}\"\n")).unwrap();
+        let store = open(&paths).await;
+        store.add_account("Test").unwrap();
+        let reopened = open(&paths).await;
+        let endpoints = reopened.oauth_endpoints(&defaults);
+        assert_eq!(endpoints.authority.path(), format!("/{tenant}/oauth2/v2.0/"));
+        assert_eq!(endpoints.graph, defaults.graph);
+    }
+    let bad = toml::from_str::<Config>("config_version = 2\noauth_tenant = \"organisation\"");
+    assert!(bad.is_err());
+}
+
 const CLIENT: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
 async fn open(paths: &Paths) -> ConfigStore {
@@ -304,8 +326,8 @@ async fn the_list_refuses_the_read_write_token_export_and_nothing_else() {
     // The empty entry names no drive: it is not kept, and is gone at the next write.
     store.set_label(&fresh, "Newer").unwrap();
     let written = std::fs::read_to_string(store.file()).unwrap();
-    // Written as the drive id is made: its letters in lower case.
-    assert!(written.contains("write_test_drive_ids = [\"test\"]\n"), "{written}");
+    // Opaque ids retain their exact spelling when written back.
+    assert!(written.contains("write_test_drive_ids = [\"TEST\"]\n"), "{written}");
     assert!(export_allowed(&store, &test), "the listed drive stays");
 
     std::fs::write(store.file(), &empty).unwrap();

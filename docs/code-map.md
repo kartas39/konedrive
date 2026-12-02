@@ -126,6 +126,7 @@ The directories below are in layer order: a directory uses only the directories 
 - `model.rs` — what `config.toml` holds (version 2), and the rules of labels, client ids and
   held accounts.
 - `store.rs` — `ConfigStore`, the one owner of the file.
+- `oauth_defaults.rs` — the public client ID and audience bundled by the package maintainer.
 - `config_trouble.rs` — `AccountHold`, why an account is held back, and `ConfigTrouble`, what
   `Accounts.LastError` says: cases with their data.
 - `atomic.rs` — one file replaced in one step.
@@ -588,6 +589,7 @@ Integration tests: the daemon over a private bus, Microsoft as wiremock.
 - `common/mod.rs` — what they share: the fake Microsoft, the started daemon.
 - `account_flow.rs` — the sign-in, from the client id to signed in.
 - `sign_in.rs` — `Accounts.SignIn`: nothing made before it succeeds, its outcomes, its label.
+- `oauth_defaults_script.rs` — validation and staging of a shared registration, including the source archive.
 - `accounts.rs` — several accounts.
 - `dbus_api.rs` — `org.konedrive.Account`, and the introspection against the XML.
 - `mode.rs` — the account's mode.
@@ -682,7 +684,7 @@ Integration tests: the compiled binary against a daemon on a private bus.
 
 - `lib.rs` — the list of the modules, and what each offers; `lock`, a lock taken whether or
   not a holder of it panicked.
-- `oauth.rs` — the authorization URL and the token endpoint; the scopes. `[tests]`
+- `oauth.rs` — the authorization URL and the token endpoint; the scopes and Microsoft sign-in audiences. `[tests]`
 - `pkce.rs` — PKCE and random `state` values. `[tests]`
 - `loopback.rs` — the one-shot listener for the OAuth redirect. `[tests]`
 - `token.rs` — access tokens: cached, refreshed on demand, one refresh at a time. `[tests]`
@@ -1183,6 +1185,7 @@ What `docs/kio-behavior.md` was measured with.
 ### `scripts/`
 
 - `build-rpm.sh` — builds the RPM packages from the committed tree.
+- `oauth-defaults.sh` — validates a maintainer's shared registration and writes it into staged sources.
 - `version.sh` — the version a build carries.
 - `check-structure.sh` — the guard of the structure rules.
 - `dev-install.sh` — builds and installs for the current user: a development install.

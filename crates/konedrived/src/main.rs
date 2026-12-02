@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use konedrived::daemon::manager::Options;
-use konedrived::config::Paths;
+use konedrived::config::{Paths, DEFAULT_OAUTH_TENANT};
 use konedrive_graph::oauth::Endpoints;
 use konedrived::account::secret::SecretServiceWallet;
 use konedrived::daemon::stop;
@@ -40,7 +40,7 @@ async fn main() -> anyhow::Result<()> {
     let mut signals = stop::Signals::install()?;
     let paths = Paths::from_xdg()?;
     let options = Options {
-        endpoints: Endpoints::microsoft(),
+        endpoints: Endpoints::microsoft().with_tenant(DEFAULT_OAUTH_TENANT),
         wallet: Arc::new(SecretServiceWallet::new()),
         sign_in_timeout: SIGN_IN_TIMEOUT,
         // Keep KDE's Baloo indexer out of a fresh OneDrive folder: the one

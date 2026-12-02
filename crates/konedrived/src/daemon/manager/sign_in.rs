@@ -71,7 +71,7 @@ impl AccountManager {
         let http = attempt::http_client().map_err(|e| ManagerError::Failed(e.to_string()))?;
         let graph = attempt::graph(&self.options.endpoints).map_err(|e| ManagerError::Failed(e.to_string()))?;
         // Read-only, with Microsoft's account picker: a new account is any account.
-        let oauth = attempt::oauth_client(http, self.options.endpoints.clone(), &client_id, Mode::ReadOnly);
+        let oauth = attempt::oauth_client(http, self.config.oauth_endpoints(&self.options.endpoints), &client_id, Mode::ReadOnly);
         let browser = Attempt::bind(oauth).await.map_err(|failure| ManagerError::Failed(failure.to_string()))?;
         let (url, asked) = (browser.picker_url(), browser.scope());
         // Nothing refuses this one from here on: the one under way gives way to it.

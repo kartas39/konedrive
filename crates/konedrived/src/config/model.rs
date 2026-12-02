@@ -24,6 +24,11 @@ pub struct Config {
     /// The Entra application every account signs in with.
     #[serde(default)]
     pub client_id: String,
+    /// Microsoft sign-in audience for that application: `consumers`, `organizations` or
+    /// `common`. Absent keeps the build's bundled registration's endpoint.
+    /// Changing it requires restarting the daemon and signing in again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth_tenant: Option<konedrive_graph::oauth::Tenant>,
     /// The drives the development build may hand a read-write token out for
     /// (`TokenExport.ReadWrite`; `docs/design/desktop.md` §2.11, `docs/design/writes.md` §8.1): the test accounts'. It decides
     /// nothing else — an account's mode is the user's choice, whatever its drive. Empty, the
@@ -134,6 +139,7 @@ impl Default for Config {
         Self {
             config_version: CONFIG_VERSION,
             client_id: String::new(),
+            oauth_tenant: None,
             write_test_drive_ids: Vec::new(),
             pause_on_metered: None,
             on_battery: None,
@@ -535,11 +541,6 @@ fn conflict(earlier: &AccountConfig, later: &AccountConfig) -> Option<AccountHol
     }
     None
 }
-
-/// konedrive's own application registration in Microsoft Entra (personal Microsoft accounts,
-/// the loopback redirect). A public client's ID is not a secret: it is sent in every sign-in
-/// URL. `config.toml`'s `client_id` overrides it for anyone who registers their own.
-pub const DEFAULT_CLIENT_ID: &str = "384b100c-c384-4a68-99b2-17a596bb66b9";
 
 /// Accepts the canonical GUID form `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx` (hex digits, any case).
 pub fn is_valid_client_id(id: &str) -> bool {
