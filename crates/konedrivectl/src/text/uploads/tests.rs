@@ -109,7 +109,10 @@ fn the_reasons_the_worker_writes_have_sentences() {
         "Uploads are not allowed now: it goes on when they are (the folder is read-only)."
     );
     assert!(upload_reason_text("blocked").contains("(blocked)"));
-    assert_eq!(upload_reason_text("not-found: errno 5"), "not-found: errno 5", "a key with no sentence stays as stored");
+    assert_eq!(
+        upload_reason_text("not-found: Graph: itemNotFound"),
+        "OneDrive could not find the item or its destination folder, so KOneDrive will check for changes (Graph: itemNotFound)."
+    );
 }
 
 /// How a row's reason is stored and sent, written out, and whether
@@ -128,10 +131,10 @@ fn spelled(reason: &Reason) -> (&'static str, bool) {
         Reason::Forbidden => ("forbidden", true),
         Reason::Refused(_) => ("refused", true),
         Reason::Locked => ("locked", true),
-        Reason::NotFound => ("not-found", false),
-        Reason::Changed => ("changed-while-sending", false),
-        Reason::Parent => ("parent-not-in-onedrive", false),
-        Reason::Hash => ("hash-mismatch", false),
+        Reason::NotFound => ("not-found", true),
+        Reason::Changed => ("changed-while-sending", true),
+        Reason::Parent => ("parent-not-in-onedrive", true),
+        Reason::Hash => ("hash-mismatch", true),
         Reason::Paused => ("paused", true),
         Reason::SessionOpen => ("upload-session-open", true),
         Reason::NameHeld => ("name-held-by-an-upload", true),
