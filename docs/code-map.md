@@ -1071,6 +1071,8 @@ Each has its file in `crates/konedrived/src/dbus/`.
 ### `dolphin/`
 
 - `CMakeLists.txt` — the build.
+- `icons/syncing.svg` — white circular arrows in a solid blue circle for an item waiting to sync or transferring.
+- `icons/upload-blocked.svg` — a white × in a solid red circle for an item whose upload is blocked.
 
 ### `dolphin/src/`
 

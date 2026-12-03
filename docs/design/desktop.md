@@ -617,8 +617,8 @@ mark `user.konedrive.sync` is read first, and decides alone when it is there:
 
 | `user.konedrive.sync` | Emblem |
 |---|---|
-| `pending`, `uploading` | `state-sync` |
-| `blocked` | `state-error` |
+| `pending`, `uploading` | White circular arrows in a solid blue circle |
+| `blocked` | White × in a solid red circle |
 | absent | by the state and the pin, below |
 
 Otherwise `user.konedrive.state` and the pin decide:
@@ -626,8 +626,8 @@ Otherwise `user.konedrive.state` and the pin decide:
 | State | Pinned | Emblem |
 |---|---|---|
 | `online-only` | no | `cloudstatus` |
-| `online-only` | yes (its download is queued) | `state-sync` |
-| `hydrating` | either | `state-sync` |
+| `online-only` | yes (its download is queued) | White circular arrows in a solid blue circle |
+| `hydrating` | either | White circular arrows in a solid blue circle |
 | `hydrated` | no | `dialog-ok` (an outline check) |
 | `hydrated` | yes | `emblem-checked` (a filled check) |
 | a folder | yes | `emblem-checked` |

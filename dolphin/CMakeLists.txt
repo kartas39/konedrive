@@ -41,6 +41,13 @@ target_link_libraries(konedriveoverlay PRIVATE konedrive_dolphin_core KF6::KIOCo
 kcoreaddons_add_plugin(konedriveactions SOURCES src/actionplugin.cpp INSTALL_NAMESPACE "kf6/kfileitemaction")
 target_link_libraries(konedriveactions PRIVATE konedrive_dolphin_core KF6::KIOWidgets KF6::CoreAddons KF6::I18n Qt6::Widgets)
 
+qt_add_resources(konedriveoverlay transfer_badges
+    PREFIX "/konedrive/overlays"
+    BASE icons
+    FILES
+        icons/syncing.svg
+        icons/upload-blocked.svg)
+
 if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()

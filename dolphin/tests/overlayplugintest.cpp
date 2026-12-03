@@ -11,6 +11,8 @@
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QFileInfo>
+#include <QIcon>
+#include <QImage>
 #include <QPluginLoader>
 #include <QSignalSpy>
 #include <QStandardPaths>
@@ -21,10 +23,10 @@ using namespace testsupport;
 namespace
 {
 const QStringList Cloud{QStringLiteral("cloudstatus")};
-const QStringList Syncing{QStringLiteral("state-sync")};
+const QStringList Syncing{QStringLiteral(":/konedrive/overlays/syncing.svg")};
 const QStringList CheckOutline{QStringLiteral("dialog-ok")};
 const QStringList CheckFilled{QStringLiteral("emblem-checked")};
-const QStringList Error{QStringLiteral("state-error")};
+const QStringList Error{QStringLiteral(":/konedrive/overlays/upload-blocked.svg")};
 } // namespace
 
 class OverlayPluginTest : public QObject
@@ -97,6 +99,27 @@ private Q_SLOTS:
             QVERIFY(testsupport::pin(tree.path(QStringLiteral("OneDrive"))));
         }
         QCOMPARE(overlays(tree.path(QStringLiteral("OneDrive/doc.bin"))), expected);
+    }
+
+    void transferBadgesRender_data()
+    {
+        QTest::addColumn<QString>("path");
+        QTest::newRow("syncing") << Syncing.first();
+        QTest::newRow("upload-blocked") << Error.first();
+    }
+
+    /// Load the embedded artwork as Dolphin does for its overlay sizes.
+    void transferBadgesRender()
+    {
+        QFETCH(QString, path);
+        const QIcon icon = QIcon::fromTheme(path);
+        for (const int side : {8, 16, 22, 32, 64}) {
+            const QSize size(side, side);
+            const QImage image = icon.pixmap(size).toImage();
+            QCOMPARE(image.size(), size);
+            QCOMPARE(image.pixelColor(0, 0).alpha(), 0);
+            QVERIFY(image.pixelColor(side / 2, side / 2).alpha() >= 224);
+        }
     }
 
     void emblemWhileWaitingToUpload_data()

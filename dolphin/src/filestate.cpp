@@ -170,8 +170,6 @@ QStringList overlayNames(Emblem emblem)
 {
     // Breeze names, checked against /usr/share/icons/breeze{,-dark}:
     //   - status/*/cloudstatus.svg (online-only);
-    //   - status/*/state-sync.svg (hydrating, or pinned and
-    //     still online-only -- the sweep is filling it);
     //   - actions/*/dialog-ok.svg, a bare check with no fill behind it, for
     //     a hydrated file nobody asked to keep (the OUTLINE case). Not
     //     actions/*/checkmark.svg: emblems/*/checkmark.svg is a symlink to
@@ -182,19 +180,18 @@ QStringList overlayNames(Emblem emblem)
     //   - emblems/*/emblem-checked.svg, the same check filled solid, for one
     //     that a pin holds for (the FILLED case) -- this is the icon
     //     "hydrated" alone used before pinning existed;
-    //   - status/*/state-error.svg, for an item whose upload is blocked
-    //     (state-sync, above, serves one waiting to be uploaded too).
+    // Dolphin accepts absolute Qt resource paths through QIcon::fromTheme().
     switch (emblem) {
     case Emblem::Cloud:
         return {QStringLiteral("cloudstatus")};
     case Emblem::Syncing:
-        return {QStringLiteral("state-sync")};
+        return {QStringLiteral(":/konedrive/overlays/syncing.svg")};
     case Emblem::CheckOutline:
         return {QStringLiteral("dialog-ok")};
     case Emblem::CheckFilled:
         return {QStringLiteral("emblem-checked")};
     case Emblem::Error:
-        return {QStringLiteral("state-error")};
+        return {QStringLiteral(":/konedrive/overlays/upload-blocked.svg")};
     case Emblem::None:
         break;
     }

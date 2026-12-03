@@ -21,10 +21,10 @@ using namespace testsupport;
 namespace
 {
 const QStringList Cloud{QStringLiteral("cloudstatus")};
-const QStringList Syncing{QStringLiteral("state-sync")};
+const QStringList Syncing{QStringLiteral(":/konedrive/overlays/syncing.svg")};
 const QStringList CheckOutline{QStringLiteral("dialog-ok")};
 const QStringList CheckFilled{QStringLiteral("emblem-checked")};
-const QStringList Error{QStringLiteral("state-error")};
+const QStringList Error{QStringLiteral(":/konedrive/overlays/upload-blocked.svg")};
 
 /// inotify watches this process holds, as the kernel counts them
 /// (/proc/self/fdinfo lists one "inotify wd:" line per watch).
@@ -268,9 +268,7 @@ private Q_SLOTS:
         QCOMPARE(physicalDirectory(path), expected);
     }
 
-    /// The names handed to Dolphin -- the four emblems and the two menu
-    /// icons -- are real icons of the installed Breeze and Breeze Dark
-    /// themes, not guesses.
+    /// The themed overlay and menu icon names exist in Breeze and Breeze Dark.
     void iconNamesExistInBreeze_data()
     {
         QTest::addColumn<QString>("theme");
@@ -281,10 +279,9 @@ private Q_SLOTS:
     void iconNamesExistInBreeze()
     {
         QFETCH(QString, theme);
-        QStringList names = overlayNames(Emblem::Cloud) + overlayNames(Emblem::Syncing) + overlayNames(Emblem::CheckOutline) + overlayNames(Emblem::CheckFilled)
-            + overlayNames(Emblem::Error);
+        QStringList names = overlayNames(Emblem::Cloud) + overlayNames(Emblem::CheckOutline) + overlayNames(Emblem::CheckFilled);
         names << QString::fromLatin1(AlwaysKeepIcon) << QString::fromLatin1(FreeUpSpaceIcon);
-        QCOMPARE(names.size(), 7);
+        QCOMPARE(names.size(), 5);
         // The installed themes (XDG_DATA_DIRS/icons), not the copy of Breeze
         // some KDE libraries compile in under :/icons.
         QIcon::setThemeSearchPaths(QStandardPaths::locateAll(QStandardPaths::GenericDataLocation, QStringLiteral("icons"), QStandardPaths::LocateDirectory));
