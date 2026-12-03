@@ -537,8 +537,8 @@ fn conflict(earlier: &AccountConfig, later: &AccountConfig) -> Option<AccountHol
 }
 
 /// konedrive's own application registration in Microsoft Entra (personal accounts and work or
-/// school accounts, the loopback redirect). A public client's ID is not a secret: it is sent in every sign-in
-/// URL. `config.toml`'s `client_id` overrides it for anyone who registers their own.
+/// school accounts, the loopback redirect). A public client's ID is not a secret: it is sent in
+/// every sign-in URL. `config.toml`'s `client_id` overrides it for anyone who registers their own.
 pub const DEFAULT_CLIENT_ID: &str = "384b100c-c384-4a68-99b2-17a596bb66b9";
 
 /// Accepts the canonical GUID form `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx` (hex digits, any case).

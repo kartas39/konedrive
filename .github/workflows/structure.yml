@@ -68,7 +68,7 @@ jobs:
           key: doc-rust-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: doc-rust-${{ env.RUST_VERSION }}-
 
-      - name: Check the doc comments: their links, and every other warning of rustdoc
+      - name: Check the doc comments, their links and every other warning of rustdoc
         env:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --locked --workspace --no-deps --document-private-items
