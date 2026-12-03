@@ -517,7 +517,7 @@ answer a user already knows, it is followed.
 ### 5.1 Sign-in in the system browser, with PKCE and a loopback redirect
 
 - **Decision.** OAuth authorization code with PKCE, the system browser, a single-use loopback
-  listener, personal accounts only.
+  listener.
 - **Why.** Microsoft's recommendation for desktop applications (RFC 8252): the password and second
   factor stay in the browser, which keeps the user's Microsoft session, and there is no embedded web
   view to trust.
@@ -649,14 +649,14 @@ answer a user already knows, it is followed.
 - **Trade-off.** The folder keeps only the downloaded files and what was made here; an unsent change
   is lost with the store.
 
-### 5.13 Personal accounts only, for now
+### 5.13 Personal and work or school accounts through one authority
 
-- **Decision.** Every account signs in through the `consumers` authority.
-- **Why.** Work or school accounts need another authority, an app registration that allows them,
-  often an administrator's consent, and testing against SharePoint-backed drives: a phase of its
-  own.
-- **Trade-off.** No Microsoft 365 or OneDrive for Business accounts. "Open in OneDrive" opens under
-  whichever personal account the browser is signed in to (F295).
+- **Decision.** Every account signs in through the `common` authority, with konedrive's own
+  registration, which allows personal accounts and the accounts of any organization.
+- **Why.** Microsoft's page finds the account's directory as it signs in: adding a work or school
+  account is adding a personal one, with nothing to type.
+- **Trade-off.** An organization may let konedrive in only once its administrator approves it.
+  "Open in OneDrive" opens under whichever personal account the browser is signed in to (F295).
 
 ## 6. The desktop
 
