@@ -72,3 +72,6 @@ tempfile.workspace = true
 # and the coalescing of `PropertiesChanged` without a real wait.
 tokio = { workspace = true, features = ["test-util"] }
 wiremock.workspace = true
+
+[lints]
+workspace = true

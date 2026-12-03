@@ -19,3 +19,6 @@ zbus.workspace = true
 konedrive-dbus = { path = ".", features = ["testing"] }
 tempfile.workspace = true
 tokio.workspace = true
+
+[lints]
+workspace = true

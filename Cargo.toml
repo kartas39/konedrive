@@ -16,6 +16,11 @@ version = "0.2.3"
 edition = "2021"
 license = "GPL-3.0-or-later"
 
+# The docs are read with the private items (`cargo doc --document-private-items`, as the doc-links
+# check builds them), and no crate is published: a public item's doc may link to a private one.
+[workspace.lints.rustdoc]
+private_intra_doc_links = "allow"
+
 [workspace.dependencies]
 anyhow = "1"
 async-trait = "0.1"

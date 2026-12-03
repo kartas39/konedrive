@@ -68,9 +68,9 @@ jobs:
           key: doc-rust-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: doc-rust-${{ env.RUST_VERSION }}-
 
-      - name: Check the links in the doc comments
+      - name: Check the doc comments: their links, and every other warning of rustdoc
         env:
-          RUSTDOCFLAGS: "-D rustdoc::broken_intra_doc_links"
+          RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --locked --workspace --no-deps --document-private-items
 
   generated-texts:
