@@ -168,28 +168,17 @@ Emblem emblemFor(FileState state, bool pinned)
 
 QStringList overlayNames(Emblem emblem)
 {
-    // Breeze names, checked against /usr/share/icons/breeze{,-dark}:
-    //   - status/*/cloudstatus.svg (online-only);
-    //   - actions/*/dialog-ok.svg, a bare check with no fill behind it, for
-    //     a hydrated file nobody asked to keep (the OUTLINE case). Not
-    //     actions/*/checkmark.svg: emblems/*/checkmark.svg is a symlink to
-    //     emblem-checked.svg, so that name is ambiguous between the two
-    //     directories and could resolve to the filled icon instead;
-    //     dialog-ok.svg is the same bare glyph under a name that exists
-    //     nowhere else in the theme;
-    //   - emblems/*/emblem-checked.svg, the same check filled solid, for one
-    //     that a pin holds for (the FILLED case) -- this is the icon
-    //     "hydrated" alone used before pinning existed;
     // Dolphin accepts absolute Qt resource paths through QIcon::fromTheme().
+    // The overlay plugin embeds all five badges.
     switch (emblem) {
     case Emblem::Cloud:
-        return {QStringLiteral("cloudstatus")};
+        return {QStringLiteral(":/konedrive/overlays/online-only.svg")};
     case Emblem::Syncing:
         return {QStringLiteral(":/konedrive/overlays/syncing.svg")};
     case Emblem::CheckOutline:
-        return {QStringLiteral("dialog-ok")};
+        return {QStringLiteral(":/konedrive/overlays/locally-available.svg")};
     case Emblem::CheckFilled:
-        return {QStringLiteral("emblem-checked")};
+        return {QStringLiteral(":/konedrive/overlays/kept-on-device.svg")};
     case Emblem::Error:
         return {QStringLiteral(":/konedrive/overlays/upload-blocked.svg")};
     case Emblem::None:

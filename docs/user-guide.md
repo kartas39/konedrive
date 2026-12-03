@@ -41,8 +41,9 @@ The folder starts read-only; **Two-way sync** on OneDrive Settings turns on uplo
 Your OneDrive appears in that folder: every file with its real name and size, taking no space until
 it is read.
 
-A cancelled or failed sign-in leaves nothing behind. Only personal Microsoft accounts work; work and
-school accounts are not supported yet.
+A cancelled or failed sign-in leaves nothing behind. A personal Microsoft account and a work or
+school account are added the same way: Microsoft's page asks which one. Some organizations let
+konedrive in only once their administrator approves it; Microsoft's page then says so.
 
 ## The sync folder
 

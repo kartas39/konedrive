@@ -1071,8 +1071,6 @@ Each has its file in `crates/konedrived/src/dbus/`.
 ### `dolphin/`
 
 - `CMakeLists.txt` — the build.
-- `icons/syncing.svg` — white circular arrows in a solid blue circle for an item waiting to sync or transferring.
-- `icons/upload-blocked.svg` — a white × in a solid red circle for an item whose upload is blocked.
 
 ### `dolphin/src/`
 
@@ -1090,6 +1088,14 @@ Each has its file in `crates/konedrived/src/dbus/`.
   sentence a failure gets, and how several are summed up; the sentences are generated.
 - `generated/refusaltexts.h`, `generated/refusaltexts.cpp` — generated from `konedrive-text`,
   not edited: the plugin's sentence for every operation and refusal, and the menu's tooltips.
+
+### `dolphin/icons/`
+
+- `online-only.svg` — a blue cloud for a file available from OneDrive.
+- `locally-available.svg` — a green check in an outlined circle for a downloaded file.
+- `kept-on-device.svg` — a white check in a solid green circle for a pinned file or folder.
+- `syncing.svg` — white circular arrows in a solid blue circle for an item waiting to sync or transferring.
+- `upload-blocked.svg` — a white × in a solid red circle for an item whose upload is blocked.
 
 ### `dolphin/tests/`
 

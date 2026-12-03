@@ -31,3 +31,6 @@ url.workspace = true
 # Tests only: the paused clock of the transfer pool's tests.
 tokio = { workspace = true, features = ["test-util"] }
 wiremock.workspace = true
+
+[lints]
+workspace = true

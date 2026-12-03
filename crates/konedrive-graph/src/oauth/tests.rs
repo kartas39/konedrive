@@ -16,7 +16,7 @@ fn authorize_url_carries_all_parameters() {
     let url = client().authorize_url("http://localhost:4321", &pkce, "xyz");
     assert_eq!(
         url.as_str().split('?').next().unwrap(),
-        "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize"
+        "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
     );
     let q: HashMap<String, String> = url.query_pairs().into_owned().collect();
     assert_eq!(q["client_id"], "0f8fad5b-d9cb-469f-a165-70867728950e");

@@ -17,7 +17,7 @@
 //! jobs.
 //!
 //! **Answers for:** every question about the rows and about what the steps remember that
-//! needs no write: it is the ONE reading surface. [`ItemStore`](super::ItemStore) writes;
+//! needs no write: it is the ONE reading surface. [`ItemStore`] writes;
 //! what it reads, it reads through [`ItemStore::reader`](super::ItemStore::reader). Here
 //! are also an item by its path, the items left here, the plan's readers (`plan_readers`
 //! below), and the step memory's (`memory_reader`).

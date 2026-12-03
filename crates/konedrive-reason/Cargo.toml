@@ -7,3 +7,6 @@ publish = false
 
 # No dependencies: `konedrivectl` words the reasons without the store.
 [dependencies]
+
+[lints]
+workspace = true
