@@ -15,7 +15,6 @@
 // test: an_answer_with_no_id_no_parent_no_name_or_no_etag_is_unreadable
 // test: an_answer_that_names_the_item_as_deleted_or_as_the_root_is_unreadable
 // test: a_drive_id_spelt_in_another_case_is_the_folders_drive
-// test: a_work_drive_id_in_another_case_is_another_drive
 // test: the_guard_is_the_etag_planned_from_else_the_ctag_of_the_synced_content
 // test: an_item_with_neither_has_no_guard
 // test: the_guard_of_a_content_is_the_ctag_of_onedrives_content_else_the_synced_ones_else_the_etag
@@ -127,8 +126,8 @@ pub fn to_confirmed_item(answer: &DriveItem, drive_id: &DriveId) -> Result<Confi
     let Some(parent_id) = parent.and_then(|parent| parent.id.clone()).filter(|id| !id.is_empty()) else { return Err(unreadable("with no parent")) };
     let Some(name) = answer.name.clone().filter(|name| !name.is_empty()) else { return Err(unreadable("with no name")) };
     let Some(etag) = answer.e_tag.clone().filter(|etag| !etag.is_empty()) else { return Err(unreadable("with no eTag")) };
-    // Graph spells a personal drive's id in either case: such an answer is of the folder's drive (`DriveId`).
-    let answered_drive = parent.and_then(|parent| parent.drive_id.as_deref()).filter(|answered| drive_id != *answered);
+    // Graph spells one drive's id in more than one case: such an answer is of the folder's drive.
+    let answered_drive = parent.and_then(|parent| parent.drive_id.as_deref()).filter(|answered| !answered.eq_ignore_ascii_case(drive_id.as_str()));
     let drive_id = match answered_drive {
         Some(answered) => DriveId::new(answered).ok_or_else(|| unreadable("in a drive that cannot be read"))?,
         None => drive_id.clone(),

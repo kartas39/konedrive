@@ -170,13 +170,10 @@ pub fn usable_id(id: &str) -> bool {
 /// OneDrive ([`OneDriveItemReference`]). Never empty: an account that has no drive yet has
 /// none (`Option<DriveId>`).
 ///
-/// Graph does not spell a personal drive's id the same in every answer: it is hexadecimal, and
-/// its letters come in either case. Such an id is made the same here, where it is made
-/// ([`new`](Self::new)): its letters in lower case, and nothing else changed. Two spellings of
-/// one personal drive are then one `DriveId`, in a comparison, as a key and in the store, and a
-/// text compared with it is read the same way. A work or school drive's id (`b!…`) is not
-/// hexadecimal, and the case of its letters is part of it: it is kept as Graph spells it and
-/// compared exactly.
+/// Graph does not spell one drive's id the same in every answer, so the id is made the same
+/// here, where it is made ([`new`](Self::new)): its ASCII letters in lower case, and nothing
+/// else changed. Two spellings of one drive are then one `DriveId`, in a comparison, as a key
+/// and in the store. Compared with a text, the text is read the same way.
 ///
 /// Its text is taken by [`as_str`](Self::as_str) or [`into_string`](Self::into_string) and
 /// in no other way: it is no `str` by itself and is not formatted into a text, so that
@@ -187,13 +184,10 @@ pub fn usable_id(id: &str) -> bool {
 pub struct DriveId(String);
 
 impl DriveId {
-    /// `text` as a drive id: a hexadecimal one in lower case, any other as it is; `None` when
-    /// it is empty.
+    /// `text` as a drive id, its ASCII letters in lower case; `None` when it is empty.
     pub fn new(text: impl Into<String>) -> Option<Self> {
         let mut text = text.into();
-        if is_hexadecimal(&text) {
-            text.make_ascii_lowercase();
-        }
+        text.make_ascii_lowercase();
         (!text.is_empty()).then_some(Self(text))
     }
 
@@ -205,20 +199,10 @@ impl DriveId {
         self.0
     }
 
-    /// Whether `text` spells this drive's id: in either case for a hexadecimal one, exactly
-    /// for any other.
+    /// Whether `text` spells this drive's id.
     fn is_spelled(&self, text: &str) -> bool {
-        if is_hexadecimal(&self.0) {
-            self.0.eq_ignore_ascii_case(text)
-        } else {
-            self.0 == text
-        }
+        self.0.eq_ignore_ascii_case(text)
     }
-}
-
-/// Whether `text` is a personal drive's id: hexadecimal digits only.
-fn is_hexadecimal(text: &str) -> bool {
-    text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// As the text it is, quoted: what `{:?}` printed while the id was a `String`, which
