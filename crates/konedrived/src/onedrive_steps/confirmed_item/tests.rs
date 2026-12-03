@@ -99,6 +99,19 @@ fn a_drive_id_spelt_in_another_case_is_the_folders_drive() {
     assert_eq!(to_confirmed_item(&drive_item(unnamed), &drive()).expect("readable").item.drive_id.as_str(), "d1");
 }
 
+/// A work or school drive's id answered in another case names another drive than the folder's.
+#[test]
+fn a_work_drive_id_in_another_case_is_another_drive() {
+    let own = DriveId::new("b!AbC9D1E2_Gh-Jk").unwrap();
+    for answered in ["b!AbC9D1E2_Gh-Jk", "b!abc9d1e2_gh-jk"] {
+        let mut answer = answered_file();
+        answer["parentReference"]["driveId"] = json!(answered);
+        let found = to_confirmed_item(&drive_item(answer), &own).expect("readable");
+        assert_eq!(found.item.drive_id.as_str(), answered);
+        assert_eq!(found.parent.drive_id.as_str(), answered);
+    }
+}
+
 fn hashed(ctag: Option<&str>) -> Option<ContentVersion> {
     Some(ContentVersion::Hashed { size: 1, mtime: 1, mtime_nsec: 0, hash: None, ctag: ctag.map(str::to_owned) })
 }
