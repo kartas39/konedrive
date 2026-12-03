@@ -128,8 +128,9 @@ private:
         return dialog->property("visible").toBool();
     }
 
-    /// The visible form rows (delegates) under `root`, by the visual tree,
-    /// whose text holds `part`.
+    /// The visible form rows under `root`, by the visual tree, whose text holds `part`. A row is
+    /// an ItemDelegate, as every FormCard delegate is; the items inside a row (its layout, its
+    /// background) are parts of it, not rows, whatever Kirigami Addons names them.
     static int itemsSaying(const QQuickItem *root, const QString &part)
     {
         int n = 0;
@@ -138,9 +139,11 @@ private:
             if (!item->isVisible()) {
                 continue;
             }
-            if (QLatin1String(item->metaObject()->className()).contains(QLatin1String("Delegate"))
-                && item->property("text").toString().contains(part)) {
-                ++n;
+            if (item->inherits("QQuickItemDelegate")) {
+                if (item->property("text").toString().contains(part)) {
+                    ++n;
+                }
+                continue;
             }
             n += itemsSaying(item, part);
         }
