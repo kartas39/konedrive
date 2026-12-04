@@ -169,35 +169,23 @@ QString reasonSentence(const ReasonParts &parts, const QString &needs, const QSt
         if (!parts.hasDetail) {
             return i18n("OneDrive could not find the item or its destination folder, so KOneDrive will check for changes.");
         }
-        if (parts.hasDetail) {
-            return i18n("OneDrive could not find the item or its destination folder, so KOneDrive will check for changes (%1).", parts.detail);
-        }
         return QString();
     }
     if (parts.key == QLatin1String("changed-while-sending")) {
         if (!parts.hasDetail) {
             return i18n("The local file changed before or during upload, so KOneDrive will try again.");
         }
-        if (parts.hasDetail) {
-            return i18n("The local file changed before or during upload, so KOneDrive will try again (%1).", parts.detail);
-        }
         return QString();
     }
     if (parts.key == QLatin1String("parent-not-in-onedrive")) {
         if (!parts.hasDetail) {
-            return i18n("KOneDrive cannot send this change because the destination folder is missing from OneDrive or cannot be synced.");
-        }
-        if (parts.hasDetail) {
-            return i18n("KOneDrive cannot send this change because the destination folder is missing from OneDrive or cannot be synced (%1).", parts.detail);
+            return i18n("KOneDrive cannot send this change because the destination folder is missing from OneDrive or is never uploaded; it will be sent once that folder is uploaded.");
         }
         return QString();
     }
     if (parts.key == QLatin1String("hash-mismatch")) {
         if (!parts.hasDetail) {
             return i18n("The file contents in OneDrive did not match what was sent, so KOneDrive will retry the upload from the beginning.");
-        }
-        if (parts.hasDetail) {
-            return i18n("The file contents in OneDrive did not match what was sent, so KOneDrive will retry the upload from the beginning (%1).", parts.detail);
         }
         return QString();
     }

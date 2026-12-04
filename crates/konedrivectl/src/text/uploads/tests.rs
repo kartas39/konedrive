@@ -109,10 +109,7 @@ fn the_reasons_the_worker_writes_have_sentences() {
         "Uploads are not allowed now: it goes on when they are (the folder is read-only)."
     );
     assert!(upload_reason_text("blocked").contains("(blocked)"));
-    assert_eq!(
-        upload_reason_text("not-found: Graph: itemNotFound"),
-        "OneDrive could not find the item or its destination folder, so KOneDrive will check for changes (Graph: itemNotFound)."
-    );
+    assert_eq!(upload_reason_text("not-found: errno 5"), "not-found: errno 5", "a key with no sentence for a detail stays as stored");
 }
 
 /// How a row's reason is stored and sent, written out, and whether

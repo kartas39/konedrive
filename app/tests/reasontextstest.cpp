@@ -32,10 +32,9 @@ private Q_SLOTS:
         row("open-for-writing", QStringLiteral("Open for writing in another program: it goes up once closed."));
         row("locked", QStringLiteral("Locked in OneDrive (open for co-authoring): tried again later."));
         row("not-found", QStringLiteral("OneDrive could not find the item or its destination folder, so KOneDrive will check for changes."));
-        row("not-found: Graph: itemNotFound",
-            QStringLiteral("OneDrive could not find the item or its destination folder, so KOneDrive will check for changes (Graph: itemNotFound)."));
         row("changed-while-sending", QStringLiteral("The local file changed before or during upload, so KOneDrive will try again."));
-        row("parent-not-in-onedrive", QStringLiteral("KOneDrive cannot send this change because the destination folder is missing from OneDrive or cannot be synced."));
+        row("parent-not-in-onedrive",
+            QStringLiteral("KOneDrive cannot send this change because the destination folder is missing from OneDrive or is never uploaded; it will be sent once that folder is uploaded."));
         row("hash-mismatch", QStringLiteral("The file contents in OneDrive did not match what was sent, so KOneDrive will retry the upload from the beginning."));
         row("network", QStringLiteral("OneDrive could not be reached: tried again later."));
         row("local-error", QStringLiteral("The local file could not be read: tried again later."));
@@ -67,7 +66,8 @@ private Q_SLOTS:
         row("too-big:03:1", QStringLiteral("Too big: needs %1, %2 free.").arg(locale.formattedDataSize(3), locale.formattedDataSize(1)));
 
         // No sentence: as the daemon wrote it.
-        for (const char *stored : {"symlink",
+        for (const char *stored : {"not-found: errno 5",
+                                   "symlink",
                                    "state-unreadable: Input/output error (os error 5)",
                                    "something-new",
                                    "network: connection reset",
