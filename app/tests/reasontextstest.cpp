@@ -6,17 +6,13 @@
 
 #include <limits>
 
-/// The window's words for the daemon's codes, written out: every sentence
-/// here is the one the window showed while it kept its own tables of them
-/// (`app/uploadreasons.cpp` and `stillHereText` in `app/synccontroller.cpp`,
-/// before the catalogue in `crates/konedrive-text`), so the generated tables
-/// say the same, string for string.
+/// The window's words for the daemon's codes, as rendered from the generated catalogue.
 class ReasonTextsTest : public QObject
 {
     Q_OBJECT
 
 private Q_SLOTS:
-    void everyReasonReadsAsItDid_data()
+    void everyReasonHasExpectedText_data()
     {
         QTest::addColumn<QString>("stored");
         QTest::addColumn<QString>("text");
@@ -35,6 +31,11 @@ private Q_SLOTS:
         row("forbidden", QStringLiteral("OneDrive does not allow this change, for example in a folder shared with you to view only: a refresh tries it again."));
         row("open-for-writing", QStringLiteral("Open for writing in another program: it goes up once closed."));
         row("locked", QStringLiteral("Locked in OneDrive (open for co-authoring): tried again later."));
+        row("not-found", QStringLiteral("OneDrive could not find the item or its destination folder, so KOneDrive will check for changes."));
+        row("changed-while-sending", QStringLiteral("The local file changed before or during upload, so KOneDrive will try again."));
+        row("parent-not-in-onedrive",
+            QStringLiteral("KOneDrive cannot send this change because the destination folder is missing from OneDrive or is never uploaded; it will be sent once that folder is uploaded."));
+        row("hash-mismatch", QStringLiteral("The file contents in OneDrive did not match what was sent, so KOneDrive will retry the upload from the beginning."));
         row("network", QStringLiteral("OneDrive could not be reached: tried again later."));
         row("local-error", QStringLiteral("The local file could not be read: tried again later."));
         row("index-error", QStringLiteral("KOneDrive's local index failed: tried again later."));
@@ -65,11 +66,7 @@ private Q_SLOTS:
         row("too-big:03:1", QStringLiteral("Too big: needs %1, %2 free.").arg(locale.formattedDataSize(3), locale.formattedDataSize(1)));
 
         // No sentence: as the daemon wrote it.
-        for (const char *stored : {"not-found",
-                                   "changed-while-sending",
-                                   "parent-not-in-onedrive",
-                                   "hash-mismatch",
-                                   "not-found: errno 5",
+        for (const char *stored : {"not-found: errno 5",
                                    "symlink",
                                    "state-unreadable: Input/output error (os error 5)",
                                    "something-new",
@@ -86,7 +83,7 @@ private Q_SLOTS:
         }
     }
 
-    void everyReasonReadsAsItDid()
+    void everyReasonHasExpectedText()
     {
         QFETCH(QString, stored);
         QFETCH(QString, text);

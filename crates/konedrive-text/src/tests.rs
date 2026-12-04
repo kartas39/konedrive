@@ -120,6 +120,26 @@ fn a_stored_reason_is_worded_by_its_key_and_what_stands_behind_it() {
     assert_eq!(fill("{a} and {b}, {a}", &[("a", "{b}"), ("b", "2")]), "{b} and 2, {b}");
 }
 
+/// The reasons of an upload tried again or waiting for its folder: the daemon writes the key
+/// alone, and each client says its sentence.
+#[test]
+fn upload_retry_and_destination_reasons_have_their_sentence() {
+    let cases = [
+        (Reason::NotFound, "OneDrive could not find the item or its destination folder, so KOneDrive will check for changes."),
+        (Reason::Changed, "The local file changed before or during upload, so KOneDrive will try again."),
+        (
+            Reason::Parent,
+            "KOneDrive cannot send this change because the destination folder is missing from OneDrive or is never uploaded; it will be sent once that folder is uploaded.",
+        ),
+        (Reason::Hash, "The file contents in OneDrive did not match what was sent, so KOneDrive will retry the upload from the beginning."),
+    ];
+    for (reason, sentence) in cases {
+        for client in [Client::Desktop, Client::CommandLine] {
+            assert_eq!(said(reason.key(), client), sentence);
+        }
+    }
+}
+
 /// The clients say the same but where each names its own controls.
 #[test]
 fn the_clients_differ_only_in_their_own_controls() {
