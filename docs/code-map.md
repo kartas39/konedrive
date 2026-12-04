@@ -1089,6 +1089,14 @@ Each has its file in `crates/konedrived/src/dbus/`.
 - `generated/refusaltexts.h`, `generated/refusaltexts.cpp` — generated from `konedrive-text`,
   not edited: the plugin's sentence for every operation and refusal, and the menu's tooltips.
 
+### `dolphin/icons/`
+
+- `online-only.svg` — a blue cloud for a file available from OneDrive.
+- `locally-available.svg` — a green check in an outlined circle for a downloaded file.
+- `kept-on-device.svg` — a white check in a solid green circle for a pinned file or folder.
+- `syncing.svg` — white circular arrows in a solid blue circle for an item waiting to sync or transferring.
+- `upload-blocked.svg` — a white × in a solid red circle for an item whose upload is blocked.
+
 ### `dolphin/tests/`
 
 - `CMakeLists.txt` — the tests' build, and their private bus.
@@ -1196,9 +1204,9 @@ What `docs/kio-behavior.md` was measured with.
 
 ### `.github/workflows/`
 
-- `release.yml` — a release on every push to `main`: the RPMs for each Fedora, each tried in a
-  clean container, then the tag and the release.
-- `tests.yml` — the tests of a pull request into `dev`: the daemon's unit tests, the window's and
+- `release.yml` — a release for every pushed tag `vX.Y.Z`: the tag checked against `Cargo.toml` and
+  `main`, the RPMs for each Fedora, each tried in a clean container, then the release.
+- `tests.yml` — the tests of every pull request (into `main`): the daemon's unit tests, the window's and
   the Dolphin plugins'.
 - `structure.yml` — on every pull request: the guard, the check of the links in the doc comments,
   and the generated C++ against the catalogue of sentences (`cargo test -p konedrive-text`).

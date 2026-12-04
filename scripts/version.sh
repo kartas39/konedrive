@@ -14,9 +14,10 @@
 # repository's root as its first argument.
 #
 # N is the number of commits in HEAD's history (`git rev-list --count HEAD`):
-# local history only, no tags, no network. It grows with every merge into dev,
-# so a newer build upgrades an older one, and the release X.Y.Z upgrades every
-# X.Y.Z~dev.N (RPM sorts `~` below the version without it).
+# local history only, no tags, no network. It grows with every merge into
+# main, each one squashed commit, so a newer build upgrades an older one, and
+# the release X.Y.Z upgrades every X.Y.Z~dev.N (RPM sorts `~` below the
+# version without it).
 
 # The version in [workspace.package] of Cargo.toml; fails unless it is X.Y.Z.
 konedrive_file_version() {

@@ -47,7 +47,7 @@ itself refuses any write made with its token. A **read-write** folder takes chan
 changed in it is uploaded ([writes.md](writes.md)). Uploading is the user's choice, account by
 account: Two-way sync on OneDrive Settings, or `konedrivectl account mode read-write`.
 
-Supported: several personal Microsoft accounts, each with its own folder; KDE Plasma 6 with KDE
+Supported: several Microsoft accounts, personal or work or school, each with its own folder; KDE Plasma 6 with KDE
 Frameworks 6.21 or later; FUSE 3 (`fusermount3`). A folder's filesystem must give nameless files
 (`O_TMPFILE`), sparse files and `user.*` extended attributes (the probe when a folder is
 chosen, [accounts.md](accounts.md)); the design was measured on Linux 7.2.

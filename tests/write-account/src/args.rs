@@ -15,7 +15,7 @@ use crate::harness::{Options, GRAPH};
 /// so it runs only against a test account, and refuses to start unless every guard holds: the
 /// drive both tokens reach is --graph-test-drive and is in write_test_drive_ids; it has less than
 /// 1 GiB in use and fewer than 1000 items, unless --large-test-drive says it is a test account
-/// that holds more; every write stays in /konedrive-write-test/<run id>/,
+/// that holds more; every write stays in the run's own folder under /konedrive-write-test/,
 /// which the run makes and puts into the recycle bin at the end; at most 64 MiB per file,
 /// 200 MiB and 500 requests per run. See docs/design/writes.md §8.1.
 #[derive(Debug, Parser)]

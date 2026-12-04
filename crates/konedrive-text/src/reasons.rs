@@ -30,11 +30,6 @@ const fn detailed(key: &'static str, sentence: &'static str, with_detail: &'stat
     ReasonText { key, bare: Some(Same(sentence)), detailed: Some(Same(with_detail)) }
 }
 
-/// A key with no sentence yet: shown as stored, with whatever stands behind it.
-const fn as_stored(key: &'static str) -> ReasonText {
-    ReasonText { key, bare: None, detailed: None }
-}
-
 const INCOMPLETE: &str = "KOneDrive's record of this change is incomplete ({key}): it stays here until the file is changed again.";
 
 /// Every key of `Reason`, in its order.
@@ -49,10 +44,13 @@ pub const REASONS: &[ReasonText] = &[
     bare("forbidden", "OneDrive does not allow this change, for example in a folder shared with you to view only: a refresh tries it again."),
     detailed("refused", "Refused by OneDrive.", "OneDrive refused it: {detail}"),
     bare("locked", "Locked in OneDrive (open for co-authoring): tried again later."),
-    as_stored("not-found"),
-    as_stored("changed-while-sending"),
-    as_stored("parent-not-in-onedrive"),
-    as_stored("hash-mismatch"),
+    bare("not-found", "OneDrive could not find the item or its destination folder, so KOneDrive will check for changes."),
+    bare("changed-while-sending", "The local file changed before or during upload, so KOneDrive will try again."),
+    bare(
+        "parent-not-in-onedrive",
+        "KOneDrive cannot send this change because the destination folder is missing from OneDrive or is never uploaded; it will be sent once that folder is uploaded.",
+    ),
+    bare("hash-mismatch", "The file contents in OneDrive did not match what was sent, so KOneDrive will retry the upload from the beginning."),
     bare("paused", "Paused with the account: it goes on when the pause ends."),
     bare("upload-session-open", "Its name in OneDrive is held by an upload of this folder that has not ended: tried again later."),
     bare("name-held-by-an-upload", "Its name in OneDrive is held by an unfinished upload (another device, or one abandoned): tried again later."),

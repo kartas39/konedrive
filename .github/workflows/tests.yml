@@ -1,15 +1,13 @@
-# The tests of a pull request.
-#
-# Into dev: the daemon's unit tests (on the runner itself) and the window's and
-# the Dolphin plugins' (in a Fedora container, where Qt and KDE Frameworks are
-# new enough). The catalogue of sentences has its own job in structure.yml.
+# The tests of every pull request (they go into main, the one branch): the
+# daemon's unit tests (on the runner itself) and the window's and the Dolphin
+# plugins' (in a Fedora container, where Qt and KDE Frameworks are new enough).
+# The catalogue of sentences has its own job in structure.yml.
 #
 # A release itself runs no test of the code (release.yml, docs/releasing.md).
 name: Tests
 
 on:
   pull_request:
-    branches: [dev]
 
 permissions:
   contents: read

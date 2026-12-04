@@ -51,7 +51,7 @@ The groups are `service`, `mounted_folder`, `file_writes`, `file_reads`, `daemon
 `cli`. The host needs `vng` (virtme-ng), QEMU and `/dev/kvm`, and no `sudo`:
 [`docs/developing.md`](docs/developing.md), "The VM suite".
 
-**What runs by itself.** A pull request into `dev` runs the daemon's unit tests, the window's and
+**What runs by itself.** A pull request into `main` runs the daemon's unit tests, the window's and
 the Dolphin plugins' tests and the structure checks. A release runs no test of the code:
 `docs/releasing.md`, "Where the tests run".
 
@@ -136,10 +136,11 @@ scripts/check-structure.sh
 Between crates the compiler keeps the order: `konedrive-graph` and `konedrive-tree` know
 nothing of the daemon.
 
-The same workflow checks that every link in a doc comment resolves:
+The same workflow builds the doc comments and fails on every warning of rustdoc, a link that does
+not resolve among them:
 
 ```
-RUSTDOCFLAGS="-D rustdoc::broken_intra_doc_links" cargo doc --locked --workspace --no-deps --document-private-items
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --document-private-items
 ```
 
 It sees a broken link, not a wrong one. What it does not catch:
@@ -150,8 +151,9 @@ It sees a broken link, not a wrong one. What it does not catch:
   level too high. Such a link is written with its full path (`crate::panic::write`).
 - **Test code**: what is under `#[cfg(test)]` is not documented, so the links in the doc
   comments of test modules and of the `testing` fixtures are not checked.
-- **A link from a public item's doc to a private item** resolves only because private items
-  are documented. rustdoc warns of each, and the check does not fail on a warning.
+- **A link from a public item's doc to a private item** is allowed
+  (`rustdoc::private_intra_doc_links` in the workspace's `Cargo.toml`): no crate is published,
+  and the docs are built with the private items.
 - **What rustdoc does not read**: a `//` comment, and a name in backticks that is not a link,
   can name a file, a function or a test that is gone.
 - **The compiler's version**: the workflow's `RUST_VERSION` is a second copy of the one in
@@ -194,13 +196,24 @@ something the project chose to keep. It is written for whoever implements.
 - How the code works, a decision that harms nobody and a detail of a test belong in the code and
   in `docs/design/`, not in the log.
 
+## Pull requests
+
+`main` is the one branch: open a pull request into `main`, from a branch of your own. The checks
+above ("What runs by itself") run on it, and it is merged with squash once they pass. A release
+is a tag on `main` (`docs/releasing.md`), not a branch.
+
+Leave "Allow edits by maintainers" ticked when you open a pull request. It is on by default, and
+`gh pr create` keeps it on unless you pass `--no-maintainer-edit`. When the base branch moves on
+while your pull request waits, we merge it into your branch so that the checks run against the
+current code; without the tick only you can.
+
 ## Commit style
 
-Look at `git log` before writing a commit message: this project writes commits as
-`type(scope): a plain-language sentence describing what changed`, in the imperative-adjacent,
-descriptive style already in the history (`fix(app): …`, `feat(daemon): …`, `docs(log): …`,
-rather than a terse label. Keep the scope to the part of the tree that changed
-(`app`, `daemon`, `dbus`, `docs`, …).
+Look at `git log` before writing a commit message. The first line is one plain sentence saying
+what is true once the change is in, in the present tense and with no prefix: "A work or school
+account signs in as a personal one does", "Nothing is downloaded or sent in the background while
+Microsoft does not answer". The body says what was wrong, what is so now, and why. A pull request
+is squashed into one commit, so its title is written the same way.
 
 ## Licensing
 

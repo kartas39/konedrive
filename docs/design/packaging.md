@@ -78,7 +78,7 @@ git is `0.0.0`, which every build writes over.
 
 Releases are built the same way by `.github/workflows/release.yml`, in a `fedora:44` and a
 `fedora:45` container; each pair is then installed in a clean container of the same Fedora before
-the tag and the release are made: `konedrive` first and alone, which must bring in no Qt, and
+the release is published: `konedrive` first and alone, which must bring in no Qt, and
 `konedrived --version` and `konedrivectl --version` must run; then `konedrive-kde`, and every
 program must find its libraries and the window must come up.
 
