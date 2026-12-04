@@ -2,57 +2,78 @@
 
 ## How a release happens
 
-By hand, two steps:
+`main` is the one working branch: every pull request goes into it and is squashed into one
+commit. A release is a tag on `main`, pushed by hand, in three steps:
 
-1. Merge `dev` into `main`, with a pull request and a merge commit (not a squash: `main` must hold
-   `dev`'s own commits, or the next merge finds them all again). The workflow below then releases `X.Y.Z`, the version in `Cargo.toml`,
-   and tags the commit `vX.Y.Z`.
-2. At once, a one-line pull request into `dev` that moves `version` in `[workspace.package]` of the
-   root `Cargo.toml` from `X.Y.Z` to `X.Y.(Z+1)` (or to the next minor or major version, when that
-   is what comes next). No other pull request changes it (below).
+1. `version` in `[workspace.package]` of the root `Cargo.toml` on `main` is the version to
+   release, `X.Y.Z` (the bump after the previous release put it there: step 3), and
+   `docs/release-notes/X.Y.Z.md`, when the release has notes written by hand, is merged.
+2. Tag the commit of `main` that is released, and push the tag:
 
-Every push to `main` runs the release workflow
-(`.github/workflows/release.yml`) on GitHub Actions. It builds and publishes; it runs no test of
-the code:
+   ```
+   git fetch origin
+   git tag vX.Y.Z <commit on main>      # usually origin/main
+   git push origin vX.Y.Z
+   ```
+
+3. At once, a one-line pull request into `main` that moves `version` from `X.Y.Z` to `X.Y.(Z+1)`
+   (or to the next minor or major version, when that is what comes next). No other pull request
+   changes it (below).
+
+Every pushed tag `vX.Y.Z` runs the release workflow (`.github/workflows/release.yml`) on GitHub
+Actions. It checks the tag, builds and publishes; it runs no test of the code:
 
 1. For Fedora 44 and for Fedora 45, each in its own container (`fedora:44`, `fedora:45`), it
-   installs the spec's build dependencies, chooses the version (below) and builds the RPMs with
-   `scripts/build-rpm.sh --version X.Y.Z`, the same script a local build uses, with that Fedora's
-   own Rust: `konedrive` and `konedrive-kde` for x86_64, and the source RPM. The dist tag in the
-   file names tells the two apart (`.fc44`, `.fc45`).
+   first checks the tag: it must be `v` and the version in `Cargo.toml` of the tagged commit
+   (`scripts/version.sh release`), and that commit must be on `main`. Either check failing stops
+   the run before anything is built. Then it installs the spec's build dependencies and builds the
+   RPMs with `scripts/build-rpm.sh --version X.Y.Z`, the same script a local build uses, with that
+   Fedora's own Rust: `konedrive` and `konedrive-kde` for x86_64, and the source RPM. The dist tag
+   in the file names tells the two apart (`.fc44`, `.fc45`).
 2. It keeps each Fedora's RPMs as the run's artifacts.
 3. In a clean container of that Fedora it installs `konedrive` alone, and checks that it brings
    in no Qt and that `konedrived --version` and `konedrivectl --version` run; then `konedrive-kde`,
    as a person on Plasma would, and checks that every program finds its libraries and that the
    window loads its interface and comes up hidden, with no display, on a bus of its own. A missing
    dependency of either package shows here.
-4. It tags the commit it built `vX.Y.Z` and publishes a GitHub Release, "KOneDrive X.Y.Z", with the
-   six RPMs and one `SHA256SUMS` for them all. The release notes are `docs/release-notes/X.Y.Z.md`, written by hand
-   and merged with the rest before the release; without that file they list the pull requests
-   merged since the previous tag.
+4. It publishes a GitHub Release for the tag, "KOneDrive X.Y.Z", with the six RPMs and one
+   `SHA256SUMS` for them all. The release notes are `docs/release-notes/X.Y.Z.md` of the tagged
+   commit, written by hand and merged before the tag; without that file they list the pull
+   requests merged since the previous tag.
 
-If a build or an install check fails for either Fedora, nothing is tagged or released.
+If a check, a build or an install check fails for either Fedora, nothing is released.
 
-It uses only the workflow's own token, with `contents: write` for the last step. Runs go one at a
-time, and a running release is never cancelled. GitHub keeps only one run waiting behind it,
-though: a merge that arrives while another run already waits replaces that run, so the commit of
-the replaced run gets no release of its own — the next release holds it.
+It uses only the workflow's own token, with `contents: write` for the last step; the tag is
+pushed by a person, never by the workflow. Runs go one at a time, and a running release is never
+cancelled. GitHub keeps only one run waiting behind it, though: a tag pushed while another run
+already waits replaces that run, and the replaced run's tag has no release until that run is run
+again.
 
-A failed run can be rerun. It builds the same version (the file's), finds the tag it pushed on
-the same commit and reuses it, and replaces the files of a release that already exists instead of
-making a second one. A tag `vX.Y.Z` that already exists on another commit stops the run: that is
-what happens when step 2 above was forgotten (the next merge into `main` still carries the version
-already released) — merge the bump into `dev` and `dev` into `main` again.
+**When a run fails**, the tag stays as it was pushed, and nothing is published before every check
+has passed:
 
-Run by hand (`gh workflow run release.yml --ref <branch>`), the workflow is a dry run unless it is
-run on `main` with the dry run turned off: it builds and tries the packages, and tags and publishes
-nothing. A dry run never takes the place of a release that waits its turn.
+- **The tag is not `v` and the file's version** (the bump of step 3 was forgotten, or the number
+  was mistyped), or **its commit is not on `main`**: nothing was built. Delete the tag
+  (`git push origin :refs/tags/vX.Y.Z` and `git tag -d vX.Y.Z`), then tag the right commit of
+  `main` with its version and push that tag. When it is the file's version that is wrong, its
+  pull request into `main` comes first.
+- **A build or an install check failed** for a reason outside the code (a mirror, the network):
+  rerun the failed jobs (`gh run rerun <run id> --failed`, or "Re-run failed jobs" on the run's
+  page). When the code must change: delete the tag as above, merge the fix into `main` by a pull
+  request, and tag the new commit with the same version; that tag never had a release.
+- **Publishing failed**: rerun it the same way. A rerun builds the same version from the same
+  commit, and replaces the files of a release that already exists for the tag instead of making
+  a second one.
+
+Run by hand (`gh workflow run release.yml --ref <branch>`), the workflow is a dry run: it builds
+and tries the packages, and publishes nothing. A dry run never takes the place of a release that
+waits its turn.
 
 ## Where the tests run
 
 Not in the release: on the pull requests (`.github/workflows/tests.yml`).
 
-**A pull request into `dev`** runs the fast tests:
+**A pull request into `main`** runs the fast tests:
 
 - the unit tests of the daemon, the Graph client, the reasons and the tree store
   (`cargo test -p konedrived -p konedrive-graph -p konedrive-reason -p konedrive-tree --lib --features konedrived/dev-tools`),
@@ -63,8 +84,8 @@ Not in the release: on the pull requests (`.github/workflows/tests.yml`).
 - the catalogue of sentences and the generated files, with the structure rules
   (`.github/workflows/structure.yml`).
 
-**A pull request into `main`** runs none of them again. The suite that mounts a folder
-(`tests/fuse-probe/run.sh`) runs by hand, in a `virtme-ng` VM on a developer's machine.
+The suite that mounts a folder (`tests/fuse-probe/run.sh`) runs by hand, in a `virtme-ng` VM on a
+developer's machine.
 
 **The Rust of the tests is fixed** (`RUST_VERSION` in `tests.yml` and `structure.yml`), so that a
 new compiler does not fail a pull request by itself; it is moved by hand, in a pull request. The
@@ -86,12 +107,13 @@ scripts/version.sh previous 0.1.2   # the tag before v0.1.2 (the release notes)
 ```
 
 **A release** is `X.Y.Z` exactly. `scripts/build-rpm.sh --version X.Y.Z` refuses any version but
-the file's. A tag only records a release; it plays no part in choosing the version.
+the file's. The tag does not choose the version: it must be `v` and the file's version, or the
+release stops before anything is built.
 
 **Any other build** — a local package, a dry run — is `X.Y.Z~dev.N` in the spec (RPM's `~`) and
 `X.Y.Z-dev.N` in `Cargo.toml` and on screen (a semver pre-release; Cargo refuses `~`, RPM refuses
 `-`). `N` is the number of commits in `HEAD`'s history, `git rev-list --count HEAD`: local history
-only, no tags, no network. Every merge into `dev` is one squashed commit, so `N` grows with each,
+only, no tags, no network. Every merge into `main` is one squashed commit, so `N` grows with each,
 and RPM orders the builds as they were made:
 
 ```
@@ -99,7 +121,7 @@ and RPM orders the builds as they were made:
 ```
 
 A newer build upgrades an older one with a plain `dnf upgrade`, and the release `X.Y.Z` upgrades
-every `X.Y.Z~dev.N`. Packages are built only from `dev` (a branch's `N` can pass a later `dev`
+every `X.Y.Z~dev.N`. Packages are built only from `main` (a branch's `N` can pass a later `main`
 build's).
 
 **What is shown**, as `Version 0.1.1-dev.57 · commit 5254595`: `konedrivectl --version` (its own
@@ -127,12 +149,11 @@ passes it.
 
 ## A dry run
 
-On GitHub, **Actions → Release → Run workflow**, on any branch. `dry_run` is on by default: the run
-builds the RPMs, tries them in a clean container and keeps them as its artifacts (downloadable from the run's page for 90 days),
-and tags and releases nothing. Its RPMs carry a local build's version, not the release's: the
+On GitHub, **Actions → Release → Run workflow**, on any branch. The run builds the RPMs, tries
+them in a clean container and keeps them as its artifacts (downloadable from the run's page for 90
+days), and releases nothing. Its RPMs carry a local build's version, not the release's: the
 file's version with a suffix that sorts below it (`0.1.2~dev.57`, as `scripts/version.sh local`
 prints it), so a machine that installs them is upgraded by the release with a plain `dnf
-upgrade`. Only a release is built as `X.Y.Z`. A run by hand with `dry_run` off
-releases, but only from `main`; on any other branch it stays a dry run.
+upgrade`. Only a pushed tag is built as `X.Y.Z` and released; a run by hand never is.
 
 Locally, the same build: `scripts/build-rpm.sh --version X.Y.Z`, with `X.Y.Z` the file's version.

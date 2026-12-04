@@ -1204,9 +1204,9 @@ What `docs/kio-behavior.md` was measured with.
 
 ### `.github/workflows/`
 
-- `release.yml` — a release on every push to `main`: the RPMs for each Fedora, each tried in a
-  clean container, then the tag and the release.
-- `tests.yml` — the tests of a pull request into `dev`: the daemon's unit tests, the window's and
+- `release.yml` — a release for every pushed tag `vX.Y.Z`: the tag checked against `Cargo.toml` and
+  `main`, the RPMs for each Fedora, each tried in a clean container, then the release.
+- `tests.yml` — the tests of every pull request (into `main`): the daemon's unit tests, the window's and
   the Dolphin plugins'.
 - `structure.yml` — on every pull request: the guard, the check of the links in the doc comments,
   and the generated C++ against the catalogue of sentences (`cargo test -p konedrive-text`).

@@ -51,7 +51,7 @@ The groups are `service`, `mounted_folder`, `file_writes`, `file_reads`, `daemon
 `cli`. The host needs `vng` (virtme-ng), QEMU and `/dev/kvm`, and no `sudo`:
 [`docs/developing.md`](docs/developing.md), "The VM suite".
 
-**What runs by itself.** A pull request into `dev` runs the daemon's unit tests, the window's and
+**What runs by itself.** A pull request into `main` runs the daemon's unit tests, the window's and
 the Dolphin plugins' tests and the structure checks. A release runs no test of the code:
 `docs/releasing.md`, "Where the tests run".
 
@@ -197,6 +197,10 @@ something the project chose to keep. It is written for whoever implements.
   in `docs/design/`, not in the log.
 
 ## Pull requests
+
+`main` is the one branch: open a pull request into `main`, from a branch of your own. The checks
+above ("What runs by itself") run on it, and it is merged with squash once they pass. A release
+is a tag on `main` (`docs/releasing.md`), not a branch.
 
 Leave "Allow edits by maintainers" ticked when you open a pull request. It is on by default, and
 `gh pr create` keeps it on unless you pass `--no-maintainer-edit`. When the base branch moves on
