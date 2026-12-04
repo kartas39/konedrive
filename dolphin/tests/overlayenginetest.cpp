@@ -21,10 +21,10 @@ using namespace testsupport;
 namespace
 {
 const QStringList Cloud{QStringLiteral(":/konedrive/overlays/online-only.svg")};
-const QStringList Syncing{QStringLiteral("state-sync")};
+const QStringList Syncing{QStringLiteral(":/konedrive/overlays/syncing.svg")};
 const QStringList CheckOutline{QStringLiteral(":/konedrive/overlays/locally-available.svg")};
 const QStringList CheckFilled{QStringLiteral(":/konedrive/overlays/kept-on-device.svg")};
-const QStringList Error{QStringLiteral("state-error")};
+const QStringList Error{QStringLiteral(":/konedrive/overlays/upload-blocked.svg")};
 
 /// inotify watches this process holds, as the kernel counts them
 /// (/proc/self/fdinfo lists one "inotify wd:" line per watch).
@@ -268,8 +268,7 @@ private Q_SLOTS:
         QCOMPARE(physicalDirectory(path), expected);
     }
 
-    /// The transfer and error badges and menu icons come from the installed
-    /// Breeze and Breeze Dark themes.
+    /// The pin and free-up-space menu icons exist in Breeze and Breeze Dark.
     void iconNamesExistInBreeze_data()
     {
         QTest::addColumn<QString>("theme");
@@ -280,9 +279,7 @@ private Q_SLOTS:
     void iconNamesExistInBreeze()
     {
         QFETCH(QString, theme);
-        QStringList names = overlayNames(Emblem::Syncing) + overlayNames(Emblem::Error);
-        names << QString::fromLatin1(AlwaysKeepIcon) << QString::fromLatin1(FreeUpSpaceIcon);
-        QCOMPARE(names.size(), 4);
+        const QStringList names{QString::fromLatin1(AlwaysKeepIcon), QString::fromLatin1(FreeUpSpaceIcon)};
         // The installed themes (XDG_DATA_DIRS/icons), not the copy of Breeze
         // some KDE libraries compile in under :/icons.
         QIcon::setThemeSearchPaths(QStandardPaths::locateAll(QStandardPaths::GenericDataLocation, QStringLiteral("icons"), QStandardPaths::LocateDirectory));

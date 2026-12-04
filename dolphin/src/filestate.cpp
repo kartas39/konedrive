@@ -169,18 +169,18 @@ Emblem emblemFor(FileState state, bool pinned)
 QStringList overlayNames(Emblem emblem)
 {
     // Dolphin accepts absolute Qt resource paths through QIcon::fromTheme().
-    // The overlay plugin embeds the three availability badges.
+    // The overlay plugin embeds all five badges.
     switch (emblem) {
     case Emblem::Cloud:
         return {QStringLiteral(":/konedrive/overlays/online-only.svg")};
     case Emblem::Syncing:
-        return {QStringLiteral("state-sync")};
+        return {QStringLiteral(":/konedrive/overlays/syncing.svg")};
     case Emblem::CheckOutline:
         return {QStringLiteral(":/konedrive/overlays/locally-available.svg")};
     case Emblem::CheckFilled:
         return {QStringLiteral(":/konedrive/overlays/kept-on-device.svg")};
     case Emblem::Error:
-        return {QStringLiteral("state-error")};
+        return {QStringLiteral(":/konedrive/overlays/upload-blocked.svg")};
     case Emblem::None:
         break;
     }

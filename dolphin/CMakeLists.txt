@@ -37,13 +37,15 @@ target_link_libraries(konedrive_dolphin_core PUBLIC Qt6::Core Qt6::DBus KF6::I18
 
 kcoreaddons_add_plugin(konedriveoverlay SOURCES src/overlayplugin.cpp INSTALL_NAMESPACE "kf6/overlayicon")
 target_link_libraries(konedriveoverlay PRIVATE konedrive_dolphin_core KF6::KIOCore)
-qt_add_resources(konedriveoverlay availability_badges
+qt_add_resources(konedriveoverlay overlay_badges
     PREFIX "/konedrive/overlays"
     BASE icons
     FILES
         icons/online-only.svg
         icons/locally-available.svg
-        icons/kept-on-device.svg)
+        icons/kept-on-device.svg
+        icons/syncing.svg
+        icons/upload-blocked.svg)
 
 kcoreaddons_add_plugin(konedriveactions SOURCES src/actionplugin.cpp INSTALL_NAMESPACE "kf6/kfileitemaction")
 target_link_libraries(konedriveactions PRIVATE konedrive_dolphin_core KF6::KIOWidgets KF6::CoreAddons KF6::I18n Qt6::Widgets)
