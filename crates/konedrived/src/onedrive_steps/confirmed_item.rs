@@ -126,8 +126,8 @@ pub fn to_confirmed_item(answer: &DriveItem, drive_id: &DriveId) -> Result<Confi
     let Some(parent_id) = parent.and_then(|parent| parent.id.clone()).filter(|id| !id.is_empty()) else { return Err(unreadable("with no parent")) };
     let Some(name) = answer.name.clone().filter(|name| !name.is_empty()) else { return Err(unreadable("with no name")) };
     let Some(etag) = answer.e_tag.clone().filter(|etag| !etag.is_empty()) else { return Err(unreadable("with no eTag")) };
-    // Graph spells one drive's id in more than one case: such an answer is of the folder's drive.
-    let answered_drive = parent.and_then(|parent| parent.drive_id.as_deref()).filter(|answered| !answered.eq_ignore_ascii_case(drive_id.as_str()));
+    // Personal hexadecimal ids may vary in case; opaque Business ids must match exactly.
+    let answered_drive = parent.and_then(|parent| parent.drive_id.as_deref()).filter(|answered| drive_id != *answered);
     let drive_id = match answered_drive {
         Some(answered) => DriveId::new(answered).ok_or_else(|| unreadable("in a drive that cannot be read"))?,
         None => drive_id.clone(),

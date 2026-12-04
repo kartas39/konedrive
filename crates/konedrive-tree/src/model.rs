@@ -170,24 +170,27 @@ pub fn usable_id(id: &str) -> bool {
 /// OneDrive ([`OneDriveItemReference`]). Never empty: an account that has no drive yet has
 /// none (`Option<DriveId>`).
 ///
-/// Graph does not spell one drive's id the same in every answer, so the id is made the same
-/// here, where it is made ([`new`](Self::new)): its ASCII letters in lower case, and nothing
-/// else changed. Two spellings of one drive are then one `DriveId`, in a comparison, as a key
-/// and in the store. Compared with a text, the text is read the same way.
+/// Graph can vary the case of personal drives' hexadecimal ids. Only those are normalized
+/// to lower case. Business ids (such as `b!…`) and other opaque ids retain their exact
+/// spelling: resource ids and base64 values are case-sensitive. Comparisons with text
+/// use the same rule as construction.
 ///
 /// Its text is taken by [`as_str`](Self::as_str) or [`into_string`](Self::into_string) and
 /// in no other way: it is no `str` by itself and is not formatted into a text, so that
-/// every place that takes the lowered text, which may not be the spelling Graph knows the
+/// every place that takes the normalized text, which may not be the spelling Graph knows the
 /// drive by, is found by those two names.
 #[derive(Clone, PartialEq, Eq, Hash, serde::Serialize)]
 #[serde(transparent)]
 pub struct DriveId(String);
 
 impl DriveId {
-    /// `text` as a drive id, its ASCII letters in lower case; `None` when it is empty.
+    /// `text` as a drive id; hexadecimal ids in lower case, opaque ids unchanged.
+    /// `None` when it is empty.
     pub fn new(text: impl Into<String>) -> Option<Self> {
         let mut text = text.into();
-        text.make_ascii_lowercase();
+        if text.bytes().all(|b| b.is_ascii_hexdigit()) {
+            text.make_ascii_lowercase();
+        }
         (!text.is_empty()).then_some(Self(text))
     }
 
@@ -201,7 +204,11 @@ impl DriveId {
 
     /// Whether `text` spells this drive's id.
     fn is_spelled(&self, text: &str) -> bool {
-        self.0.eq_ignore_ascii_case(text)
+        if self.0.bytes().all(|b| b.is_ascii_hexdigit()) {
+            self.0.eq_ignore_ascii_case(text)
+        } else {
+            self.0 == text
+        }
     }
 }
 
