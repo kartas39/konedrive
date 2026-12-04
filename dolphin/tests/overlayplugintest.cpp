@@ -23,10 +23,10 @@ using namespace testsupport;
 namespace
 {
 const QStringList Cloud{QStringLiteral(":/konedrive/overlays/online-only.svg")};
-const QStringList Syncing{QStringLiteral("state-sync")};
+const QStringList Syncing{QStringLiteral(":/konedrive/overlays/syncing.svg")};
 const QStringList CheckOutline{QStringLiteral(":/konedrive/overlays/locally-available.svg")};
 const QStringList CheckFilled{QStringLiteral(":/konedrive/overlays/kept-on-device.svg")};
-const QStringList Error{QStringLiteral("state-error")};
+const QStringList Error{QStringLiteral(":/konedrive/overlays/upload-blocked.svg")};
 } // namespace
 
 class OverlayPluginTest : public QObject
@@ -65,16 +65,18 @@ private Q_SLOTS:
         QCOMPARE(qobject_cast<KOverlayIconPlugin *>(QPluginLoader(ours.fileName()).instance()), m_plugin);
     }
 
-    void availabilityBadgesRender_data()
+    void badgesRender_data()
     {
         QTest::addColumn<QString>("path");
         QTest::newRow("online-only") << Cloud.first();
         QTest::newRow("locally-available") << CheckOutline.first();
         QTest::newRow("kept-on-device") << CheckFilled.first();
+        QTest::newRow("syncing") << Syncing.first();
+        QTest::newRow("upload-blocked") << Error.first();
     }
 
     /// Load the embedded artwork as Dolphin does for its overlay sizes.
-    void availabilityBadgesRender()
+    void badgesRender()
     {
         QFETCH(QString, path);
         const QIcon icon = QIcon::fromTheme(path);

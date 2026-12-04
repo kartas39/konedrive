@@ -49,7 +49,8 @@ pub fn is_read_only(scope: &str) -> bool {
 /// Base URLs, both ending in `/`. Tests point them at a mock server.
 #[derive(Debug, Clone)]
 pub struct Endpoints {
-    /// `https://login.microsoftonline.com/consumers/oauth2/v2.0/`
+    /// `https://login.microsoftonline.com/common/oauth2/v2.0/`: personal accounts and work or
+    /// school accounts alike; Microsoft finds the account's directory as it signs in.
     pub authority: Url,
     /// `https://graph.microsoft.com/v1.0/`
     pub graph: Url,
@@ -58,7 +59,7 @@ pub struct Endpoints {
 impl Endpoints {
     pub fn microsoft() -> Self {
         Self {
-            authority: Url::parse("https://login.microsoftonline.com/consumers/oauth2/v2.0/").unwrap(),
+            authority: Url::parse("https://login.microsoftonline.com/common/oauth2/v2.0/").unwrap(),
             graph: Url::parse("https://graph.microsoft.com/v1.0/").unwrap(),
         }
     }

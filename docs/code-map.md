@@ -1094,6 +1094,8 @@ Each has its file in `crates/konedrived/src/dbus/`.
 - `online-only.svg` — a blue cloud for a file available from OneDrive.
 - `locally-available.svg` — a green check in an outlined circle for a downloaded file.
 - `kept-on-device.svg` — a white check in a solid green circle for a pinned file or folder.
+- `syncing.svg` — white circular arrows in a solid blue circle for an item waiting to sync or transferring.
+- `upload-blocked.svg` — a white × in a solid red circle for an item whose upload is blocked.
 
 ### `dolphin/tests/`
 
