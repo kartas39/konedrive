@@ -36,3 +36,6 @@ tempfile.workspace = true
 url.workspace = true
 wiremock.workspace = true
 xattr.workspace = true
+
+[lints]
+workspace = true

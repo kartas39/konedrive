@@ -2,7 +2,7 @@
 //! and removed from it. What is here writes a row as it is told, with no rule of the rows
 //! asked but the one of names and the one of an item id of OneDrive, each asked wherever
 //! such a thing is written: only
-//! [`ItemStore`](super::ItemStore)'s operations and the operations on bindings call it, and
+//! [`ItemStore`]'s operations and the operations on bindings call it, and
 //! nothing outside `item_store` can.
 
 use std::ffi::OsStr;

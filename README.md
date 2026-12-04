@@ -35,8 +35,8 @@ folder of files at their real sizes, and a file downloads when something reads i
 
 ## Status
 
-Alpha. Built for Fedora 44 and 45 with KDE Plasma 6. Personal Microsoft accounts only; work and
-school accounts are not supported yet.
+Alpha. Built for Fedora 44 and 45 with KDE Plasma 6. Personal Microsoft accounts and work or school
+accounts (Microsoft 365, OneDrive for Business).
 
 ## Install
 
@@ -92,7 +92,6 @@ repository yet. Upgrading, removing and the details: [the user guide](docs/user-
 ## Roadmap
 
 1. A package repository (COPR), so that `dnf install` and `dnf upgrade` find the packages.
-2. Work and school accounts (Microsoft 365, OneDrive for Business).
 
 ## License
 
