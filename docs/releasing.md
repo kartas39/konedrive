@@ -16,9 +16,11 @@ commit. A release is a tag on `main`, pushed by hand, in three steps:
    git push origin vX.Y.Z
    ```
 
-3. Right after the release is published (`gh release view vX.Y.Z` shows it), a one-line pull
-   request into `main` that moves `version` from `X.Y.Z` to `X.Y.(Z+1)` (or to the next minor or
-   major version, when that is what comes next). No other pull request changes it (below).
+3. Right after the release is published (its run has passed, and
+   `gh release view vX.Y.Z --json isDraft --jq .isDraft` prints `false`: while its files upload,
+   the release is a draft), a one-line pull request into `main` that moves `version` from `X.Y.Z`
+   to `X.Y.(Z+1)` (or to the next minor or major version, when that is what comes next). No other
+   pull request changes it (below).
 
 Every pushed tag `vX.Y.Z` runs the release workflow (`.github/workflows/release.yml`) on GitHub
 Actions. It checks the tag, builds and publishes; it runs no test of the code:
