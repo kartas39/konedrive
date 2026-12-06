@@ -16,9 +16,9 @@ commit. A release is a tag on `main`, pushed by hand, in three steps:
    git push origin vX.Y.Z
    ```
 
-3. At once, a one-line pull request into `main` that moves `version` from `X.Y.Z` to `X.Y.(Z+1)`
-   (or to the next minor or major version, when that is what comes next). No other pull request
-   changes it (below).
+3. Right after the release is published (`gh release view vX.Y.Z` shows it), a one-line pull
+   request into `main` that moves `version` from `X.Y.Z` to `X.Y.(Z+1)` (or to the next minor or
+   major version, when that is what comes next). No other pull request changes it (below).
 
 Every pushed tag `vX.Y.Z` runs the release workflow (`.github/workflows/release.yml`) on GitHub
 Actions. It checks the tag, builds and publishes; it runs no test of the code:
@@ -60,7 +60,11 @@ has passed:
 - **A build or an install check failed** for a reason outside the code (a mirror, the network):
   rerun the failed jobs (`gh run rerun <run id> --failed`, or "Re-run failed jobs" on the run's
   page). When the code must change: delete the tag as above, merge the fix into `main` by a pull
-  request, and tag the new commit with the same version; that tag never had a release.
+  request, and tag the new commit with the same version; that tag never had a release. If the
+  bump of step 3 was merged before the run failed, `main` says the next version, and the workflow
+  refuses that tag: `X.Y.Z` is not released then. Delete its tag as above, and release the fix as
+  the next version, with `docs/release-notes/X.Y.Z.md` renamed to that version in the fix's pull
+  request.
 - **Publishing failed**: rerun it the same way. A rerun builds the same version from the same
   commit, and replaces the files of a release that already exists for the tag instead of making
   a second one.
