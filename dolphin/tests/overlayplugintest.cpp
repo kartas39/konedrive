@@ -82,7 +82,7 @@ private Q_SLOTS:
         const QIcon icon = QIcon::fromTheme(path);
         for (const int side : {8, 16, 22, 32, 64}) {
             const QSize size(side, side);
-            const QImage image = icon.pixmap(size).toImage();
+            const QImage image = icon.pixmap(size, 1.0).toImage();
             QCOMPARE(image.size(), size);
             QCOMPARE(image.pixelColor(0, 0).alpha(), 0);
             QVERIFY(image.pixelColor(side / 2, side / 2).alpha() >= 224);
