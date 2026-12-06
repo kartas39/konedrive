@@ -72,7 +72,7 @@ has passed:
   and its release; a fix to it is released as the next version, like any change.
 - **Publishing failed**: rerun it the same way. A rerun builds the same version from the same
   commit, and replaces the files of a release that already exists for the tag instead of making
-  a second one.
+  a second one. A release left a draft by an upload that broke off is published by the rerun.
 
 Run by hand (`gh workflow run release.yml --ref <branch>`), the workflow is a dry run: it builds
 and tries the packages, and publishes nothing. A dry run never takes the place of a release that

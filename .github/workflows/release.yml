@@ -224,15 +224,16 @@ jobs:
           cat SHA256SUMS
 
       # A rerun finds the release and replaces its files instead of making a
-      # second one. The notes are docs/release-notes/X.Y.Z.md of the tagged
-      # commit when it has one; else they list the pull requests merged since
-      # the previous tag.
+      # second one, and publishes it if a failed upload left it a draft. The
+      # notes are docs/release-notes/X.Y.Z.md of the tagged commit when it has
+      # one; else they list the pull requests merged since the previous tag.
       - name: Publish the release
         run: |
           tag="v$VERSION"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" dist/* --clobber
-            echo "release $tag existed: its files were replaced"
+            gh release edit "$tag" --draft=false
+            echo "release $tag existed: its files were replaced, and it is published"
           else
             if gh api "repos/$GH_REPO/contents/docs/release-notes/$VERSION.md?ref=$tag" \
                 -H 'Accept: application/vnd.github.raw' >notes.md 2>notes.err; then
