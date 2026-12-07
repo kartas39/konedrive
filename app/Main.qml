@@ -117,9 +117,14 @@ Kirigami.ApplicationWindow {
         showPage("signIn");
     }
 
-    /// The dialog that adds a OneDrive with the user's own app registration.
+    /// The dialog that adds a OneDrive with the user's own app registration; while an add
+    /// waits for its browser, the page of that add instead.
     function addOneDriveWithOwnApplication() {
-        ownApplicationDialog.open();
+        if (Accounts.adding) {
+            showPage("signIn");
+        } else {
+            ownApplicationDialog.open();
+        }
     }
 
     /// Opens the dialog that picks the folder of `item` (an AccountItem).

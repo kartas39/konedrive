@@ -169,8 +169,9 @@ private Q_SLOTS:
     }
 
     /// A change of app registration opens its sign-in and waits for it, as the command line
-    /// does: until ClientId and Tenant are the new ones, LastError says why not, or the window
-    /// gives it up. What it asked for is what the dialog opens with until a change goes through.
+    /// does: until ClientId and Tenant are the new ones, LastError says why not, the account is
+    /// signed out, or the window gives it up. What it asked for is what the dialog opens with
+    /// until a change goes through.
     void aChangeOfAppRegistrationWaitsForItsSignIn()
     {
         const QString own = QStringLiteral("0f8fad5b-d9cb-469f-a165-70867728950e");
@@ -204,6 +205,15 @@ private Q_SLOTS:
         QCOMPARE(controller.signInUrl(), QString());
         QTRY_VERIFY(m_daemon->account->calls.contains(QStringLiteral("CancelSignIn")));
 
+        // Signed out meanwhile: the sign-out gave it up.
+        controller.setAppRegistration(own, QStringLiteral("contoso.onmicrosoft.com"));
+        QTRY_VERIFY(controller.appRegistrationSignInPending());
+        m_daemon->account->set({{QStringLiteral("State"), QStringLiteral("signed-out")}});
+        QTRY_VERIFY(!controller.appRegistrationSignInPending());
+        QCOMPARE(controller.signInUrl(), QString());
+        m_daemon->account->set({{QStringLiteral("State"), QStringLiteral("signed-in")}});
+        QTRY_COMPARE(controller.state(), QStringLiteral("signed-in"));
+
         // Through: the new registration, and the dialog opens with it.
         controller.setAppRegistration(own, QStringLiteral("contoso.onmicrosoft.com"));
         QTRY_VERIFY(controller.appRegistrationSignInPending());
@@ -213,13 +223,13 @@ private Q_SLOTS:
         QVERIFY(!controller.appRegistrationSignInPending());
         QCOMPARE(controller.signInUrl(), QString());
         QCOMPARE(controller.registrationToEdit(), (QStringList{own, QStringLiteral("contoso.onmicrosoft.com")}));
-        QCOMPARE(openSpy.count(), 3);
+        QCOMPARE(openSpy.count(), 4);
 
         // The registration it has already: no sign-in. A refused call says so.
         controller.setAppRegistration(own, QStringLiteral("contoso.onmicrosoft.com"));
-        QTRY_VERIFY(m_daemon->account->calls.count(QStringLiteral("SetAppRegistration:%1:contoso.onmicrosoft.com").arg(own)) == 4);
+        QTRY_VERIFY(m_daemon->account->calls.count(QStringLiteral("SetAppRegistration:%1:contoso.onmicrosoft.com").arg(own)) == 5);
         QTRY_VERIFY(!controller.appRegistrationSignInPending());
-        QCOMPARE(openSpy.count(), 3);
+        QCOMPARE(openSpy.count(), 4);
         controller.setAppRegistration(QStringLiteral("bad"), QString());
         QTRY_COMPARE(controller.actionError(), QStringLiteral("The app registration was not changed: invalid client ID"));
         QVERIFY(!controller.appRegistrationSignInPending());

@@ -54,17 +54,20 @@
          them: two empty strings for KOneDrive's own. The tenant goes with the
          registration, not with the OneDrive: the organization never changes,
          and another drive is refused. The registration the account has
-         already: an empty URL, and nothing changes. Refused InvalidArgs with
+         already: an empty URL, and only the sign-in waiting for its browser
+         is given up. Refused InvalidArgs with
          SignIn's messages, and Failed for an account being removed, when the
          listener cannot be bound, and for an account with no drive recorded
          whose drive cannot be learned now. The sign-in asks for the scope of
          the account's mode, pinned to its email when it is read-write. A call
          that starts it clears LastError. State does not change while it waits:
          a signed-in account goes on syncing, a signed-out one stays signed
-         out. One sign-in at a time: a newer BeginSignIn, SetMode or
-         SetAppRegistration, or CancelSignIn, gives up the one waiting for its
-         browser, which ends saying nothing. On success config.toml and the
-         wallet are written together, ClientId and Tenant change, and the
+         out. One sign-in at a time: a newer BeginSignIn or SetAppRegistration,
+         a SetMode that starts a sign-in or makes a signed-in account
+         read-only, or CancelSignIn gives up the one waiting for its browser,
+         which ends saying nothing. On success config.toml is written, then
+         the new refresh token stored (a wallet that does not take it has
+         config.toml written back), ClientId and Tenant change, and the
          account goes on with its folder, files, pins and unsent changes as
          they were; a signed-out account is signed in, and what Microsoft
          granted decides Mode. Otherwise only LastError changes, saying why:

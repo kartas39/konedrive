@@ -142,13 +142,14 @@ One account: its sign-in, mode, state, quota, cached profile, stored secret.
 - `mod.rs` — `AccountService`: the sign-in state machine of one Microsoft account; the order of
   its locks.
 - `sign_in.rs` — starting, finishing and cancelling a sign-in; sign-out; the account's drive.
+  `[tests]`
 - `attempt.rs` — one browser sign-in, up to "these tokens, this drive, this email": an
   account's own, and a new account's.
 - `mode.rs` — `Account.SetMode`: the switch between read-only and read-write; the wish for
   read-only that waits until everything is sent, is forced or is taken back. `[tests]`
 - `app_registration_change.rs` — `Account.SetAppRegistration`: a sign-in with another app
-  registration, taken only once it reached the account's own drive, with `config.toml` and the
-  wallet written together. `[tests]`
+  registration, taken only once it reached the account's own drive. `config.toml` is written
+  first, then the wallet; a wallet that refuses has `config.toml` written back. `[tests]`
 - `state.rs` — the observable account state (`AccountSnapshot`), with the wish for read-only
   and the mode's note in `LastError` (`ModeNote`, also why the account may not write). `[tests]`
 - `account_trouble.rs` — what went wrong for an account, as cases with their data: a sign-in

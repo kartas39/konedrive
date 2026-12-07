@@ -73,6 +73,17 @@ async fn signed_in(sign_in_timeout: Duration) -> Fixture {
     f
 }
 
+/// The bodies of the token requests `server` received at `token_path` that hold `holding`.
+async fn token_requests(server: &MockServer, token_path: &str, holding: &str) -> Vec<String> {
+    let requests = server.received_requests().await.unwrap();
+    requests
+        .iter()
+        .filter(|r| r.url.path() == token_path)
+        .map(|r| String::from_utf8_lossy(&r.body).into_owned())
+        .filter(|body| body.contains(holding))
+        .collect()
+}
+
 /// What `config.toml` holds now.
 fn config_now(f: &Fixture) -> konedrived::config::Config {
     toml::from_str(&std::fs::read_to_string(Paths::in_dir(f.dir.path()).config_file).unwrap()).unwrap()
@@ -155,8 +166,9 @@ async fn a_change_that_reaches_another_drive_changes_nothing() {
     assert_eq!(f.svc.tokens().access_token().await.unwrap(), "AT1", "the old registration still refreshes");
 }
 
-/// A cancel, a newer change, a code Microsoft refuses and the timeout keep the old
-/// registration and leave the account as it was; a cancel says nothing.
+/// A cancel, a call for the registration the account has, a newer change, a code Microsoft
+/// refuses and the timeout keep the old registration and leave the account as it was; a cancel
+/// says nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_change_that_does_not_end_in_a_sign_in_keeps_the_old_registration() {
     let f = signed_in(Duration::from_secs(10)).await;
@@ -169,6 +181,15 @@ async fn a_change_that_does_not_end_in_a_sign_in_keeps_the_old_registration() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(registration_now(&f), unchanged());
     assert_eq!((f.svc.state().get().state, f.svc.state().get().published_error()), (SignInState::SignedIn, String::new()));
+
+    let given_up = f.svc.set_app_registration(NEW_CLIENT_ID, "consumers").await.unwrap();
+    assert_eq!(f.svc.set_app_registration(CLIENT_ID, "").await.unwrap(), "", "the registration it has");
+    // The browser of the change given up answers: its listener is gone, or its answer is not taken.
+    let query: std::collections::HashMap<String, String> = url::Url::parse(&given_up).unwrap().query_pairs().into_owned().collect();
+    let redirect = query["redirect_uri"].replace("localhost", "127.0.0.1");
+    let _ = reqwest::get(format!("{redirect}/?code=new-code&state={}", query["state"])).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(registration_now(&f), unchanged());
 
     let first = f.svc.set_app_registration(NEW_CLIENT_ID, "consumers").await.unwrap();
     let newer = f.svc.set_app_registration(NEW_CLIENT_ID, "consumers").await.unwrap();
@@ -231,12 +252,29 @@ async fn a_read_write_accounts_change_asks_for_read_write_pinned_to_its_email() 
             Ok::<_, konedrived::config::ConfigError>(())
         })
         .unwrap();
+    mock_new_registration(&f.server, "D1").await;
+    Mock::given(method("POST"))
+        .and(path(NEW_TOKEN_PATH))
+        .and(body_string_contains("code=read-write-code"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "token_type": "Bearer", "access_token": "AT-NEW", "expires_in": 3600, "refresh_token": "RT-NEW",
+            "scope": "Files.ReadWrite User.Read"
+        })))
+        .mount(&f.server)
+        .await;
     let url = f.svc.set_app_registration(NEW_CLIENT_ID, "consumers").await.unwrap();
     let parsed = url::Url::parse(&url).unwrap();
     let query: std::collections::HashMap<String, String> = parsed.query_pairs().into_owned().collect();
     assert_eq!(query["scope"], "Files.ReadWrite User.Read offline_access");
     assert_eq!((query["prompt"].as_str(), query["login_hint"].as_str()), ("login", "test@outlook.com"));
-    f.svc.cancel_sign_in().await;
+
+    simulate_browser(&url, "code=read-write-code").await;
+    let s = wait_for(f.svc.state(), |s| s.registration == new_registration()).await;
+    assert_eq!(s.mode, Mode::ReadWrite);
+    f.svc.tokens().invalidate().await;
+    assert_eq!(f.svc.tokens().access_token().await.unwrap(), "AT-NEW2");
+    let refreshes = token_requests(&f.server, NEW_TOKEN_PATH, "refresh_token=RT-NEW").await;
+    assert!(refreshes.last().is_some_and(|body| body.contains("Files.ReadWrite")), "the refresh asks to change files: {refreshes:?}");
 }
 
 /// Two accounts on different registrations: each refreshes, and signs in, with its own.
@@ -264,6 +302,8 @@ async fn each_account_refreshes_and_signs_in_with_its_own_registration() {
     let first = account("First", own_registration(), "RT0");
     let second = account("Second", new_registration(), "RT-NEW");
     assert_eq!(first.tokens().access_token().await.unwrap(), "AT1");
+    let refreshes = token_requests(&server, "/common/oauth2/v2.0/token", "refresh_token=RT0").await;
+    assert!(refreshes.iter().all(|body| body.contains(&format!("client_id={CLIENT_ID}"))) && !refreshes.is_empty(), "{refreshes:?}");
     assert_eq!(second.tokens().access_token().await.unwrap(), "AT-NEW2");
 
     let url = url::Url::parse(&second.begin_sign_in().await.unwrap()).unwrap();

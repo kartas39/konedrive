@@ -410,13 +410,14 @@ adding with a message that says so.
 are typed by the daemon's rules (`AccountsModel::clientIdProblem`, `tenantProblem`). "Add OneDrive
 with Own Application…" in the switcher's menu, and "Sign In with Own Application…" under "Sign
 In…", open it for an add; its "Sign In…" goes on as "Add Another OneDrive…" does, and the wait says
-what to do if Microsoft shows an error instead of its sign-in. What was typed stays while the
+what to do if Microsoft shows an error instead of its sign-in. While an add waits, "Add OneDrive
+with Own Application…" shows that add's page instead of the dialog. What was typed stays while the
 window runs. "Change…" on OneDrive Settings opens it for the account, with what the account has, or
 with what its last change asked for until a change goes through; an empty client ID goes back to
 konedrive's own. The change is `Account.SetAppRegistration`: its sign-in opens as Sign In's does,
 the line under the registration says it waits, with the link to copy and "Cancel", and the line
 shows the new registration once `ClientId` and `Tenant` change; otherwise the page's error says why.
-One sign-in of an account waits at a time: "Change…" is off while one waits for its browser, and
+A sign-out gives the change up. One sign-in of an account waits at a time: "Change…" is off while one waits for its browser, and
 Two-way sync with its buttons while the change waits.
 
 **The folder** is picked in a dialog, "Choose an Empty Folder for OneDrive", which nothing fills in:

@@ -354,9 +354,10 @@ of a sign-in with the new registration, as `SetMode("read-write")` does: the sco
 mode, its email filled in when it is read-write. Nothing changes until that sign-in has reached the
 drive `config.toml` records for the account, which is asked for first when none is recorded.
 Another drive is refused: another organization or another Microsoft account is another OneDrive.
-The account's one sign-in at a time is this one: a newer `BeginSignIn`, `SetMode` or
-`SetAppRegistration`, or `CancelSignIn`, gives it up, and it ends saying nothing. Then, under the
-token manager's refresh lock (`TokenManager::replace_client`), so that no refresh runs with a
+The account's one sign-in at a time is this one: a newer `BeginSignIn` or `SetAppRegistration`
+(one for the registration the account has included), a `SetMode` that starts a sign-in or makes a
+signed-in account read-only, or `CancelSignIn` gives it up, and it ends saying nothing. Then, under
+the token manager's refresh lock (`TokenManager::replace_client`), so that no refresh runs with a
 refresh token of one registration and the client of the other:
 
 1. `client_id`, `tenant` and `login_hint` are written to `config.toml`;
@@ -364,15 +365,18 @@ refresh token of one registration and the client of the other:
    and nothing has changed;
 3. the account takes the new registration and the new token.
 
-A daemon that stops between 1 and 2 leaves a refresh token of the old registration under the new
-one: the next refresh is refused, the account is signed out, and signing in again mends it. A
+A daemon that stops between 1 and 2, or a write back that fails as well, leaves a refresh token of
+the old registration under the new one in `config.toml`. The running daemon goes on with the old
+registration; from the next start the refresh is refused, the account is signed out, and signing in
+again mends it. A
 switch to read-write whose sign-in started with the old registration is refused once the change is
 made. On success the account goes on with its folder, files, pins and unsent changes as they were;
 a signed-out account is signed in, and what Microsoft granted decides the mode (§10). Otherwise
 only `LastError` changes, and says why.
 
 A daemon of 0.2.4 or before ignores the two keys and drops them at its first write: an account on
-its own registration is then signed out at its next refresh, and **Change…** gives it back.
+its own registration is then signed out at its next refresh. Once a daemon of this version runs
+again, **Change…** gives the registration back.
 
 ### 8.2 Add
 

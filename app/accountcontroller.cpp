@@ -135,11 +135,12 @@ void AccountController::applyProperties(const QVariantMap &properties)
     }
     // A change of app registration ends as the command line's does: the account on another
     // registration, or LastError saying why not (SetAppRegistration cleared it before it
-    // answered).
+    // answered). A sign-out gives it up too; a signed-out account's change keeps waiting.
     if (appRegistrationSignInPending()) {
         const bool refused = properties.contains(QStringLiteral("LastError")) && !m_lastError.isEmpty();
         const bool changed = QStringList{m_clientId, m_tenant} != m_registrationBefore;
-        if (changed || refused) {
+        const bool signedOut = previousState == SignedIn && m_state != SignedIn;
+        if (changed || refused || signedOut) {
             if (changed) {
                 m_triedRegistration.reset();
             }
@@ -311,9 +312,10 @@ void AccountController::setAppRegistration(const QString &clientId, const QStrin
 {
     const quint64 call = ++m_registrationCall;
     endAppRegistrationChange();
-    // Its sign-in takes the place of a switch to read-write's that waits for its browser; a
-    // switch to read-only that waits for what is unsent is no sign-in, and stays.
-    if (modeSignInPending()) {
+    // Its sign-in takes the place of a switch to read-write's, whether that waits for its
+    // browser or for SetMode's answer; a switch to read-only that waits for what is unsent is
+    // no sign-in, and stays.
+    if (m_switchingTo == ReadWrite) {
         ++m_modeCall;
         endModeSwitch();
     }

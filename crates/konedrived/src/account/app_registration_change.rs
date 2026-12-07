@@ -17,8 +17,8 @@ impl AccountService {
     /// `Account.SetAppRegistration`: the account signs in with `client_id` at `tenant` from
     /// now on — two empty strings for konedrive's own registration — once a sign-in with it
     /// has reached the drive `config.toml` records for the account. Answers that sign-in's URL,
-    /// which the caller opens, as for `BeginSignIn`; empty for the registration the account has
-    /// already, and nothing changes then.
+    /// which the caller opens, as for `BeginSignIn`. For the registration the account has
+    /// already it answers an empty URL, and only gives up the sign-in waiting for its browser.
     ///
     /// Refused `InvalidAppRegistration` for arguments [`AppRegistration::parse`] refuses, and
     /// `Failed` for an account being removed, when the listener cannot be bound, and when no
@@ -27,8 +27,9 @@ impl AccountService {
     /// The sign-in asks for the scope of the account's mode, pinned to its email when that is
     /// read-write, as `BeginSignIn`'s does. While it waits the account is as it was: a
     /// signed-in account goes on with its registration, a signed-out one stays signed out. It
-    /// gives up a sign-in still waiting for its browser, and a newer `BeginSignIn`, `SetMode`,
-    /// `SetAppRegistration` or `CancelSignIn` gives it up: then it ends saying nothing.
+    /// gives up a sign-in still waiting for its browser, and a newer `BeginSignIn` or
+    /// `SetAppRegistration`, a `SetMode` that starts a sign-in or makes a signed-in account
+    /// read-only, or `CancelSignIn` gives it up: then it ends saying nothing.
     pub async fn set_app_registration(self: &Arc<Self>, client_id: &str, tenant: &str) -> Result<String, AccountError> {
         let registration =
             AppRegistration::parse(client_id, tenant).map_err(|why| AccountError::InvalidAppRegistration(why.into()))?;
@@ -36,6 +37,9 @@ impl AccountService {
             return Err(AccountError::Failed(RETIRED.into()));
         }
         if self.state.get().registration == registration {
+            // Asked last, it is what the account keeps: a change to another one that waits
+            // for its browser is given up.
+            self.cancel_sign_in().await;
             return Ok(String::new());
         }
         // The sign-in is taken only for the account's recorded drive: with none recorded it
