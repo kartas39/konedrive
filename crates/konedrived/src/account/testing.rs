@@ -18,7 +18,7 @@ use crate::config::{ConfigStore, Paths, MIGRATED_LABEL};
 
 /// One account in a configuration of its own under `dir` (`config.toml`, and the account's
 /// files in `accounts/<id>/`): the configuration's first account, or a new one called
-/// `Personal`. It signs in with the client id `config.toml` has, or konedrive's own.
+/// `Personal`. It signs in with the app registration `config.toml` gives it, or konedrive's own.
 pub async fn single_account(
     dir: &Path,
     endpoints: Endpoints,

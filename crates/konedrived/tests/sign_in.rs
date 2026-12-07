@@ -177,7 +177,7 @@ async fn a_sign_in_that_succeeds_makes_the_account_under_its_email() {
     s.no_more_finished().await;
 }
 
-/// A sign-in the browser refuses, one that is cancelled and one `SetClientId` ends each
+/// A sign-in the browser refuses, one that is cancelled and one a newer `SignIn` ends each
 /// say how they ended, and nothing was ever made. `CancelSignIn` says whether it
 /// cancelled: with a number that is not under way it changes nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

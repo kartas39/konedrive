@@ -257,7 +257,7 @@ fn a_switch_to_read_only_that_waits_is_shown_with_its_count() {
     assert!(shown.contains("`konedrivectl --account Test account mode read-write` cancels"), "{shown}");
     assert!(!shown.contains("Last error"), "{shown}");
     assert_eq!(mode_shown_text("", "konedrivectl", "read-only", None, ""), "read-only\n");
-    assert_eq!(mode_shown_text("", "konedrivectl", "read-only", None, "no client id"), "read-only\nLast error: no client id\n");
+    assert_eq!(mode_shown_text("", "konedrivectl", "read-only", None, "config.toml cannot be written"), "read-only\nLast error: config.toml cannot be written\n");
 }
 
 /// `account mode read-only` says what came of it: switched, or waiting with the count and

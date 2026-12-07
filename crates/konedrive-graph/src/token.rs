@@ -78,8 +78,8 @@ struct Slots {
 pub struct TokenManager {
     secrets: Arc<dyn SecretStore>,
     state: Box<dyn RefreshReport>,
-    /// `None` while no client ID is configured. Its scope is what every refresh asks for:
-    /// the account's mode's (`AccountService::install_oauth`).
+    /// The client every refresh uses, of the account's app registration; `None` until one is
+    /// set. Its scope is what every refresh asks for: the account's mode's (`set_scope`).
     oauth: std::sync::Mutex<Option<OAuthClient>>,
     /// Held across a refresh, so concurrent callers wait for it instead of refreshing again,
     /// and across everything that changes the stored refresh token. A fresh cached token is

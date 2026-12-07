@@ -219,10 +219,10 @@ async fn graph_401_invalidates_the_cached_token_and_retries_once() {
     assert_eq!(s.published_error(), "");
 }
 
-/// With no client ID configured (e.g. `config.toml` was lost while a wallet item survives)
-/// the account stays signed in: its token is refreshed with the built-in client ID.
+/// An account on konedrive's own app registration (e.g. `config.toml` was lost while a wallet
+/// item survives) stays signed in: its token is refreshed with the built-in client ID.
 #[tokio::test]
-async fn refresh_with_no_client_id_set_uses_the_built_in_one() {
+async fn refresh_on_konedrives_registration_uses_the_built_in_client_id() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path(TOKEN_PATH))
@@ -255,7 +255,7 @@ async fn refresh_with_no_client_id_set_uses_the_built_in_one() {
     let svc = single_account(dir.path(), endpoints(&server), store.clone(), Duration::from_secs(10)).await
         .unwrap();
     // As `startup` would after a lost config.toml: the wallet still holds a token, so the
-    // service is signed in, but no client ID is configured.
+    // service is signed in, on konedrive's own registration.
     svc.state().update(|s| s.state = SignInState::SignedIn);
 
     svc.refresh_account_info().await;

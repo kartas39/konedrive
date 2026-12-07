@@ -43,7 +43,8 @@ it is read.
 
 A cancelled or failed sign-in leaves nothing behind. A personal Microsoft account and a work or
 school account are added the same way: Microsoft's page asks which one. Some organizations let
-konedrive in only once their administrator approves it; Microsoft's page then says so.
+konedrive in only once their administrator approves it; Microsoft's page then says so. Or add the
+OneDrive with an app registration of the organization's own (see "Your own app registration").
 
 ## The sync folder
 
@@ -72,8 +73,9 @@ downloaded for good, pin them ("Always keep on this device", under "Dolphin").
 
 ## The window
 
-The sidebar starts with the **account switcher**: the OneDrive shown, and a menu with every one and
-**Add Another OneDrive…**. Below it are the pages of that OneDrive.
+The sidebar starts with the **account switcher**: the OneDrive shown, and a menu with every one,
+**Add Another OneDrive…** and **Add OneDrive with Own Application…**. Below it are the pages of
+that OneDrive.
 
 - **Status** — what the folder is doing now: up to date, syncing, paused, or what needs your
   attention, with a line that leads to Issues. At the top: **Sync Now**, **Pause** or **Resume**,
@@ -93,7 +95,8 @@ The sidebar starts with the **account switcher**: the OneDrive shown, and a menu
   Folder**, and why: the Personal Vault, a OneNote notebook, a shared folder, a name Linux cannot
   hold. Such an item keeps its name: nothing here can be given it, also in another case, until
   the item is renamed in OneDrive.
-- **OneDrive Settings** — its name (**Rename…**), the Microsoft account, **Two-way sync**, the
+- **OneDrive Settings** — its name (**Rename…**), the Microsoft account, the app registration it
+  signs in with, and **Change…** for it, **Two-way sync**, the
   folder (**Use Another Folder…**), previews, the free space to keep, what is never uploaded,
   **Sign Out** and **Disconnect This OneDrive…**.
 
@@ -180,6 +183,59 @@ between two disks.
 computer. Its files stay where they are — those that were downloaded, and your own; a file that was
 never downloaded is not on this computer — and nothing in OneDrive is deleted. If changes were not
 sent to OneDrive yet, the window says how many before it goes on: they stay only on this computer.
+
+## Your own app registration
+
+KOneDrive signs in with its own app registration in Microsoft Entra. Some organizations let their
+people use only apps their administrator approved, or only their own: a OneDrive of such an
+organization is added with an app registration made there. Each OneDrive keeps its own
+registration until it is changed; the others are not affected.
+
+Make the registration, or ask your administrator to, in the Microsoft Entra admin center:
+**Entra ID → App registrations → New registration**.
+
+- **Name**: anything, for example `KOneDrive`.
+- **Supported account types**, and what goes into **Directory (tenant) ID** in KOneDrive:
+  - *Accounts in this organizational directory only*: the **Directory (tenant) ID** from the
+    registration's Overview, or a domain of the organization (`contoso.onmicrosoft.com`);
+  - *Accounts in any organizational directory*: `organizations`;
+  - *Accounts in any organizational directory and personal Microsoft accounts*: nothing;
+  - *Personal Microsoft accounts only*: `consumers`.
+- **Redirect URI**: the platform **Public client/native (mobile & desktop)** (the registration's
+  Authentication page calls it **Mobile and desktop applications**), the address
+  `http://localhost`. KOneDrive answers on a different port each time; Microsoft ignores the port
+  of a `localhost` address.
+- **API permissions → Add a permission → Microsoft Graph → Delegated permissions**: `Files.Read`,
+  `Files.ReadWrite`, `User.Read`, `offline_access`. `Files.ReadWrite` is asked for only when
+  two-way sync is turned on. Where people may not consent to apps themselves, the administrator
+  chooses **Grant admin consent**.
+- No client secret and no certificate.
+
+Copy the **Application (client) ID** from the registration's Overview, and the **Directory
+(tenant) ID** if the list above says so. Then choose **Add OneDrive with Own Application…** in
+the account switcher's menu, or **Sign In with Own Application…** when there is no OneDrive yet.
+From a terminal: `konedrivectl account add --client-id <id> [--tenant <tenant>]`.
+
+To change a OneDrive's registration, for example when the organization stops allowing KOneDrive's
+own and gives you one of its own, choose **Change…** beside **App registration** on its
+**OneDrive Settings** page. From a terminal: `konedrivectl account app-registration --client-id
+<id> [--tenant <tenant>]`, or `--konedrive` to go back to KOneDrive's own. You sign in again with
+the new registration, to the same OneDrive: its folder, its files and the changes not yet uploaded
+stay as they are. Until that sign-in succeeds nothing changes. A sign-in to another OneDrive is
+refused: another organization or another Microsoft account is a different OneDrive, added as one
+more.
+
+If Microsoft shows an error instead of its sign-in page:
+- *AADSTS700016* (application not found): the client ID is wrong, or the tenant is not the
+  registration's.
+- *AADSTS50011* (redirect URI): `http://localhost` is missing under **Mobile and desktop
+  applications**.
+- *AADSTS50194*: a registration for one organization needs its tenant.
+- *AADSTS9002331*: a registration for personal accounts only needs `consumers`.
+- *AADSTS90002*: the tenant is misspelt.
+
+If KOneDrive says *AADSTS7000218* (`client_secret`), the redirect URI is under **Web**: move it to
+**Mobile and desktop applications**.
 
 ## Uploading changes
 
@@ -286,8 +342,8 @@ To move or remove something in OneDrive, do it while the service runs.
 - **The folder stopped by itself.** After a fault the service takes the folder down, shows the
   cause on Status and starts it again by itself: after 1 minute, then 5, then 30, then every hour.
   **Try Again** there tries at once.
-- Files: `~/.config/konedrive/config.toml` (the client ID, and each account with its name and
-  folder; `config.toml.v1` is the single-account file it was migrated from, if any). Each
+- Files: `~/.config/konedrive/config.toml` (each account with its name, its folder and, when it
+  has one, its own app registration; `config.toml.v1` is the single-account file it was migrated from, if any). Each
   account's state is in `~/.local/state/konedrive/accounts/<id>/`: `account.json` (cached name
   and quota) and `fuse.sqlite` (the items of the drive, the pins, the activity log and the
   conflicts). That file can be lost without losing a file: it is made again from OneDrive and

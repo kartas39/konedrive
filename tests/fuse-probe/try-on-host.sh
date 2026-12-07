@@ -17,7 +17,6 @@ repo=$(cd "$here/../.." && pwd)
 trial=$HOME/.konedrive-fuse-trial
 pidfile=$trial/daemon.pid
 log=$trial/daemon.log
-installed_config=${XDG_CONFIG_HOME:-$HOME/.config}/konedrive/config.toml
 
 running() { [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2> /dev/null; }
 
@@ -71,15 +70,6 @@ case ${1:-} in
             tail -20 "$log"
             "$0" stop
             exit 1
-        fi
-        # The same app registration as the installed konedrive signs in with.
-        if ! grep -q '^client_id' "$trial/config/konedrive/config.toml" 2> /dev/null; then
-            id=$(sed -n 's/^client_id *= *"\(.*\)"$/\1/p' "$installed_config" | head -1)
-            if [ -n "$id" ]; then
-                konedrivectl set-client-id "$id"
-            else
-                echo "no client_id found in $installed_config: set it with konedrivectl set-client-id"
-            fi
         fi
         echo "the trial's daemon runs (pid $(cat "$pidfile")); its log: $log"
         echo "next: konedrivectl account add, then konedrivectl sync register <a new empty folder>"

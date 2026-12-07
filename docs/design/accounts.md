@@ -55,7 +55,7 @@ konedrived
 | Part | Where | State it owns, and who changes it |
 |---|---|---|
 | `ConfigStore` | `config/store.rs` | `config.toml` as last read or written. Every change goes through `ConfigStore::update` (§4.2) |
-| `AccountManager` | `daemon/manager.rs`, `daemon/manager/sign_in.rs` | The ordered list of accounts and the sign-in for a new account under way. It alone adds and removes accounts, and it alone writes the `Registry`'s list. One lock (`changing`) runs `SignIn`'s making of an account, `Remove`, `SetClientId` and the hold's two settings one at a time |
+| `AccountManager` | `daemon/manager.rs`, `daemon/manager/sign_in.rs` | The ordered list of accounts and the sign-in for a new account under way. It alone adds and removes accounts, and it alone writes the `Registry`'s list. One lock (`changing`) runs `SignIn`'s making of an account, `Remove` and the hold's two settings one at a time |
 | `Account` | `daemon/manager.rs` | Holds one account's `AccountService`, `SyncService` and paths, and the tasks that turn their state into `PropertiesChanged`; nothing else |
 | `AccountService` | `account/` | One account's sign-in state, tokens, cached profile and quota, wallet item, drive and mode. The order of its locks is in `account/mod.rs` |
 | `SyncService` | `account_folder/` | One account's folder and everything that runs for it. Its state changes only inside `SyncService::change` (`account_folder/folder.rs`) |
@@ -116,15 +116,16 @@ account leaves what the earlier ones did. The counts in the answer are summed.
 
 ```toml
 config_version = 2
-client_id = ""                  # empty: konedrive's own application registration (§8.1)
 
 [[accounts]]
 id = "3f9a1c0e5b7d"
-label = "ann@outlook.com"
+label = "ann@contoso.com"
 mode = "read-only"
 origin = "added"
 drive_id = "D1A2B3C4"
-login_hint = "ann@outlook.com"
+login_hint = "ann@contoso.com"
+client_id = "0f8fad5b-d9cb-469f-a165-70867728950e"   # its own app registration (§8.1)
+tenant = "contoso.onmicrosoft.com"                    # absent: common
 
 [accounts.root]                 # absent while the account has no folder
 path = "/home/ann/OneDrive"
@@ -140,7 +141,8 @@ Keys the example leaves out, each absent until it is set (`config/model.rs`):
   `[transfers]` with `max`, `large` and `download_after` ([mount.md](mount.md) §5);
   `write_test_drive_ids`, the drives a development build may export a read-write token for
   (§10), which decides no account's mode;
-- in an account: `ignore` and `machine_name` ([writes.md](writes.md) §3, §5), `thumbnails` (absent:
+- in an account: `client_id` and `tenant`, absent for an account on konedrive's own app
+  registration (§8.1); `ignore` and `machine_name` ([writes.md](writes.md) §3, §5), `thumbnails` (absent:
   on, [desktop.md](desktop.md) §8), `free_space_reserve_gb` (absent: 10, [pinning.md](pinning.md) §3),
   `paused_until` (the user's pause, which outlasts a restart), `read_only_wanted` (a switch to
   read-only that waits, [writes.md](writes.md) §2.3), and `legacy_token` and `migrate_files` while a
@@ -149,7 +151,8 @@ Keys the example leaves out, each absent until it is set (`config/model.rs`):
   `onedrive` is never brought up; it is kept as recorded, for a Forget.
 
 An account's own `pause_on_metered` or `on_battery`, where a file has one, is read only to be moved
-to the top-level key at the next start, the strictest value winning (`move_hold_settings`).
+to the top-level key at the next start, the strictest value winning (`move_hold_settings`). A
+top-level `client_id` is read only to be moved the other way, to the accounts (§8.1).
 
 The file is written whole, with mode `0600`: a key the daemon does not know, and every comment,
 is gone at the next write.
@@ -323,18 +326,60 @@ account's drive, recorded in `config.toml`, and its sync started, which mounts i
 
 ## 8. Adding and removing
 
-### 8.1 The client id
+### 8.1 The app registration
 
-Every account signs in with one Entra application, `Accounts.ClientId`. konedrive ships its own
-(`DEFAULT_CLIENT_ID`), so signing in needs nothing from the user; `config.toml`'s `client_id`
-overrides it for anyone who registers their own. `SetClientId` trims what it is given, accepts the
-canonical GUID form only, and is refused while any account is signing in or signed in.
+Each account signs in with an app registration in Microsoft Entra (`config::AppRegistration`), at
+`https://login.microsoftonline.com/<tenant>/oauth2/v2.0/`. konedrive ships its own
+(`DEFAULT_CLIENT_ID`) at `common`, so signing in needs nothing from the user (decisions 5.2, 5.13).
+An account added with a registration of its own keeps it in its entry: `client_id`, and `tenant`
+(absent: `common`). `Account.ClientId` and `Account.Tenant` say it, from the account's one copy in
+memory (`AccountSnapshot::registration`); every sign-in and every refresh of the account builds its
+OAuth client from it. A refresh token is bound to the client ID it was made for.
+
+`SignIn` and `SetAppRegistration` take a client ID in the canonical GUID form and a tenant of
+letters, digits, `.` and `-` (a tenant ID, a domain, `organizations` or `consumers`), trimmed; two
+empty strings are konedrive's own, and a tenant with no client ID is refused. What the file holds is
+read as written: the tenant goes into the address as one encoded path segment, and Microsoft refuses
+a value it does not know.
+
+The top-level `client_id` of before, the one registration every account signed in with, is given at
+the next start to every account without one of its own, with no tenant (every sign-in went to
+`common`), and leaves the file in the same write (`move_client_id`). With no account it is dropped.
+A write that fails is logged and shown in `Accounts.LastError`; the accounts sign in with the key
+until a later start moves it.
+
+**A change** (`Account.SetAppRegistration`, `account/app_registration_change.rs`) answers the URL
+of a sign-in with the new registration, as `SetMode("read-write")` does: the scope of the account's
+mode, its email filled in when it is read-write. Nothing changes until that sign-in has reached the
+drive `config.toml` records for the account, which is asked for first when none is recorded.
+Another drive is refused: another organization or another Microsoft account is another OneDrive.
+The account's one sign-in at a time is this one: a newer `BeginSignIn`, `SetMode` or
+`SetAppRegistration`, or `CancelSignIn`, gives it up, and it ends saying nothing. Then, under the
+token manager's refresh lock (`TokenManager::replace_client`), so that no refresh runs with a
+refresh token of one registration and the client of the other:
+
+1. `client_id`, `tenant` and `login_hint` are written to `config.toml`;
+2. the new refresh token is stored; a wallet that does not take it has `config.toml` written back,
+   and nothing has changed;
+3. the account takes the new registration and the new token.
+
+A daemon that stops between 1 and 2 leaves a refresh token of the old registration under the new
+one: the next refresh is refused, the account is signed out, and signing in again mends it. A
+switch to read-write whose sign-in started with the old registration is refused once the change is
+made. On success the account goes on with its folder, files, pins and unsent changes as they were;
+a signed-out account is signed in, and what Microsoft granted decides the mode (§10). Otherwise
+only `LastError` changes, and says why.
+
+A daemon of 0.2.4 or before ignores the two keys and drops them at its first write: an account on
+its own registration is then signed out at its next refresh, and **Change…** gives it back.
 
 ### 8.2 Add
 
-An account is added only by signing in. `Accounts.SignIn() → (u sign_in, s url)` starts a sign-in
-for a new account and answers its number and the URL to open; the window's **Sign In…** and
-**Add Another OneDrive…** and `konedrivectl account add` call it.
+An account is added only by signing in. `Accounts.SignIn(s client_id, s tenant) → (u sign_in, s
+url)` starts a sign-in for a new account with that app registration (§8.1), which the account will
+keep, and answers its number and the URL to open; the window's **Sign In…**, **Sign In with Own
+Application…**, **Add Another OneDrive…** and **Add OneDrive with Own Application…**, and
+`konedrivectl account add`, call it.
 
 The sign-in belongs to no account (`daemon/manager/sign_in.rs`). The manager runs it: the loopback
 listener, the authorization URL (read-only scopes, Microsoft's account picker), the wait for the
@@ -344,8 +389,9 @@ of the attempt are the ones an account's own sign-in runs, in one piece of code
 account's, nothing exists for it: no id, no entry in `config.toml`, no `accounts/<id>/`, no stored
 token, no object on the bus.
 
-`SignIn` is refused, with nothing started, when `config.toml` cannot be read (the account could not
-be written at the end), no client id can be had, or the listener cannot be bound. There is one
+`SignIn` is refused, with nothing started: `InvalidArgs` for what is not an app registration
+(§8.1), and `Failed` when `config.toml` cannot be read (the account could not be written at the
+end) or the listener cannot be bound. A refused call ends nothing. There is one
 sign-in for a new account at a time: a `SignIn` while one is under way ends that one as
 `cancelled`, but only once nothing can refuse the new one. Numbers are not reused while the daemon
 runs.
@@ -356,7 +402,7 @@ sign-in `SignIn` answered, unless the daemon stopped first:
 | Outcome | When | `message` | `account` |
 |---|---|---|---|
 | `signed-in` | the account was made and is in `List` | its label | its path |
-| `cancelled` | `CancelSignIn`, a newer `SignIn`, or `SetClientId` | empty | `/` |
+| `cancelled` | `CancelSignIn` or a newer `SignIn` | empty | `/` |
 | `already-added` | the drive is another account's (§6.2) | that account's label | that account's path |
 | `failed` | anything else, the timeout included | why | `/` |
 
@@ -364,8 +410,8 @@ sign-in `SignIn` answered, unless the daemon stopped first:
 settled first, which asks Graph, before the manager's `changing` lock is taken; the rest runs under
 that lock:
 
-1. the identity guard (§6.2) and the entry it allows — the label, the drive and the `login_hint` —
-   in one write of `config.toml`;
+1. the identity guard (§6.2) and the entry it allows — the label, the drive, the `login_hint` and
+   the app registration — in one write of `config.toml`;
 2. the account built (`accounts/<id>/`), its token stored and its session signed in; the wallet is
    asked with the lock held (A31);
 3. the account listed and put on the bus, and `SignInFinished` sent. Its name and quota are read
@@ -431,8 +477,8 @@ A `config.toml` with no `config_version`, or with `config_version = 1`, is a sin
    those says yes is the wallet asked whether the version-1 refresh token is there, through the
    presence check that needs no unlock, with 10 s to answer; no answer counts as yes.
 3. Yes: one account, `Personal`, read-only, `migrated`, with the drive the file recorded, both
-   migration flags set, and the folder from the `sync_root*` keys. No: version 2 with the client
-   id and no account.
+   migration flags set, the folder from the `sync_root*` keys, and the file's `client_id` as its
+   app registration (§8.1). No: version 2 with no account.
 4. The version-1 file is copied to `config.toml.v1` (mode `0600`), then version 2 is written
    atomically: the commit point. If either write fails, the store is poisoned for this run.
 

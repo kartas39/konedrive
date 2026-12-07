@@ -8,8 +8,8 @@ fn a_refused_mode_is_explained_by_its_name() {
     let prefix = "konedrivectl --account Test";
     let signed_out = account_refusal_text(AccountAction::SetMode("Test", "read-write", prefix), Some("org.konedrive.Error.NotSignedIn"), "x");
     assert!(signed_out.contains("`konedrivectl --account Test login`"), "{signed_out}");
-    let other = account_refusal_text(AccountAction::SetMode("Test", "read-write", prefix), Some("org.konedrive.Error.Failed"), "no client id");
-    assert_eq!(other, "Test was not switched to read-write: no client id");
+    let other = account_refusal_text(AccountAction::SetMode("Test", "read-write", prefix), Some("org.konedrive.Error.Failed"), "config.toml cannot be written");
+    assert_eq!(other, "Test was not switched to read-write: config.toml cannot be written");
     let read_only = dev_refusal_text(Some("org.konedrive.Error.ModeNotGranted"), "read-only", prefix);
     assert!(read_only.contains("`konedrivectl --account Test account mode read-write`"), "{read_only}");
     let unlisted = dev_refusal_text(Some("org.konedrive.Error.WritesNotAllowed"), "x", prefix);
