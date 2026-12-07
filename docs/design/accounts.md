@@ -338,14 +338,15 @@ OAuth client from it. A refresh token is bound to the client ID it was made for.
 
 `SignIn` and `SetAppRegistration` take a client ID in the canonical GUID form and a tenant of
 letters, digits, `.` and `-` (a tenant ID, a domain, `organizations` or `consumers`), trimmed; two
-empty strings are konedrive's own, and a tenant with no client ID is refused. What the file holds is
-read as written: the tenant goes into the address as one encoded path segment, and Microsoft refuses
-a value it does not know.
+empty strings are konedrive's own, and so is `DEFAULT_CLIENT_ID` at `common`, in any case; a tenant
+with no client ID is refused. What the file holds is read by the same rule with no other check, and
+an entry holding `DEFAULT_CLIENT_ID` at `common` loses both keys at its next write: the tenant goes
+into the address as one encoded path segment, and Microsoft refuses a value it does not know.
 
 The top-level `client_id` of before, the one registration every account signed in with, is given at
 the next start to every account without one of its own, with no tenant (every sign-in went to
-`common`), and leaves the file in the same write (`move_client_id`). With no account it is dropped.
-A write that fails is logged and shown in `Accounts.LastError`; the accounts sign in with the key
+`common`), and leaves the file in the same write (`move_client_id`). Empty, or `DEFAULT_CLIENT_ID`
+written out, it is konedrive's own and is only dropped, as it is with no account. A write that fails is logged and shown in `Accounts.LastError`; the accounts sign in with the key
 until a later start moves it.
 
 **A change** (`Account.SetAppRegistration`, `account/app_registration_change.rs`) answers the URL

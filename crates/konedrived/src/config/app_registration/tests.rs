@@ -30,6 +30,21 @@ fn a_client_id_with_a_tenant_keeps_the_tenant_as_typed() {
     }
 }
 
+/// konedrive's own client ID, in any case, is konedrive's registration at `common`; at another
+/// tenant it is a registration of the user's choice, kept as typed.
+#[test]
+fn the_built_in_client_id_at_common_is_konedrives_own_registration() {
+    for id in [DEFAULT_CLIENT_ID.to_owned(), DEFAULT_CLIENT_ID.to_uppercase(), format!(" {DEFAULT_CLIENT_ID} ")] {
+        for tenant in ["", "common", " COMMON "] {
+            assert_eq!(AppRegistration::parse(&id, tenant), Ok(AppRegistration::KOneDrive), "{id} {tenant}");
+            assert_eq!(AppRegistration::read(&id, tenant), AppRegistration::KOneDrive, "{id} {tenant}");
+        }
+        let at_consumers = own(id.trim(), named("consumers"));
+        assert_eq!(AppRegistration::parse(&id, "consumers"), Ok(at_consumers.clone()), "{id}");
+        assert_eq!(AppRegistration::read(&id, "consumers"), at_consumers, "{id}");
+    }
+}
+
 #[test]
 fn a_client_id_that_is_not_a_guid_is_refused_first() {
     assert_eq!(AppRegistration::parse("abc", "a/b"), Err(INVALID_CLIENT_ID));

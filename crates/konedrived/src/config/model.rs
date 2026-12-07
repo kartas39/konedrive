@@ -506,18 +506,33 @@ impl Config {
 
     /// The top-level `client_id` of before given to every account without a client ID of
     /// its own, with no tenant — every sign-in so far went to `common` — and taken out of the
-    /// file. The key, as it was; `None`, changing nothing, when there is none. An empty key
-    /// goes and gives nothing.
+    /// file. The key, as it was; `None`, changing nothing, when there is none. A key that is
+    /// konedrive's own registration, empty or
+    /// [`DEFAULT_CLIENT_ID`](crate::config::DEFAULT_CLIENT_ID) written out, goes and gives
+    /// nothing.
     pub fn take_old_client_id(&mut self) -> Option<String> {
         let key = self.old_client_id.take()?;
-        let id = key.trim();
+        let id = AppRegistration::read(&key, "").own_client_id().to_owned();
         if !id.is_empty() {
             for account in self.accounts.iter_mut().filter(|a| a.client_id.trim().is_empty()) {
-                account.client_id = id.to_owned();
+                account.client_id = id.clone();
                 account.tenant.clear();
             }
         }
         Some(key)
+    }
+
+    /// An account's `client_id` that is konedrive's own registration,
+    /// [`DEFAULT_CLIENT_ID`](crate::config::DEFAULT_CLIENT_ID) written out at `common`, is
+    /// taken out with its tenant, so that the next write of the file leaves both out: as read,
+    /// the account is on konedrive's registration either way.
+    pub(crate) fn drop_konedrive_client_ids(&mut self) {
+        for account in &mut self.accounts {
+            if !account.client_id.is_empty() && account.app_registration() == AppRegistration::KOneDrive {
+                account.client_id.clear();
+                account.tenant.clear();
+            }
+        }
     }
 
     /// The app registration account `id` signs in with: its own, else the top-level

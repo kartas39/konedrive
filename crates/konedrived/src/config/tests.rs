@@ -453,8 +453,8 @@ fn an_account_signs_in_with_its_own_registration_else_the_key_not_moved_else_kon
     assert_eq!(config.app_registration(&own).own_client_id(), CLIENT, "an account's own comes first");
 }
 
-/// Taking the key: none changes nothing; an empty one goes and gives nothing; one with no
-/// account goes; one with accounts goes to every account without its own, with no tenant.
+/// Taking the key: none changes nothing; an empty one, or konedrive's own client ID, goes and
+/// gives nothing; one with no account goes; one with accounts goes to every account without its own, with no tenant.
 #[test]
 fn the_old_client_id_is_taken_by_every_account_without_its_own() {
     const OLD: &str = "11111111-2222-3333-4444-555555555555";
@@ -467,6 +467,10 @@ fn the_old_client_id_is_taken_by_every_account_without_its_own() {
     assert_eq!(empty.take_old_client_id(), Some(String::new()));
     assert_eq!(empty, fresh());
 
+    let mut konedrives = Config { old_client_id: Some(DEFAULT_CLIENT_ID.into()), ..fresh() };
+    assert_eq!(konedrives.take_old_client_id(), Some(DEFAULT_CLIENT_ID.into()));
+    assert_eq!(konedrives, fresh(), "konedrive's own client ID goes and gives nothing");
+
     let mut alone = Config { old_client_id: Some(OLD.into()), ..Config::default() };
     assert_eq!(alone.take_old_client_id(), Some(OLD.into()));
     assert_eq!(alone, Config::default());
@@ -478,6 +482,32 @@ fn the_old_client_id_is_taken_by_every_account_without_its_own() {
     assert_eq!(both.old_client_id, None);
     let taken: Vec<(&str, &str)> = both.accounts.iter().map(|a| (a.client_id.as_str(), a.tenant.as_str())).collect();
     assert_eq!(taken, [(OLD, ""), (CLIENT, "")]);
+}
+
+/// An account entry holding konedrive's own client ID at `common` is on konedrive's
+/// registration, and loses the key with its tenant at the next write; at another tenant it is
+/// a registration of the user's choice and stays.
+#[tokio::test]
+async fn an_account_entry_with_konedrives_client_id_loses_it_at_the_next_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::in_dir(dir.path());
+    let text = format!(
+        "config_version = 2\n\n[[accounts]]\nid = \"3f9a1c0e5b7d\"\nlabel = \"A\"\nclient_id = \"{DEFAULT_CLIENT_ID}\"\ntenant = \"common\"\n\n\
+         [[accounts]]\nid = \"8c21d07a44e1\"\nlabel = \"B\"\nclient_id = \"{DEFAULT_CLIENT_ID}\"\ntenant = \"consumers\"\n"
+    );
+    std::fs::write(&paths.config_file, &text).unwrap();
+    let store = open(&paths).await;
+    let (a, b) = (id("3f9a1c0e5b7d"), id("8c21d07a44e1"));
+    let at_consumers = AppRegistration::Own { client_id: DEFAULT_CLIENT_ID.into(), tenant: Tenant::Named("consumers".into()) };
+    assert_eq!((store.app_registration(&a), store.app_registration(&b)), (AppRegistration::KOneDrive, at_consumers.clone()));
+    assert_eq!(std::fs::read_to_string(&paths.config_file).unwrap(), text, "read, and not written for it");
+
+    store.set_label(&b, "C").unwrap();
+    let written = std::fs::read_to_string(&paths.config_file).unwrap();
+    let on_disk: Config = toml::from_str(&written).unwrap();
+    let keys: Vec<(&str, &str)> = on_disk.accounts.iter().map(|a| (a.client_id.as_str(), a.tenant.as_str())).collect();
+    assert_eq!(keys, [("", ""), (DEFAULT_CLIENT_ID, "consumers")], "{written}");
+    assert_eq!(on_disk.accounts[1].app_registration(), at_consumers);
 }
 
 /// An account on konedrive's registration writes neither key; one on its own writes both, and

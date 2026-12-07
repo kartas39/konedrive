@@ -295,7 +295,8 @@ async fn nothing_to_move_writes_nothing() {
 
 /// The top-level `client_id` of before goes to every account without one of its own, with
 /// no tenant, and leaves the file in one write; a second start changes nothing. The empty key
-/// every file of before holds goes too, and so does a key with no account to take it.
+/// every file of before holds goes too, as does konedrive's own client ID written out, and a
+/// key with no account to take it.
 #[tokio::test]
 async fn the_top_level_client_id_moves_to_the_accounts_once() {
     const OWN: &str = "11111111-2222-3333-4444-555555555555";
@@ -308,6 +309,7 @@ async fn the_top_level_client_id_moves_to_the_accounts_once() {
     for (key, accounts, taken) in [
         (format!("client_id = \"{CLIENT}\"\n"), both.as_str(), [CLIENT, OWN]),
         ("client_id = \"\"\n".to_owned(), both.as_str(), ["", OWN]),
+        (format!("client_id = \"{}\"\n", crate::config::DEFAULT_CLIENT_ID.to_uppercase()), both.as_str(), ["", OWN]),
         (format!("client_id = \"{CLIENT}\"\n"), "", ["", ""]),
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -332,6 +334,20 @@ async fn the_top_level_client_id_moves_to_the_accounts_once() {
         move_client_id(&again);
         assert_eq!(std::fs::read_to_string(&paths.config_file).unwrap(), written, "the second start changes nothing");
     }
+}
+
+/// konedrive's own client ID in a version 1 file is konedrive's registration: the account
+/// carried over takes none.
+#[tokio::test]
+async fn a_version_1_file_with_konedrives_client_id_gives_the_account_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::in_dir(dir.path());
+    write_v1(&paths, &format!("client_id = \"{}\"\nsync_root = \"/home/ann/OneDrive\"\n", crate::config::DEFAULT_CLIENT_ID));
+    let store = open(&paths, None).await;
+    let [account] = store.snapshot().accounts.try_into().expect("one account");
+    assert_eq!((account.client_id.as_str(), account.tenant.as_str()), ("", ""));
+    let written = std::fs::read_to_string(&paths.config_file).unwrap();
+    assert!(!written.contains("client_id"), "{written}");
 }
 
 /// A file with no top-level `client_id` is not written, and an unreadable one is left to its

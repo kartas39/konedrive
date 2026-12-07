@@ -11,8 +11,8 @@ use serde::Deserialize;
 use crate::config::atomic::write_atomic;
 use crate::config::store::write_config;
 use crate::config::{
-    AccountConfig, AccountId, Config, ConfigError, ConfigStore, ConfigTrouble, DriveId, HoldSettings, Origin, Paths, RootConfig,
-    CONFIG_VERSION, MIGRATED_LABEL,
+    AccountConfig, AccountId, AppRegistration, Config, ConfigError, ConfigStore, ConfigTrouble, DriveId, HoldSettings, Origin, Paths,
+    RootConfig, CONFIG_VERSION, MIGRATED_LABEL,
 };
 
 /// `config.toml`, version 1: no `config_version`, one account, one folder. Only read.
@@ -87,11 +87,12 @@ async fn to_v2(v1: V1Config, paths: &Paths, legacy_token: impl Future<Output = b
         source: v1.sync_root_source,
         baloo_excluded: v1.sync_root_baloo_excluded,
     });
-    // The client ID every sign-in went with, to `common`, goes to the account.
+    // The client ID every sign-in went with, to `common`, goes to the account, unless it is
+    // konedrive's own.
     let accounts = if carry {
         vec![AccountConfig {
             drive_id: DriveId::new(v1.sync_root_drive_id),
-            client_id: v1.client_id.trim().to_owned(),
+            client_id: AppRegistration::read(&v1.client_id, "").own_client_id().to_owned(),
             legacy_token: true,
             migrate_files: true,
             root,
@@ -222,7 +223,9 @@ pub fn move_client_id(store: &ConfigStore) {
     let moved = store.update(|config| Ok::<_, ConfigError>(config.take_old_client_id().map(|key| (key, config.accounts.len()))));
     match moved {
         Ok(None) => {}
-        Ok(Some((key, _))) if key.trim().is_empty() => tracing::info!("config.toml: the empty top-level client_id is dropped"),
+        Ok(Some((key, _))) if AppRegistration::read(&key, "") == AppRegistration::KOneDrive => {
+            tracing::info!("config.toml: the top-level client_id {key:?}, konedrive's own registration, is dropped")
+        }
         Ok(Some((key, 0))) => tracing::info!("config.toml: the top-level client_id {key:?} is dropped: no account signed in with it"),
         Ok(Some((key, _))) => {
             tracing::info!("config.toml: the top-level client_id {key:?} moved to every account without one of its own")

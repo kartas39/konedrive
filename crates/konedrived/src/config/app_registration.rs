@@ -10,6 +10,12 @@ use crate::config::is_valid_client_id;
 /// one in `config.toml` instead.
 pub const DEFAULT_CLIENT_ID: &str = "384b100c-c384-4a68-99b2-17a596bb66b9";
 
+/// Whether `client_id`, trimmed, is [`DEFAULT_CLIENT_ID`] in any case: at `common` it is
+/// konedrive's own registration, written out.
+fn is_konedrives(client_id: &str) -> bool {
+    client_id.eq_ignore_ascii_case(DEFAULT_CLIENT_ID)
+}
+
 /// What a client ID that is not a GUID is refused with.
 pub const INVALID_CLIENT_ID: &str = "invalid client ID: expected a GUID like 00000000-0000-0000-0000-000000000000";
 
@@ -86,18 +92,21 @@ pub enum AppRegistration {
 impl AppRegistration {
     /// An account's `client_id` and `tenant` as `config.toml` has them, with no check: no
     /// client ID is konedrive's own registration, and a tenant counts only beside one.
+    /// [`DEFAULT_CLIENT_ID`] at `common` is konedrive's own too; at another tenant it is a
+    /// registration of the user's choice.
     pub fn read(client_id: &str, tenant: &str) -> Self {
         let client_id = client_id.trim();
-        if client_id.is_empty() {
+        let tenant = Tenant::read(tenant);
+        if client_id.is_empty() || (is_konedrives(client_id) && tenant == Tenant::Common) {
             Self::KOneDrive
         } else {
-            Self::Own { client_id: client_id.to_owned(), tenant: Tenant::read(tenant) }
+            Self::Own { client_id: client_id.to_owned(), tenant }
         }
     }
 
     /// The arguments of `Accounts.SignIn` and `Account.SetAppRegistration`, trimmed: two
-    /// empty strings are konedrive's own registration. `Err` is the sentence `InvalidArgs`
-    /// says.
+    /// empty strings are konedrive's own registration, and so is [`DEFAULT_CLIENT_ID`] at
+    /// `common`. `Err` is the sentence `InvalidArgs` says.
     pub fn parse(client_id: &str, tenant: &str) -> Result<Self, &'static str> {
         let client_id = client_id.trim();
         if !client_id.is_empty() && !is_valid_client_id(client_id) {
@@ -107,6 +116,7 @@ impl AppRegistration {
         match (client_id.is_empty(), tenant) {
             (true, Tenant::Common) => Ok(Self::KOneDrive),
             (true, Tenant::Named(_)) => Err(TENANT_WITHOUT_CLIENT_ID),
+            (false, Tenant::Common) if is_konedrives(client_id) => Ok(Self::KOneDrive),
             (false, tenant) => Ok(Self::Own { client_id: client_id.to_owned(), tenant }),
         }
     }

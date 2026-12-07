@@ -100,7 +100,11 @@ fn read(file: &Path) -> Result<FileRead, String> {
             let config = toml::from_str(&text).map_err(unreadable)?;
             Ok(FileRead::V1 { text, config })
         }
-        Some(toml::Value::Integer(2)) => Ok(FileRead::V2(toml::from_str(&text).map_err(unreadable)?)),
+        Some(toml::Value::Integer(2)) => {
+            let mut config: Config = toml::from_str(&text).map_err(unreadable)?;
+            config.drop_konedrive_client_ids();
+            Ok(FileRead::V2(config))
+        }
         Some(toml::Value::Integer(n)) if *n > 2 => Err(format!(
             "{} was written by a newer version of konedrive (configuration version {n})",
             file.display()

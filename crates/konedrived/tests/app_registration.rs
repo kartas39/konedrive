@@ -273,24 +273,28 @@ async fn each_account_refreshes_and_signs_in_with_its_own_registration() {
 }
 
 /// A daemon started on a file with the top-level `client_id` of before gives it to its
-/// accounts, and `Account.ClientId` says so; the key leaves the file.
+/// accounts, and `Account.ClientId` says so; the key leaves the file. konedrive's own client ID
+/// written out there, as a file of before may hold it, is konedrive's registration: no account
+/// takes it, and it leaves the file too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_daemon_gives_the_top_level_client_id_to_its_accounts() {
-    let bus = konedrive_dbus::testing::TestBus::start();
-    let server = MockServer::start().await;
-    let dir = tempfile::tempdir().unwrap();
-    let config_file = Paths::in_dir(dir.path()).config_file;
-    std::fs::write(
-        &config_file,
-        format!("config_version = 2\nclient_id = \"{CLIENT_ID}\"\n\n[[accounts]]\nid = \"3f9a1c0e5b7d\"\nlabel = \"Personal\"\n"),
-    )
-    .unwrap();
-    let wallet = std::sync::Arc::new(konedrived::account::testing::MemoryWallet::default());
-    let _daemon = start_daemon(&bus, dir.path(), endpoints(&server), wallet, Duration::from_secs(5)).await;
-    let client = bus.connect().await;
-    let proxy = konedrive_dbus::accounts::AccountProxy::new(&client, "/org/konedrive/Accounts/3f9a1c0e5b7d").await.unwrap();
-    assert_eq!((proxy.client_id().await.unwrap(), proxy.tenant().await.unwrap()), (CLIENT_ID.to_owned(), String::new()));
-    let written = std::fs::read_to_string(&config_file).unwrap();
-    assert!(!written.split("[[accounts]]").next().unwrap().contains("client_id"), "{written}");
-    assert!(written.contains(&format!("client_id = \"{CLIENT_ID}\"")), "{written}");
+    for (key, taken) in [(CLIENT_ID, CLIENT_ID), (DEFAULT_CLIENT_ID, "")] {
+        let bus = konedrive_dbus::testing::TestBus::start();
+        let server = MockServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let config_file = Paths::in_dir(dir.path()).config_file;
+        std::fs::write(
+            &config_file,
+            format!("config_version = 2\nclient_id = \"{key}\"\n\n[[accounts]]\nid = \"3f9a1c0e5b7d\"\nlabel = \"Personal\"\n"),
+        )
+        .unwrap();
+        let wallet = std::sync::Arc::new(konedrived::account::testing::MemoryWallet::default());
+        let _daemon = start_daemon(&bus, dir.path(), endpoints(&server), wallet, Duration::from_secs(5)).await;
+        let client = bus.connect().await;
+        let proxy = konedrive_dbus::accounts::AccountProxy::new(&client, "/org/konedrive/Accounts/3f9a1c0e5b7d").await.unwrap();
+        assert_eq!((proxy.client_id().await.unwrap(), proxy.tenant().await.unwrap()), (taken.to_owned(), String::new()), "{key}");
+        let written = std::fs::read_to_string(&config_file).unwrap();
+        assert!(!written.split("[[accounts]]").next().unwrap().contains("client_id"), "{written}");
+        assert_eq!(written.contains(&format!("client_id = \"{key}\"")), !taken.is_empty(), "{written}");
+    }
 }
