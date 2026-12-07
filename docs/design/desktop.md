@@ -416,7 +416,8 @@ with what its last change asked for until a change goes through; an empty client
 konedrive's own. The change is `Account.SetAppRegistration`: its sign-in opens as Sign In's does,
 the line under the registration says it waits, with the link to copy and "Cancel", and the line
 shows the new registration once `ClientId` and `Tenant` change; otherwise the page's error says why.
-"Change…" is off while a sign-in of the account waits for its browser.
+One sign-in of an account waits at a time: "Change…" is off while one waits for its browser, and
+Two-way sync with its buttons while the change waits.
 
 **The folder** is picked in a dialog, "Choose an Empty Folder for OneDrive", which nothing fills in:
 after a sign-in, by "Choose Folder…" on Status, and by "Use Another Folder…" of a folder that

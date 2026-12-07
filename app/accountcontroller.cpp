@@ -219,12 +219,14 @@ void AccountController::setLabel(const QString &label)
 
 void AccountController::signIn()
 {
-    // The daemon gives up a sign-in still waiting for its browser for this one.
-    ++m_modeCall;
-    endModeSwitch();
-    ++m_registrationCall;
-    endAppRegistrationChange();
     call(m_iface->BeginSignIn(), [this](const QDBusPendingCall &pending) {
+        // The daemon gave up a sign-in still waiting for its browser for this one.
+        if (modeSignInPending()) {
+            ++m_modeCall;
+            endModeSwitch();
+        }
+        ++m_registrationCall;
+        endAppRegistrationChange();
         const QDBusPendingReply<QString> reply = pending;
         m_signInUrl = reply.value();
         Q_EMIT signInUrlChanged();
@@ -259,6 +261,8 @@ void AccountController::setMode(const QString &mode, bool force)
 {
     const quint64 call = ++m_modeCall;
     endModeSwitch();
+    // The page offers no switch while a change of app registration waits for its browser: one
+    // sign-in at a time. One asked for anyway ends it here, as the two share the sign-in link.
     ++m_registrationCall;
     endAppRegistrationChange();
     m_switchingTo = mode;
@@ -307,8 +311,12 @@ void AccountController::setAppRegistration(const QString &clientId, const QStrin
 {
     const quint64 call = ++m_registrationCall;
     endAppRegistrationChange();
-    ++m_modeCall;
-    endModeSwitch();
+    // Its sign-in takes the place of a switch to read-write's that waits for its browser; a
+    // switch to read-only that waits for what is unsent is no sign-in, and stays.
+    if (modeSignInPending()) {
+        ++m_modeCall;
+        endModeSwitch();
+    }
     m_changingRegistration = true;
     m_registrationBefore = {m_clientId, m_tenant};
     m_triedRegistration = QStringList{clientId.trimmed(), tenant.trimmed()};
