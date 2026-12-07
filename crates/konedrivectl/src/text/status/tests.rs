@@ -121,7 +121,52 @@ fn a_value_the_daemon_does_not_have_leaves_its_line_out() {
          Items:                  3 in OneDrive, 3 in the folder\n"
     );
     let account = super::AccountStatus { state: Some("signed-in".into()), email: "ann@outlook.com".into(), ..Default::default() };
-    assert_eq!(super::status_text(&account, Some("id")), "State:      signed-in\nClient ID:  id\n");
+    assert_eq!(super::status_text(&account, true), "State:      signed-in\n");
+}
+
+/// An account on its own app registration has its client ID and its tenant in `status`, under
+/// `Overall:`; `common` is said in words. An account on KOneDrive's has neither line.
+#[test]
+fn status_shows_an_own_registration_and_nothing_for_konedrives() {
+    let account = |client_id: &str, tenant: &str| super::AccountStatus {
+        label: Some("ann@contoso.com".into()),
+        state: Some("signed-in".into()),
+        overall: Some(Reason::UpToDate.into()),
+        mode: Some("read-only".into()),
+        registration: Some((client_id.into(), tenant.into())),
+        ..Default::default()
+    };
+    let id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    assert_eq!(
+        status_text(&account(id, "contoso.onmicrosoft.com"), true),
+        "Label:      ann@contoso.com
+State:      signed-in
+Overall:    ok — up to date
+Client ID:  0f8fad5b-d9cb-469f-a165-70867728950e (your own app registration)
+Tenant:     contoso.onmicrosoft.com
+Mode:       read-only
+"
+    );
+    assert!(status_text(&account(id, ""), false).contains("Tenant:     common (any organization and personal accounts)\n"));
+    let konedrives = status_text(&account("", ""), false);
+    assert!(!konedrives.contains("Client ID:") && !konedrives.contains("Tenant:"), "{konedrives}");
+}
+
+/// `account app-registration` with no option: the two lines of an own registration, under the
+/// account's label when there are several; KOneDrive's in words.
+#[test]
+fn the_registration_shown_is_status_lines_or_konedrives_own() {
+    let id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    assert_eq!(
+        super::registration_shown_text("", id, "consumers"),
+        "Client ID:  0f8fad5b-d9cb-469f-a165-70867728950e (your own app registration)\nTenant:     consumers\n"
+    );
+    assert_eq!(
+        super::registration_shown_text("Work: ", id, ""),
+        "Work:\nClient ID:  0f8fad5b-d9cb-469f-a165-70867728950e (your own app registration)\n\
+         Tenant:     common (any organization and personal accounts)\n"
+    );
+    assert_eq!(super::registration_shown_text("Work: ", "", ""), "Work: KOneDrive's own app registration\n");
 }
 
 /// The `Overall:` line says the state the daemon decided, in words by its reason; the
@@ -174,7 +219,7 @@ fn status_prints_the_overall_line() {
         ..Default::default()
     };
     assert_eq!(
-        super::status_text(&account, None),
+        super::status_text(&account, false),
         "State:      signed-in
 Overall:    offline — cannot reach OneDrive (timed out); trying again
 "
@@ -197,14 +242,14 @@ fn the_mode_line_says_a_read_write_account_whose_folder_is_read_only_for_now() {
 #[test]
 fn a_switch_to_read_only_that_waits_is_shown_with_its_count() {
     let waits = AccountStatus { mode: Some("read-write".to_owned()), read_only_wish: Some(1), ..AccountStatus::default() };
-    assert_eq!(status_text(&waits, None), "Mode:       read-write, switching to read-only: 1 change still to send\n");
+    assert_eq!(status_text(&waits, false), "Mode:       read-write, switching to read-only: 1 change still to send\n");
     let failed = AccountStatus { last_error: "no network".to_owned(), ..waits.clone() };
     assert_eq!(
-        status_text(&failed, None),
+        status_text(&failed, false),
         "Mode:       read-write, switching to read-only: 1 change still to send\nLast error: no network\n"
     );
     let plain = AccountStatus { read_only_wish: None, ..failed.clone() };
-    assert_eq!(status_text(&plain, None), "Mode:       read-write\nLast error: no network\n");
+    assert_eq!(status_text(&plain, false), "Mode:       read-write\nLast error: no network\n");
 
     let shown = mode_shown_text("Test: ", "konedrivectl --account Test", "read-write", Some(3), "");
     assert!(shown.starts_with("Test: read-write\nSwitching to read-only: 3 changes still to send. "), "{shown}");
@@ -256,5 +301,5 @@ fn the_wait_onedrive_asked_for_is_said_with_the_time_left_and_the_file_refused()
     assert!(!super::sync_status_text(&calm, "konedrivectl", 1_000_000).contains("Asked to wait:"));
 
     let account = super::AccountStatus { state: Some("signed-in".into()), overall: Some(Reason::Throttled.into()), retry_after: 240, ..Default::default() };
-    assert!(super::status_text(&account, None).contains("Overall:    paused — OneDrive asked to wait: 4 min left\n"));
+    assert!(super::status_text(&account, false).contains("Overall:    paused — OneDrive asked to wait: 4 min left\n"));
 }

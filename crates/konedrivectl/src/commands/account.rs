@@ -7,9 +7,13 @@ use konedrivectl::choice::{choose, Source};
 use konedrivectl::text::accounts::{account_list_text, removed_text};
 use konedrivectl::text::formats::warning_text;
 use konedrivectl::text::refusals::{explain_account_error, explain_sync_error, AccountAction, Context, SyncAction};
-use konedrivectl::text::status::{decide_read_only_asked, mode_shown_text, read_only_asked_text, SWITCH_CANCELLED};
+use konedrivectl::text::status::{
+    decide_read_only_asked, mode_shown_text, read_only_asked_text, registration_shown_text, ALREADY_ON_REGISTRATION,
+    REGISTRATION_CHANGED, SWITCH_CANCELLED,
+};
 
 use super::browser::{open_browser, spawn_browser};
+use super::login::SIGN_IN_WAIT;
 use crate::cli::AccountCmd;
 use crate::daemon::Daemon;
 use crate::{read, wait};
@@ -17,6 +21,14 @@ use crate::{read, wait};
 pub(crate) async fn account(daemon: &Daemon, option: Option<&str>, command: AccountCmd) -> anyhow::Result<()> {
     match command {
         AccountCmd::Mode { mode, force } => return account_mode(daemon, option, mode.as_deref(), force).await,
+        AccountCmd::AppRegistration { client_id, tenant, konedrive } => {
+            let asked = match (client_id, konedrive) {
+                (Some(client_id), _) => Some((client_id, tenant.unwrap_or_default())),
+                (None, true) => Some((String::new(), String::new())),
+                (None, false) => None,
+            };
+            return app_registration(daemon, option, asked).await;
+        }
         AccountCmd::List => {
             let mut rows = Vec::new();
             for path in daemon.manager.list().await? {
@@ -33,7 +45,7 @@ pub(crate) async fn account(daemon: &Daemon, option: Option<&str>, command: Acco
                 eprintln!("{}", warning_text(&trouble));
             }
         }
-        AccountCmd::Add => return super::add::add(daemon).await,
+        AccountCmd::Add { client_id, tenant } => return super::add::add(daemon, client_id.as_deref(), tenant.as_deref()).await,
         AccountCmd::Rename { named, label } => {
             let accounts = daemon.accounts().await?;
             daemon.check_loaded(&accounts).await?;
@@ -125,5 +137,54 @@ async fn account_mode(daemon: &Daemon, option: Option<&str>, mode: Option<&str>,
         }
     }
     println!("{tag}Read-write: the folder's files can be changed.");
+    Ok(())
+}
+
+/// `account app-registration` (`docs/design/accounts.md` §8.1): the app registration the chosen
+/// account signs in with, or a change to `asked`, a client ID and a tenant, two empty strings
+/// for KOneDrive's own. A change opens the sign-in the daemon answers with, as `login` does,
+/// and waits until the account has the new registration or says why it has not.
+async fn app_registration(daemon: &Daemon, option: Option<&str>, asked: Option<(String, String)>) -> anyhow::Result<()> {
+    let chosen = daemon.chosen(option).await?;
+    let (label, tag) = (chosen.account.label.clone(), chosen.tag());
+    // Uncached: the wait polls `ClientId`, `Tenant` and `LastError` directly.
+    let proxy = AccountProxy::builder(&daemon.connection)
+        .path(chosen.account.path.clone())?
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await?;
+    let before = (proxy.client_id().await?, proxy.tenant().await?);
+    let Some((client_id, tenant)) = asked else {
+        print!("{}", registration_shown_text(&tag, &before.0, &before.1));
+        return Ok(());
+    };
+    let result = proxy.set_app_registration(&client_id, &tenant).await;
+    let url = result.map_err(|e| anyhow!(explain_account_error(AccountAction::SetAppRegistration(&label), &e)))?;
+    if url.is_empty() {
+        println!("{tag}{ALREADY_ON_REGISTRATION}");
+        return Ok(());
+    }
+    if open_browser() {
+        println!(
+            "Opening the Microsoft sign-in page in your browser, to sign {label} in with the new app registration. \
+             If it does not open, visit:\n\n  {url}\n"
+        );
+        spawn_browser(&url);
+    } else {
+        println!(
+            "To change the app registration of {label}, sign in on the Microsoft sign-in page. Open this address \
+             in a browser:\n\n  {url}\n"
+        );
+    }
+    tokio::select! {
+        result = tokio::time::timeout(SIGN_IN_WAIT, wait::wait_for_app_registration(&proxy, &before)) => {
+            result.context("timed out")??;
+        }
+        _ = tokio::signal::ctrl_c() => {
+            proxy.cancel_sign_in().await?;
+            bail!("cancelled; {label} keeps its app registration");
+        }
+    }
+    println!("{tag}{REGISTRATION_CHANGED}");
     Ok(())
 }

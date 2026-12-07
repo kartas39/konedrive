@@ -67,16 +67,6 @@ async fn binary_register_of_another_accounts_folder_says_whose_it_is() {
     assert!(told.contains("sign the account in first (`konedrivectl login`)"), "{told}");
 }
 
-/// The client ID cannot change while an account uses it; the refusal names the account and
-/// how to sign it out.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn binary_set_client_id_while_signed_in_names_the_account() {
-    let f = harness().await;
-    let told = refused(f._bus.address(), &["set-client-id", "0f8fad5b-d9cb-469f-a165-70867728950e"]);
-    assert!(told.contains("while Personal is signed in or signing in"), "{told}");
-    assert!(told.contains("`konedrivectl --account Personal logout`"), "{told}");
-}
-
 /// `Unsupported` carries the daemon's specific reason (which feature is
 /// missing, or that the path is not a directory at all); that detail is
 /// kept, framed by what it means for the folder the user typed.
