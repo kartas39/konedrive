@@ -119,6 +119,7 @@ pub trait Files {
     /// and `Unreachable` when OneDrive does not answer.
     fn web_url(&self, path: &str) -> zbus::Result<String>;
     fn versions(&self, path: &str) -> zbus::Result<crate::rows::FileHistory>;
+    fn clear_restore_hold(&self, path: &str, drive_id: &str, item_id: &str, etag: &str, token: &str) -> zbus::Result<()>;
     fn restore_version(&self, path: &str, drive_id: &str, item_id: &str, etag: &str, version_id: &str) -> zbus::Result<()>;
     /// What a context menu may offer for the selection `paths`, under the keys of
     /// `dbus/org.konedrive.Files.xml`: `paths`, `always-keep`, `free-up`, `free-up-why`,

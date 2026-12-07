@@ -30,6 +30,7 @@ private:
     QTreeWidget *m_versions;
     QPushButton *m_restore;
     QPushButton *m_reload;
+    QPushButton *m_clearHold;
 };
 
 } // namespace konedrive

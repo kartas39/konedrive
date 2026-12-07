@@ -86,22 +86,6 @@ async fn a_refresh_given_while_a_cycle_runs_runs_another_after_it() {
 }
 
 #[tokio::test]
-async fn a_refresh_for_restore_waits_for_a_cycle_that_started_after_the_request() {
-    let (progress_tx, progress) = watch::channel(CycleProgress { started: 1, reconciled: 0 });
-    let (mut handle, _) = ListingPollHandle::for_tests();
-    handle.progress = progress;
-    let restore_refresh = handle.refresh_and_wait();
-    tokio::pin!(restore_refresh);
-    assert!(futures_util::poll!(&mut restore_refresh).is_pending());
-    progress_tx.send_replace(CycleProgress { started: 1, reconciled: 1 });
-    assert!(futures_util::poll!(&mut restore_refresh).is_pending(), "the earlier fetch cannot release the restore");
-    progress_tx.send_replace(CycleProgress { started: 3, reconciled: 1 });
-    assert!(futures_util::poll!(&mut restore_refresh).is_pending(), "a failure cannot release the restore");
-    progress_tx.send_replace(CycleProgress { started: 3, reconciled: 3 });
-    restore_refresh.await;
-}
-
-#[tokio::test]
 async fn a_restore_refresh_acknowledges_the_final_commit_even_when_last_checked_fails() {
     let folder = ListedFolder::start().await;
     let poller = start(&folder, Schedule::polled(LONG, Vec::new()));
@@ -130,12 +114,17 @@ async fn a_restore_refresh_acknowledges_the_final_commit_even_when_last_checked_
     };
 
     let handle = poller.handle();
-    let refresh = handle.refresh_and_wait();
-    tokio::pin!(refresh);
-    assert!(futures_util::poll!(&mut refresh).is_pending());
+    let row = folder.fixture.list_items().into_iter().find(|row| row.onedrive_etag.as_ref() == Some(&before)).unwrap().local_item_id;
+    let baseline = before.clone();
+    folder.fixture.write_rows(move |store| {
+        assert!(store.begin_version_restore(row, "a.txt", &baseline)?);
+        store.finish_version_restore("a.txt", konedrive_tree::RestoreOutcome::Confirmed)
+    });
+    let reserved = || folder.fixture.read_rows(|reader| reader.version_restore_hold("a.txt", "")).is_some();
+    handle.refresh();
     wait_for_store_error("delta link rejected").await;
     assert_eq!(listed_etag(), before);
-    assert!(futures_util::poll!(&mut refresh).is_pending(), "a rolled-back page cannot release the restore");
+    assert!(reserved(), "a rolled-back page cannot release the restore");
 
     db.execute_batch(
         "DROP TRIGGER reject_delta_link;
@@ -147,7 +136,7 @@ async fn a_restore_refresh_acknowledges_the_final_commit_even_when_last_checked_
 
     assert_eq!(listed_etag(), restored);
     assert!(folder.fixture.read_rows(|reader| reader.find_listing_under_way()).is_none());
-    assert!(futures_util::poll!(&mut refresh).is_ready(), "the committed listing releases the restore");
+    assert!(!reserved(), "the committed listing releases the restore");
     poller.stop().await;
 }
 

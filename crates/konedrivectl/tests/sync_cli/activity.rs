@@ -157,14 +157,15 @@ async fn version_history_reply_has_five_top_level_arguments_on_the_wire() {
     let body = reply.body();
     // zbus represents either a sequence or a single struct as Signature::Structure.
     // Test the bytes of the SIGNATURE header field, which Qt sees before decoding.
-    let signature = b"ssssa(sssx)";
+    let signature = b"ssssa(sssx)s";
     let mut field = vec![8, 1, b'g', 0, signature.len() as u8];
     field.extend(signature);
     field.push(0);
     let message = reply.data().bytes();
     assert!(message[..message.len() - body.len()].windows(field.len()).any(|bytes| bytes == field));
-    let (drive_id, item_id, etag, restore_blocked, versions): (String, String, String, String, Vec<FileVersion>) = body.deserialize().unwrap();
+    let (drive_id, item_id, etag, restore_blocked, versions, hold): (String, String, String, String, Vec<FileVersion>, String) = body.deserialize().unwrap();
     assert_eq!((drive_id.as_str(), item_id.as_str(), etag.as_str()), ("D1", "F", "revision"));
+    assert!(hold.is_empty());
     assert!(restore_blocked.contains("read-write"));
     assert_eq!(versions, [FileVersion { id: "1.0".into(), modified_at: String::new(), modified_by: String::new(), size: 3 }]);
 

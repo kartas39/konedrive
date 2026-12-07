@@ -28,12 +28,15 @@ async fn a_restore_reservation_blocks_the_row_and_its_drive_item() {
     assert!(steps.reserve_restore(item(1), file.clone(), Arc::clone(&wake)).is_none());
     steps.end(item(2));
     let restore = steps.reserve_restore(item(1), file.clone(), Arc::clone(&wake)).unwrap();
+    steps.begin_plan();
     assert_eq!(steps.list_items(), items(&[1]));
     assert!(!steps.begin(step(StepClass::Folder, 1, &[])));
     assert!(!steps.begin_with_remote_items(step(StepClass::Content, 2, &[]), vec![file.clone()]), "same OneDrive ID on another row");
     assert!(!steps.begin(step(StepClass::Metadata, 3, &[1, 2])));
     assert!(steps.begin(step(StepClass::Row, 4, &[])));
     drop(restore);
+    assert!(!steps.begin(step(StepClass::Row, 2, &[])), "discard plans read before handoff");
+    steps.begin_plan();
     assert_eq!(wake.wait().await, BTreeSet::from([WakeCause::UserAnswered]));
     assert!(steps.begin_with_remote_items(step(StepClass::Content, 2, &[]), vec![file]));
 }

@@ -9,6 +9,7 @@ use konedrive_dbus::{rows::{FileHistory, FileVersion}, testing::TestBus, ACCOUNT
 #[derive(Clone, Default)]
 struct Files {
     calls: Arc<Mutex<Vec<Vec<String>>>>,
+    hold: String,
 }
 
 #[zbus::interface(name = "org.konedrive.Files")]
@@ -19,12 +20,18 @@ impl Files {
             drive_id: "D".into(),
             item_id: "F".into(),
             etag: "revision".into(),
+            restore_hold: self.hold.clone(),
             restore_blocked: String::new(),
             versions: vec![
                 FileVersion { id: "2.0".into(), modified_at: "2026-03-01T10:00:00Z".into(), modified_by: "Ada".into(), size: 12 },
                 FileVersion { id: "1.0".into(), modified_at: String::new(), modified_by: String::new(), size: -1 },
             ],
         }
+    }
+
+    fn clear_restore_hold(&self, path: &str, drive_id: &str, item_id: &str, etag: &str, token: &str) {
+        let call = ["clear", path, drive_id, item_id, etag, token].map(str::to_owned);
+        self.calls.lock().unwrap().push(call.to_vec());
     }
 
     fn restore_version(&self, path: &str, drive_id: &str, item_id: &str, etag: &str, version_id: &str) {
@@ -65,5 +72,30 @@ async fn version_commands_show_history_and_send_the_selected_version_after_confi
         vec!["versions", shown],
         vec!["versions", shown],
         vec!["restore", shown, "D", "F", "revision", "1.0"],
+    ]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn clearing_a_restore_hold_requires_an_explicit_answer_after_displaying_history() {
+    use std::{io::Write, process::Stdio};
+    let files = Files { hold: "pending".into(), ..Files::default() };
+    let bus = TestBus::start();
+    let _daemon = bus.builder().serve_at(ACCOUNTS_PATH, files.clone()).unwrap().name(SERVICE_NAME).unwrap().build().await.unwrap();
+    let path = tempfile::NamedTempFile::new().unwrap();
+    let shown = path.path().to_str().unwrap();
+    let address = bus.address().to_owned();
+    let target = shown.to_owned();
+    tokio::task::spawn_blocking(move || {
+        for (answer, cleared) in [(b"n\n", false), (b"y\n", true)] {
+            let mut child = common::command(&address, &["sync", "clear-restore-hold", &target], &[])
+                .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+            child.stdin.take().unwrap().write_all(answer).unwrap();
+            let output = child.wait_with_output().unwrap();
+            assert!(common::err_text(&output).contains("Ada"));
+            assert_eq!(output.status.success(), cleared);
+        }
+    }).await.unwrap();
+    assert_eq!(*files.calls.lock().unwrap(), vec![
+        vec!["versions", shown], vec!["versions", shown], vec!["clear", shown, "D", "F", "revision", "pending"],
     ]);
 }

@@ -42,6 +42,15 @@ VersionDialog::VersionDialog(SyncClient &client, const QString &path, QWidget *p
     m_restore = buttons->addButton(i18nc("@action:button", "Restore"), QDialogButtonBox::ActionRole);
     m_restore->setObjectName(QStringLiteral("konedrive_restore_version"));
     m_reload = buttons->addButton(i18nc("@action:button", "Reload"), QDialogButtonBox::ActionRole);
+    m_clearHold = buttons->addButton(i18nc("@action:button", "Clear Restore Hold"), QDialogButtonBox::ActionRole);
+    m_clearHold->setObjectName(QStringLiteral("konedrive_clear_restore_hold"));
+    connect(m_clearHold, &QPushButton::clicked, this, [this] {
+        m_reload->setEnabled(false);
+        updateRestoreButton();
+        m_client.clearRestoreHold(m_path, m_history, this, [this](const QString &error) {
+            load(error.isEmpty() ? i18nc("@info", "Sync will resume after the reviewed revision is reconciled.") : error);
+        });
+    });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::close);
     connect(m_reload, &QPushButton::clicked, this, [this] { load(); });
     connect(m_restore, &QPushButton::clicked, this, &VersionDialog::confirmRestore);
@@ -86,6 +95,8 @@ void VersionDialog::load(const QString &notice)
 
 void VersionDialog::updateRestoreButton()
 {
+    m_clearHold->setVisible(!m_history.restoreHold.isEmpty());
+    m_clearHold->setEnabled(m_reload->isEnabled() && !m_history.etag.isEmpty());
     m_restore->setEnabled(m_reload->isEnabled() && !m_history.etag.isEmpty() && m_history.restoreBlocked.isEmpty() && !m_versions->selectedItems().isEmpty());
 }
 

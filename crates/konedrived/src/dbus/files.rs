@@ -128,11 +128,16 @@ impl Files {
         Ok(account.sync.web_url(Path::new(path)).await?)
     }
 
-    #[zbus(out_args("drive_id", "item_id", "etag", "restore_blocked", "versions"))]
-    async fn versions(&self, path: &str) -> Result<(String, String, String, String, Vec<FileVersion>), Fault> {
+    #[zbus(out_args("drive_id", "item_id", "etag", "restore_blocked", "versions", "restore_hold"))]
+    async fn versions(&self, path: &str) -> Result<(String, String, String, String, Vec<FileVersion>, String), Fault> {
         let account = self.manager.route(Path::new(path)).await.ok_or_else(|| outside(path))?;
-        let FileHistory { drive_id, item_id, etag, restore_blocked, versions } = account.sync.versions(Path::new(path)).await?;
-        Ok((drive_id, item_id, etag, restore_blocked, versions))
+        let FileHistory { drive_id, item_id, etag, restore_blocked, versions, restore_hold } = account.sync.versions(Path::new(path)).await?;
+        Ok((drive_id, item_id, etag, restore_blocked, versions, restore_hold))
+    }
+
+    async fn clear_restore_hold(&self, path: &str, drive_id: &str, item_id: &str, etag: &str, token: &str) -> Result<(), Fault> {
+        let account = self.manager.route(Path::new(path)).await.ok_or_else(|| outside(path))?;
+        Ok(account.sync.clear_restore_hold(Path::new(path), drive_id, item_id, etag, token).await?)
     }
 
     async fn restore_version(&self, path: &str, drive_id: &str, item_id: &str, etag: &str, version_id: &str) -> Result<(), Fault> {

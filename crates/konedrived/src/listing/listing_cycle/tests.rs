@@ -72,7 +72,7 @@ impl ListedFolder {
     }
 
     async fn run(&self) -> Result<ListingCycleReport, CycleError> {
-        self.cycle.run(&CancellationToken::new(), || {}).await
+        self.cycle.run(&CancellationToken::new()).await
     }
 
     /// The next requests for a page answer `pages` in turn: each the items of the drive
@@ -193,7 +193,7 @@ impl ListedFolder {
         folder.graph.with(|cloud| cloud.delay("GET", "delta/page-2", Duration::from_secs(30), 1));
         let cancel = CancellationToken::new();
         let (cycle, token) = (Arc::clone(&folder.cycle), cancel.clone());
-        let running = tokio::spawn(async move { cycle.run(&token, || {}).await });
+        let running = tokio::spawn(async move { cycle.run(&token).await });
         folder.wait_for_request("root/delta/page-2").await;
         cancel.cancel();
         assert!(matches!(running.await.expect("the cycle's task"), Err(CycleError::Cancelled)));
@@ -227,9 +227,9 @@ async fn a_store_with_no_delta_link_begins_a_full_listing() {
     let cycle = make_cycle(&store, &folder.graph, &wake, &state);
     folder.script_pages(&[&["R", "a.txt"], &["b.txt", "docs"], &["docs!c.txt"]]);
 
-    let report = cycle.run(&CancellationToken::new(), || {}).await.expect("the cycle");
+    let report = cycle.run(&CancellationToken::new()).await.expect("the cycle");
 
-    assert_eq!(report, ListingCycleReport { ended: true, kind: ListingKind::Full, pages: 3, changes: 5, read_again: 0 });
+    assert_eq!(report, ListingCycleReport { ended: true, resumed: false, kind: ListingKind::Full, pages: 3, changes: 5, read_again: 0 });
     assert_eq!(folder.requests().await, ["root/delta", "root/delta/page-2", "root/delta/page-3"]);
     let (under_way, delta_link, counts, last_checked) = store.call(|store| Ok((store.item_store().find_listing_under_way()?, store.delta_link()?, store.read_items(|reader| reader.count_items())?, store.last_checked()?))).await.expect("the store");
     assert_eq!((under_way, delta_link), (None, Some(folder.fake_delta_link())));
@@ -269,6 +269,32 @@ async fn a_cycle_cancelled_between_two_pages_leaves_the_link_of_the_last_page_wr
 }
 
 #[tokio::test]
+async fn a_restore_survives_the_end_of_a_resumed_full_enumeration() {
+    let folder = ListedFolder::start_stopped_after_first_page().await;
+    let file = folder.item("a.txt").unwrap();
+    let row = file.local_item_id;
+    let before = file.onedrive_etag.unwrap();
+    folder.fixture.write_rows(move |store| {
+        assert!(store.begin_version_restore(row, "a.txt", &before)?);
+        store.finish_version_restore("a.txt", konedrive_tree::RestoreOutcome::Confirmed)
+    });
+    folder.graph.with(|cloud| cloud.edit("a.txt", b"restored"));
+    // Even seeing the new eTag on this page cannot turn a resumed listing into a fresh one.
+    folder.script_pages(&[&["a.txt", "b.txt", "docs", "docs!c.txt"]]);
+    assert!(folder.run().await.unwrap().resumed);
+    assert_eq!(folder.fixture.read_rows(|reader| reader.version_restore_hold("a.txt", "")), Some(String::new()));
+    // A fresh delta can also lag the current item. The direct read sees the newest
+    // revision, so the intermediate one already in the rows still cannot release it.
+    folder.script_pages(&[&["a.txt"]]);
+    folder.graph.with(|cloud| cloud.edit("a.txt", b"newest revision"));
+    assert!(!folder.run().await.unwrap().resumed);
+    assert_eq!(folder.fixture.read_rows(|reader| reader.version_restore_hold("a.txt", "")), Some(String::new()));
+    folder.script_pages(&[&["a.txt"]]);
+    assert!(!folder.run().await.unwrap().resumed);
+    assert_eq!(folder.fixture.read_rows(|reader| reader.version_restore_hold("a.txt", "")), None);
+}
+
+#[tokio::test]
 async fn a_full_listing_that_was_stopped_goes_on_from_the_link_the_store_kept() {
     let folder = ListedFolder::start_stopped_after_first_page().await;
     let stopped = folder.listing_under_way().expect("the listing is under way");
@@ -276,7 +302,7 @@ async fn a_full_listing_that_was_stopped_goes_on_from_the_link_the_store_kept() 
 
     let report = folder.run().await.expect("the cycle");
 
-    assert_eq!(report, ListingCycleReport { ended: true, kind: ListingKind::Full, pages: 1, changes: 3, read_again: 0 });
+    assert_eq!(report, ListingCycleReport { ended: true, resumed: true, kind: ListingKind::Full, pages: 1, changes: 3, read_again: 0 });
     assert_eq!(folder.requests().await, ["root/delta/page-2"]);
     assert_eq!(folder.listing_under_way(), None);
     assert_eq!((folder.listed_name("a.txt").as_deref(), folder.listed_name("docs!c.txt").as_deref()), (Some("a.txt"), Some("c.txt")));
@@ -355,7 +381,7 @@ async fn each_page_is_written_with_the_count_read_before_its_fetch() {
 
     // The page was given with the count from before the confirmation: the store left the
     // row, and the item was read again.
-    assert_eq!(report, ListingCycleReport { ended: true, kind: ListingKind::Delta, pages: 1, changes: 1, read_again: 1 });
+    assert_eq!(report, ListingCycleReport { ended: true, resumed: false, kind: ListingKind::Delta, pages: 1, changes: 1, read_again: 1 });
     assert_eq!(folder.listed_name("a.txt").as_deref(), Some("ours.txt"));
     let requests = folder.requests().await;
     assert_eq!(requests.len(), 2, "{requests:?}");
@@ -410,7 +436,7 @@ async fn no_next_page_is_asked_before_the_link_was_written() {
 
     let report = folder.run().await.expect("the cycle");
 
-    assert_eq!(report, ListingCycleReport { ended: true, kind: ListingKind::Full, pages: 2, changes: 5, read_again: 1 });
+    assert_eq!(report, ListingCycleReport { ended: true, resumed: false, kind: ListingKind::Full, pages: 2, changes: 5, read_again: 1 });
     assert_eq!(folder.requests().await, ["root/delta", "items/a.txt", "root/delta/page-2"]);
     assert_eq!(folder.listed_name("a.txt").as_deref(), Some("ours.txt"));
 }
@@ -491,7 +517,7 @@ async fn the_plan_is_woken_after_every_page_and_when_the_listing_ends() {
     let after_listing = Arc::new(tokio::sync::Notify::new());
     let cycle = ListingCycle::new(ListingCycleSetup { drive: folder.graph.client(), store: folder.fixture.store.clone(), sync_plan_wake: Arc::clone(&folder.fixture.sync_plan_wake), state: folder.state.clone(), drive_record: None, neighbours: None, report: Report::nowhere(), after_listing: Some(Arc::clone(&after_listing)) });
 
-    cycle.run(&CancellationToken::new(), || {}).await.expect("the cycle");
+    cycle.run(&CancellationToken::new()).await.expect("the cycle");
 
     let causes = tokio::time::timeout(Duration::from_secs(5), folder.fixture.sync_plan_wake.wait()).await.expect("the plan is woken");
     assert_eq!(causes.into_iter().collect::<Vec<_>>(), [WakeCause::ListingPageWritten, WakeCause::ListingEnded]);
@@ -616,7 +642,7 @@ async fn two_cycles_never_run_at_once() {
     let hold = folder.hold_next_page_request().await;
     let first = tokio::spawn({
         let cycle = Arc::clone(&folder.cycle);
-        async move { cycle.run(&CancellationToken::new(), || {}).await }
+        async move { cycle.run(&CancellationToken::new()).await }
     });
     hold.wait_for_request().await;
 
@@ -625,7 +651,7 @@ async fn two_cycles_never_run_at_once() {
     assert!(folder.cycle.turn.try_lock().is_err(), "a cycle under way has the turn");
     let second = tokio::spawn({
         let cycle = Arc::clone(&folder.cycle);
-        async move { cycle.run(&CancellationToken::new(), || {}).await }
+        async move { cycle.run(&CancellationToken::new()).await }
     });
     tokio::task::yield_now().await;
     assert!(!second.is_finished());
@@ -646,7 +672,7 @@ async fn a_drive_that_is_not_the_folders_stops_the_cycle_before_anything_is_list
     let state = SyncStateHandle::new(SyncSnapshot::default());
     let cycle = make_cycle(&fixture.store, &graph, &fixture.sync_plan_wake, &state);
 
-    let refused = cycle.run(&CancellationToken::new(), || {}).await;
+    let refused = cycle.run(&CancellationToken::new()).await;
 
     assert!(matches!(&refused, Err(CycleError::OtherAccount(drive)) if drive == DRIVE_ID), "{refused:?}");
     assert!(state.get().cycle.sync_trouble.is_some_and(|trouble| trouble.blocking()));
@@ -800,7 +826,7 @@ async fn a_drive_another_account_has_recorded_is_not_listed_into_this_folder() {
     record.store.record_drive(&other, &crate::config::DriveId::new(DRIVE_ID).expect("a drive id")).expect("the drive is recorded");
     let cycle = make_cycle_of_account(&folder, record.clone());
 
-    let refused = cycle.run(&CancellationToken::new(), || {}).await;
+    let refused = cycle.run(&CancellationToken::new()).await;
 
     assert!(matches!(&refused, Err(CycleError::DriveTaken(label)) if label == "Other"), "{refused:?}");
     assert!(folder.state.get().cycle.sync_trouble.is_some_and(|trouble| trouble.blocking()));
@@ -821,7 +847,7 @@ async fn a_drive_is_the_same_however_its_id_is_spelled() {
     assert_ne!(DRIVE_ID, DRIVE_ID.to_uppercase());
     let cycle = make_cycle_of_account(&folder, record);
 
-    let report = cycle.run(&CancellationToken::new(), || {}).await.expect("the cycle");
+    let report = cycle.run(&CancellationToken::new()).await.expect("the cycle");
 
     assert_eq!(report.kind, ListingKind::Delta);
 }
@@ -833,11 +859,11 @@ async fn the_first_cycle_records_the_accounts_drive_in_config_toml() {
     let (record, _) = open_config(directory.path()).await;
     let cycle = make_cycle_of_account(&folder, record.clone());
 
-    cycle.run(&CancellationToken::new(), || {}).await.expect("the cycle");
+    cycle.run(&CancellationToken::new()).await.expect("the cycle");
 
     assert_eq!(record.store.account(&record.account).expect("the account").drive_id, crate::config::DriveId::new(DRIVE_ID));
     let written = std::fs::read_to_string(directory.path().join("config.toml")).expect("config.toml");
     assert!(written.contains(&format!("drive_id = \"{DRIVE_ID}\"")), "{written}");
     // The next cycle finds it recorded, and is the same account's.
-    cycle.run(&CancellationToken::new(), || {}).await.expect("the next cycle");
+    cycle.run(&CancellationToken::new()).await.expect("the next cycle");
 }

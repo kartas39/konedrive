@@ -105,7 +105,7 @@ pub(super) struct MakeCase {
     /// The file removed from that place here whose removal is not sent
     /// (`ItemReader::find_removed_file_at_synced_place`).
     pub(super) removed_file: Option<Item>,
-    /// Whether a step runs for that file (`RunningSteps::has_running_step`): its removal
+    /// Whether a step runs for that file (`RunningSteps::has_dispatched_step`): its removal
     /// may be at OneDrive already, and nothing is taken over.
     pub(super) has_removed_file_a_running_step: bool,
     pub(super) kind: MadeKind,
@@ -166,7 +166,7 @@ impl ItemWriteOperations {
             directory_marks,
             holder,
             holder_not_shown,
-            has_removed_file_a_running_step: removed_file.as_ref().is_some_and(|removed| self.running_steps.has_running_step(removed.local_item_id)),
+            has_removed_file_a_running_step: removed_file.as_ref().is_some_and(|removed| self.running_steps.has_dispatched_step(removed.local_item_id)),
             removed_file,
             kind,
             is_hidden_name: is_hidden_name(name),

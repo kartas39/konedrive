@@ -110,6 +110,9 @@ pub(crate) struct RunningSteps {
 struct Steps {
     by_item: BTreeMap<LocalItemId, Running>,
     step_items_by_row: BTreeMap<LocalItemId, LocalItemId>,
+    // A plan read before a reservation changed must be made again before admission.
+    restore_generation: u64,
+    plan_generation: u64,
     restoring: BTreeMap<LocalItemId, OneDriveItemReference>,
 }
 
@@ -122,7 +125,10 @@ pub(crate) struct Restoring {
 
 impl Drop for Restoring {
     fn drop(&mut self) {
-        crate::panic::lock(&self.running.steps).restoring.remove(&self.item);
+        let mut steps = crate::panic::lock(&self.running.steps);
+        steps.restoring.remove(&self.item);
+        steps.restore_generation += 1;
+        drop(steps);
         self.wake.wake(WakeCause::UserAnswered);
     }
 }
@@ -153,7 +159,7 @@ impl RunningSteps {
 
     pub(crate) fn begin_with_remote_items(&self, step: RunningStep, remote_items: Vec<OneDriveItemReference>) -> bool {
         let mut steps = crate::panic::lock(&self.steps);
-        if step.list_rows().any(|row| steps.step_items_by_row.contains_key(&row) || steps.restoring.contains_key(&row))
+        if steps.plan_generation != steps.restore_generation || step.list_rows().any(|row| steps.step_items_by_row.contains_key(&row) || steps.restoring.contains_key(&row))
             || steps.restoring.values().any(|reference| remote_items.contains(reference))
         {
             return false;
@@ -189,6 +195,16 @@ impl RunningSteps {
     /// The step of `item` was settled: none of its rows has a running step any more.
     pub(crate) fn end(&self, item: LocalItemId) {
         crate::panic::lock(&self.steps).remove(item);
+    }
+
+    pub(crate) fn begin_plan(&self) {
+        let mut steps = crate::panic::lock(&self.steps);
+        steps.plan_generation = steps.restore_generation;
+    }
+
+    /// A removed file retains its binding until an actual sync step takes it.
+    pub(crate) fn has_dispatched_step(&self, item: LocalItemId) -> bool {
+        crate::panic::lock(&self.steps).step_items_by_row.contains_key(&item)
     }
 
     /// Every row a step runs for: the plan's `items_with_running_step`.

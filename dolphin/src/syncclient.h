@@ -98,6 +98,7 @@ struct FileHistory {
     QString etag;
     QString restoreBlocked;
     QList<FileVersion> versions;
+    QString restoreHold;
 };
 
 QDBusArgument &operator<<(QDBusArgument &argument, const FileVersion &version);
@@ -155,6 +156,7 @@ public:
     void start(Operation operation, const QStringList &paths);
 
     void askVersions(const QString &path, QObject *context, const std::function<void(const FileHistory &, const QString &error)> &answered);
+    void clearRestoreHold(const QString &path, const FileHistory &history, QObject *context, const std::function<void(const QString &error)> &answered);
     void restoreVersion(const QString &path, const FileHistory &history, const QString &id, QObject *context, const std::function<void(const QString &error)> &answered);
 
 Q_SIGNALS:

@@ -123,6 +123,7 @@ pub(crate) use confirmed_onedrive_version::confirm_onedrive_version as confirm_o
 pub(super) use confirmed_onedrive_version::{confirm_onedrive_version, read_confirmation_count};
 pub use listed_change::{ListedChangeOutcome, ListedChangeRefusal};
 use listed_change::{decide_listed_item, decide_listed_removal, decide_listed_root, is_listed_parent_outdated, ListedItem};
+pub(crate) use listing_under_way::latest_listing_id;
 pub use listing_under_way::{ListingId, ListingKind, ListingLink, ListingUnderWay};
 use listing_under_way::{decide_page_end, LeftToReadAgain, PageEnd, PageProgress};
 

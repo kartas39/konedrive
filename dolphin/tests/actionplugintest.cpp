@@ -522,12 +522,21 @@ private Q_SLOTS:
         restore->click();
         question = dialog->findChild<QMessageBox *>();
         QVERIFY(question);
+        m_fake->history.restoreBlocked = QStringLiteral("Check version history before clearing the hold.");
+        m_fake->history.restoreHold = QStringLiteral("pending");
         question->button(QMessageBox::Yes)->click();
         QTRY_COMPARE(m_fake->calls(), (QStringList{
             QStringLiteral("Versions ") + path,
             QStringLiteral("RestoreVersion ") + path + QStringLiteral(",D,F,revision,1.0"),
             QStringLiteral("Versions ") + path,
         }));
+        auto *clear = dialog->findChild<QPushButton *>(QStringLiteral("konedrive_clear_restore_hold"));
+        QVERIFY(clear);
+        QTRY_VERIFY(!clear->isHidden() && clear->isEnabled());
+        QVERIFY(!restore->isEnabled());
+        clear->click();
+        QTRY_VERIFY(m_fake->calls().contains(QStringLiteral("ClearRestoreHold ") + path + QStringLiteral(",D,F,revision,pending")));
+
     }
 
     /// The account's folder itself, as the daemon answers about it: the

@@ -142,6 +142,8 @@ pub struct FileHistory {
     /// Why restoring is unavailable, or empty when it is offered.
     pub restore_blocked: String,
     pub versions: Vec<FileVersion>,
+    /// Opaque token for explicit review of this outstanding restore, empty otherwise.
+    pub restore_hold: String,
 }
 
 #[cfg(test)]

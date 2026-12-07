@@ -61,6 +61,23 @@ pub(super) async fn path_command(daemon: &Daemon, command: PathCmd) -> anyhow::R
             let files = daemon.unlimited_files().await?;
             let history = files.versions(&path).await.context("Could not read version history")?;
             print!("{}", konedrivectl::text::files::version_history_text(&history.versions));
+            if !history.restore_hold.is_empty() {
+                eprintln!("{} Use konedrivectl sync clear-restore-hold {path:?} after checking the history.", history.restore_blocked);
+            }
+            Ok(())
+        }
+        PathCmd::ClearRestoreHold { path } => {
+            let path = absolute_str(&path)?;
+            let files = daemon.unlimited_files().await?;
+            let history = files.versions(&path).await.context("Could not read version history")?;
+            if history.restore_hold.is_empty() {
+                bail!("This file has no unconfirmed restore to clear.");
+            }
+            eprint!("{}", konedrivectl::text::files::version_history_text(&history.versions));
+            confirm_version_action(&format!("Clear the restore hold for {path:?} and resume sync with the current OneDrive revision {:?}?", history.etag))?;
+            files.clear_restore_hold(&path, &history.drive_id, &history.item_id, &history.etag, &history.restore_hold).await
+                .context("Could not clear the restore hold")?;
+            println!("Sync will resume after a fresh listing reconciles this revision.");
             Ok(())
         }
         PathCmd::RestoreVersion { path, version_id, yes } => restore_version(daemon, &path, &version_id, yes).await,
@@ -68,8 +85,8 @@ pub(super) async fn path_command(daemon: &Daemon, command: PathCmd) -> anyhow::R
 }
 
 async fn restore_version(daemon: &Daemon, path: &str, version_id: &str, yes: bool) -> anyhow::Result<()> {
-    use std::io::{IsTerminal as _, Write as _};
-    use konedrivectl::text::folder::{decide_unsent_answer, UnsentAnswer, NOTHING_CHANGED, NO_TERMINAL_TO_ASK, QUESTION_NOT_ANSWERED};
+    use std::io::IsTerminal as _;
+    use konedrivectl::text::folder::NO_TERMINAL_TO_ASK;
 
     if !yes && !std::io::stdin().is_terminal() {
         bail!("{NO_TERMINAL_TO_ASK}");
@@ -84,20 +101,27 @@ async fn restore_version(daemon: &Daemon, path: &str, version_id: &str, yes: boo
         bail!("Version {version_id:?} is not in this file's version history.");
     }
     if !yes {
-        eprint!("Restore version {version_id:?} of {path:?} in OneDrive? The current version will stay in history. [y/N] ");
-        std::io::stderr().flush().context("cannot write the question")?;
-        let mut line = String::new();
-        let read = std::io::stdin().read_line(&mut line).context("cannot read the answer")?;
-        match decide_unsent_answer((read != 0).then_some(line.as_str())) {
-            UnsentAnswer::GoOn => {}
-            UnsentAnswer::NotAnswered => bail!("{QUESTION_NOT_ANSWERED}"),
-            UnsentAnswer::Declined => return Err(crate::Declined(NOTHING_CHANGED).into()),
-        }
+        confirm_version_action(&format!("Restore version {version_id:?} of {path:?} in OneDrive? The current version will stay in history."))?;
     }
     files.restore_version(&path, &history.drive_id, &history.item_id, &history.etag, version_id).await
         .context("Could not confirm the requested restore")?;
     println!("Restored version {version_id:?} in OneDrive. The local file will update through sync.");
     Ok(())
+}
+
+fn confirm_version_action(prompt: &str) -> anyhow::Result<()> {
+    use std::io::Write as _;
+    use konedrivectl::text::folder::{decide_unsent_answer, UnsentAnswer, NOTHING_CHANGED, QUESTION_NOT_ANSWERED};
+
+    eprint!("{prompt} [y/N] ");
+    std::io::stderr().flush().context("cannot write the question")?;
+    let mut line = String::new();
+    let read = std::io::stdin().read_line(&mut line).context("cannot read the answer")?;
+    match decide_unsent_answer((read != 0).then_some(line.as_str())) {
+        UnsentAnswer::GoOn => Ok(()),
+        UnsentAnswer::NotAnswered => bail!("{QUESTION_NOT_ANSWERED}"),
+        UnsentAnswer::Declined => Err(crate::Declined(NOTHING_CHANGED).into()),
+    }
 }
 
 /// The one sequence of the commands that change what is here, by path: the paths `given`

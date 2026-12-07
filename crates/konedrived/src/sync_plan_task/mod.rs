@@ -392,6 +392,7 @@ impl SyncPlanTask {
                     }
                     self.apply_wake_causes(&causes, &stop).await;
                     self.missing_pinned_files.note_wake_causes(&causes);
+                    parts.running_steps.begin_plan();
                     match self.make_plan(self.gather_daemon_facts()).await {
                         Ok(round) => {
                             has_made_plan = true;

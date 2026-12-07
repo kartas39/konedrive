@@ -94,6 +94,16 @@
       <arg name="etag" type="s" direction="out"/>
       <arg name="restore_blocked" type="s" direction="out"/>
       <arg name="versions" type="a(sssx)" direction="out"/>
+      <arg name="restore_hold" type="s" direction="out"/>
+    </method>
+    <!-- Accept the displayed revision for this unconfirmed restore. A fresh
+         listing must still commit it before sync can use the file. -->
+    <method name="ClearRestoreHold">
+      <arg name="path" type="s" direction="in"/>
+      <arg name="drive_id" type="s" direction="in"/>
+      <arg name="item_id" type="s" direction="in"/>
+      <arg name="etag" type="s" direction="in"/>
+      <arg name="token" type="s" direction="in"/>
     </method>
     <!-- Rechecks the identity and revision read by Versions before making the
          chosen version current in OneDrive. Local sync may still be catching up. -->

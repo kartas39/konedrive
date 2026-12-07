@@ -331,7 +331,12 @@ public Q_SLOTS:
     {
         konedrive::registerVersionTypes();
         answer(QStringLiteral("Versions"), {path}, message,
-               {history.driveId, history.itemId, history.etag, history.restoreBlocked, QVariant::fromValue(history.versions)});
+               {history.driveId, history.itemId, history.etag, history.restoreBlocked, QVariant::fromValue(history.versions), history.restoreHold});
+    }
+
+    void ClearRestoreHold(const QString &path, const QString &drive, const QString &item, const QString &etag, const QString &token, const QDBusMessage &message)
+    {
+        answer(QStringLiteral("ClearRestoreHold"), {path, drive, item, etag, token}, message, {});
     }
 
     void RestoreVersion(const QString &path, const QString &drive, const QString &item, const QString &etag, const QString &version, const QDBusMessage &message)

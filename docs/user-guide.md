@@ -147,6 +147,10 @@ The right-click menu has, under **OneDrive**:
 
 From a terminal, use `konedrivectl sync versions <path>` to find the version ID, then
 `konedrivectl sync restore-version <path> <version-id>`. Pass `--yes` for a restore in a script.
+If OneDrive does not confirm the request, sync holds the file, including across restarts.
+Check its OneDrive version history, then choose **Clear Restore Hold** in Dolphin or run
+`konedrivectl sync clear-restore-hold <path>`. Sync resumes when a fresh listing has
+reconciled the reviewed revision.
 
 Previews of images, videos, PDF and PostScript files, office documents (OpenDocument and Microsoft
 Office) and EPUB books come from OneDrive's own thumbnails, so showing them downloads nothing. A

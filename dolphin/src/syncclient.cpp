@@ -111,12 +111,24 @@ void SyncClient::askVersions(const QString &path, QObject *context, const std::f
     auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(call, CallTimeout), context);
     connect(watcher, &QDBusPendingCallWatcher::finished, context, [answered](QDBusPendingCallWatcher *finished) {
         finished->deleteLater();
-        const QDBusPendingReply<QString, QString, QString, QString, QList<FileVersion>> reply = *finished;
+        const QDBusPendingReply<QString, QString, QString, QString, QList<FileVersion>, QString> reply = *finished;
         if (reply.isError()) {
             answered({}, reply.error().message());
         } else {
-            answered({reply.argumentAt<0>(), reply.argumentAt<1>(), reply.argumentAt<2>(), reply.argumentAt<3>(), reply.argumentAt<4>()}, {});
+            answered({reply.argumentAt<0>(), reply.argumentAt<1>(), reply.argumentAt<2>(), reply.argumentAt<3>(), reply.argumentAt<4>(), reply.argumentAt<5>()}, {});
         }
+    });
+}
+
+void SyncClient::clearRestoreHold(const QString &path, const FileHistory &history, QObject *context, const std::function<void(const QString &)> &answered)
+{
+    QDBusMessage call = QDBusMessage::createMethodCall(ServiceName, ObjectPath, InterfaceName, QStringLiteral("ClearRestoreHold"));
+    call << path << history.driveId << history.itemId << history.etag << history.restoreHold;
+    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(call, CallTimeout), context);
+    connect(watcher, &QDBusPendingCallWatcher::finished, context, [answered](QDBusPendingCallWatcher *finished) {
+        finished->deleteLater();
+        const QDBusPendingReply<> reply = *finished;
+        answered(reply.isError() ? reply.error().message() : QString());
     });
 }
 

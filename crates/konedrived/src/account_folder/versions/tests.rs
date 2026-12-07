@@ -72,23 +72,25 @@ fn a_cloud_only_file_lists_versions_without_opening_it() {
 #[test]
 fn restore_checks_the_cloud_revision_and_schedules_a_listing() {
     let fixture = ItemFixture::new();
-    let remote = fixture.show_onedrive_file("notes.txt", b"cloud").onedrive_item.unwrap();
+    let file = fixture.show_onedrive_file("notes.txt", b"cloud");
+    let etag = file.onedrive_etag.unwrap();
+    let remote = file.onedrive_item.unwrap();
     let (drive_id, item_id) = (remote.drive_id.as_str(), remote.item_id.as_str());
     let graph_drive_id = drive_id.to_ascii_uppercase();
     let route = format!("/drives/{graph_drive_id}/items/{item_id}");
     fixture.runtime().block_on(async {
         let graph = MockServer::start().await;
         Mock::given(method("GET")).and(path(&route))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": item_id, "eTag": "current"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": item_id, "eTag": &etag})))
             .expect(2).mount(&graph).await;
-        Mock::given(method("POST")).and(path(format!("{route}/versions/1.0/restoreVersion"))).and(header("if-match", "current"))
+        Mock::given(method("POST")).and(path(format!("{route}/versions/1.0/restoreVersion"))).and(header("if-match", etag.as_str()))
             .respond_with(ResponseTemplate::new(204)).expect(1).mount(&graph).await;
         let (service, cycles) = stage(&fixture, client(&graph), Mode::ReadWrite);
         parts(&service).account.state().update(|state| state.live_drive.clone_from(&graph_drive_id));
         let path = fixture.disk_path("notes.txt");
         let stale = service.restore_version(&path, drive_id, item_id, "stale", "1.0").await.unwrap_err();
         assert!(stale.to_string().contains("Reload"));
-        service.restore_version(&path, drive_id, item_id, "current", "1.0").await.unwrap();
+        service.restore_version(&path, drive_id, item_id, &etag, "1.0").await.unwrap();
         tokio::time::timeout(Duration::from_secs(2), async {
             while cycles.load(Ordering::SeqCst) == 0 {
                 tokio::task::yield_now().await;
@@ -166,5 +168,67 @@ fn a_restored_version_reaches_the_mount_through_the_normal_listing() {
         assert!(!file_path.exists());
         assert_eq!(graph.with(|cloud| cloud.item(item_id).unwrap().content.clone()), b"restored content");
         end_running_sync(&service).await;
+    });
+}
+
+#[test]
+fn an_unconfirmed_restore_holds_a_concurrent_edit_across_restart_until_review() {
+    let fixture = ItemFixture::new();
+    let file = fixture.show_onedrive_file("notes.txt", b"before");
+    let row = file.local_item_id;
+    fixture.land_copy(row, b"before");
+    let remote = file.onedrive_item.unwrap();
+    let (drive_id, item_id) = (remote.drive_id.as_str(), remote.item_id.as_str());
+    let route = format!("/drives/{drive_id}/items/{item_id}");
+    fixture.runtime().block_on(async {
+        let graph = fixture.start_fake_onedrive().await;
+        let cloud = Arc::clone(&graph.cloud);
+        let id = item_id.to_owned();
+        Mock::given(method("GET")).and(path(&route)).respond_with(move |_: &wiremock::Request| {
+            let etag = cloud.lock().unwrap().item(&id).unwrap().etag.clone();
+            ResponseTemplate::new(200).set_body_json(json!({"id": id, "eTag": etag}))
+        }).mount(&graph.server).await;
+        Mock::given(method("GET")).and(path(format!("{route}/versions")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"value": [{"id":"1.0"}]}))).mount(&graph.server).await;
+        let posted = Arc::new(tokio::sync::Notify::new());
+        let reached = posted.clone();
+        Mock::given(method("POST")).and(path(format!("{route}/versions/1.0/restoreVersion")))
+            .respond_with(move |_: &wiremock::Request| {
+                reached.notify_one();
+                ResponseTemplate::new(408).set_delay(Duration::from_millis(100))
+            }).expect(1).mount(&graph.server).await;
+        let (service, _) = stage(&fixture, graph.client(), Mode::ReadWrite);
+        let path = fixture.disk_path("notes.txt");
+        let before = file.onedrive_etag.unwrap();
+        let (result, ()) = tokio::join!(service.restore_version(&path, drive_id, item_id, &before, "1.0"), async {
+            posted.notified().await;
+            fixture.change_file_here(row, b"my local edit");
+        });
+        assert!(result.unwrap_err().to_string().contains("did not confirm"));
+        end(&service).await;
+
+        // A new poller lists an unrelated edit on this very item. Neither a fresh
+        // commit nor a changed eTag is proof of what happened to the timed-out POST.
+        graph.with(|cloud| cloud.edit(item_id, b"another remote edit"));
+        let (resumed, _) = make_service_with_drive(&fixture, graph.client());
+        parts(&resumed).account.state().update(|state| {
+            state.mode = Mode::ReadWrite;
+            state.live_drive = drive_id.into();
+        });
+        stage_running_sync(&resumed, &fixture, graph.client()).await;
+        let etag = graph.with(|cloud| cloud.item(item_id).unwrap().etag.clone());
+        crate::sync_tasks::tests::wait_until("the later revision was listed", ||
+            fixture.find_item(row).unwrap().onedrive_etag.as_ref() == Some(&etag)).await;
+        let history = resumed.versions(&path).await.unwrap();
+        assert!(!history.restore_hold.is_empty());
+        assert_eq!(fixture.read_disk_file("notes.txt").unwrap(), b"my local edit");
+        assert!(resumed.clear_restore_hold(&path, drive_id, item_id, &before, &history.restore_hold).await.is_err());
+        assert!(resumed.clear_restore_hold(&path, drive_id, item_id, &etag, "another-restore").await.is_err());
+        resumed.clear_restore_hold(&path, drive_id, item_id, &etag, &history.restore_hold).await.unwrap();
+        crate::sync_tasks::tests::wait_until("conflict handling preserved the local edit", ||
+            std::fs::read_dir(fixture.folder()).unwrap().flatten().any(|entry|
+                entry.path() != path && std::fs::read(entry.path()).is_ok_and(|bytes| bytes == b"my local edit"))).await;
+        assert_eq!(graph.with(|cloud| cloud.item(item_id).unwrap().content.clone()), b"another remote edit");
+        end_running_sync(&resumed).await;
     });
 }

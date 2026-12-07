@@ -764,6 +764,7 @@ The rows:
   the OneDrive version, the eTag, the placement. `[tests]`
 - `item_store/onedrive_versions/listed_change.rs` — what becomes of one listed change:
   written, left because it may be older than what OneDrive confirmed, or refused. `[tests]`
+- `version_restores.rs` keeps outstanding restore requests until the drive revision is reconciled.
 - `item_store/onedrive_versions/listing_under_way.rs` — what the store keeps of a listing from
   its beginning to its end, and the link it goes on from. `[tests]`
 - `item_store/onedrive_versions/confirmed_onedrive_version.rs` — what OneDrive confirmed to a

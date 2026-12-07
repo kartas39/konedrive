@@ -316,6 +316,8 @@ pub(crate) enum PathCmd {
     },
     /// Show the versions OneDrive has kept for one file
     Versions { path: String },
+    /// Resume sync for a file after reviewing an unconfirmed restore in OneDrive
+    ClearRestoreHold { path: String },
     /// Make a selected version current in OneDrive
     RestoreVersion {
         path: String,
