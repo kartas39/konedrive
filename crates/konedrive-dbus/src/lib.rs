@@ -59,7 +59,7 @@ pub mod sign_in {
     /// The sign-in succeeded: the account was made and is in `List`; the message is its
     /// label, and the account its path.
     pub const SIGNED_IN: &str = "signed-in";
-    /// `Accounts.CancelSignIn`, a newer `SignIn`, or `SetClientId`.
+    /// `Accounts.CancelSignIn`, or a newer `SignIn`.
     pub const CANCELLED: &str = "cancelled";
     /// The drive is another account's, whose label the message is, and whose path the
     /// account.

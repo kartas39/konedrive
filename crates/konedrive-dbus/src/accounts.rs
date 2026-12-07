@@ -37,13 +37,15 @@ use crate::rows::{Change, Conflict, Event, Freed, FreedSpace, KeptBack, KeptBack
     gen_blocking = false
 )]
 pub trait Accounts {
-    /// Starts a sign-in for a new account: its number and the URL to open in a browser.
-    /// The account is made only once the sign-in has succeeded. How it ends is said once,
-    /// by [`sign_in_finished`](Self::receive_sign_in_finished);
+    /// Starts a sign-in for a new account with the app registration `client_id` at
+    /// `tenant`, two empty strings for KOneDrive's own: its number and the URL to open in a
+    /// browser. The account is made only once the sign-in has succeeded, and keeps the
+    /// registration. How it ends is said once, by
+    /// [`sign_in_finished`](Self::receive_sign_in_finished);
     /// [`cancel_sign_in`](Self::cancel_sign_in) cancels it. Refused, with nothing started
-    /// and nothing ended, when `config.toml` cannot be read, no client ID can be had or
-    /// the listener cannot be bound.
-    fn sign_in(&self) -> zbus::Result<(u32, String)>;
+    /// and nothing ended: `InvalidArgs` for a client ID or a tenant that cannot be one, and
+    /// `Failed` when `config.toml` cannot be read or the listener cannot be bound.
+    fn sign_in(&self, client_id: &str, tenant: &str) -> zbus::Result<(u32, String)>;
     /// Cancels the sign-in `sign_in`: `true` when this call ended it, and `cancelled`
     /// follows. `false` for a number that is not under way, which includes a sign-in whose
     /// account is being made at that moment: its own `SignInFinished` says how it ended.
@@ -52,8 +54,6 @@ pub trait Accounts {
     /// its token, cache and tree store, and removes the object. Refused
     /// `NoAccount` for a path that names no account.
     fn remove(&self, account: &ObjectPath<'_>) -> zbus::Result<()>;
-    /// The Entra application every account signs in with.
-    fn set_client_id(&self, id: &str) -> zbus::Result<()>;
     /// Whether every account holds back on a metered connection; written to `config.toml`.
     fn set_pause_on_metered(&self, on: bool) -> zbus::Result<()>;
     /// What every account does on battery: `sync`, `power-saver` or `pause`; refused
@@ -63,8 +63,6 @@ pub trait Accounts {
     /// Every account's object path, in the order the accounts were added.
     #[zbus(property)]
     fn list(&self) -> zbus::Result<Vec<OwnedObjectPath>>;
-    #[zbus(property)]
-    fn client_id(&self) -> zbus::Result<String>;
     /// Whether every account holds back on a metered connection.
     #[zbus(property)]
     fn pause_on_metered(&self) -> zbus::Result<bool>;
@@ -144,12 +142,25 @@ pub trait Account {
     /// `NotSignedIn`, or `Failed` for an account whose drive is not known and cannot be
     /// asked for now (`dbus/org.konedrive.Account.xml`).
     fn set_mode(&self, mode: &str, force: bool) -> zbus::Result<String>;
+    /// Changes the account's app registration to `client_id` at `tenant`, two empty strings
+    /// for KOneDrive's own: the URL of the sign-in with it, empty for the registration the
+    /// account has already. Nothing changes until that sign-in reaches the account's own
+    /// OneDrive; then [`client_id`](Self::client_id) and [`tenant`](Self::tenant) say the new
+    /// one, and otherwise [`last_error`](Self::last_error) says why not
+    /// (`dbus/org.konedrive.Account.xml`).
+    fn set_app_registration(&self, client_id: &str, tenant: &str) -> zbus::Result<String>;
 
     /// The last element of the object path.
     #[zbus(property)]
     fn id(&self) -> zbus::Result<String>;
     #[zbus(property)]
     fn label(&self) -> zbus::Result<String>;
+    /// The client ID of the account's own app registration; empty for KOneDrive's.
+    #[zbus(property)]
+    fn client_id(&self) -> zbus::Result<String>;
+    /// The tenant its own app registration signs in at; empty for `common`.
+    #[zbus(property)]
+    fn tenant(&self) -> zbus::Result<String>;
     /// The mode the account runs in: `read-only` or `read-write`.
     #[zbus(property)]
     fn mode(&self) -> zbus::Result<String>;

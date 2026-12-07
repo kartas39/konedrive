@@ -46,6 +46,13 @@ impl Account {
         Ok(self.service.set_mode(mode, force).await?)
     }
 
+    /// Changes the account's app registration (`docs/design/accounts.md` §8.1): the URL of the
+    /// sign-in with it, empty for the registration the account has already.
+    #[zbus(out_args("sign_in_url"))]
+    async fn set_app_registration(&self, client_id: &str, tenant: &str) -> Result<String> {
+        Ok(self.service.set_app_registration(client_id, tenant).await?)
+    }
+
     #[zbus(property)]
     async fn id(&self) -> String {
         self.service.id().to_string()
@@ -54,6 +61,18 @@ impl Account {
     #[zbus(property)]
     async fn label(&self) -> String {
         self.service.state().get().label
+    }
+
+    /// The client ID of the account's own app registration; empty for konedrive's.
+    #[zbus(property)]
+    async fn client_id(&self) -> String {
+        self.service.state().get().registration.own_client_id().to_owned()
+    }
+
+    /// The tenant its own app registration signs in at, as stored; empty for `common`.
+    #[zbus(property)]
+    async fn tenant(&self) -> String {
+        self.service.state().get().registration.tenant().as_stored().to_owned()
     }
 
     /// The mode the account runs in (`docs/design/accounts.md` §10), not only the one `config.toml` asks
@@ -199,6 +218,12 @@ async fn emit_changes(
     }
     if old.mode != new.mode {
         account.mode_changed(emitter).await?;
+    }
+    if old.registration.own_client_id() != new.registration.own_client_id() {
+        account.client_id_changed(emitter).await?;
+    }
+    if old.registration.tenant() != new.registration.tenant() {
+        account.tenant_changed(emitter).await?;
     }
     Ok(())
 }

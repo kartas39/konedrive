@@ -54,7 +54,7 @@ async fn setup(sign_in_timeout: Duration) -> Setup {
 /// Another Microsoft account: the code `code` signs it in, with `email` (or none) and `drive`.
 async fn mock_identity(server: &MockServer, code: &str, token: &str, email: Option<&str>, drive: &str) {
     Mock::given(method("POST"))
-        .and(path("/token"))
+        .and(path(TOKEN_PATH))
         .and(body_string_contains("grant_type=authorization_code"))
         .and(body_string_contains(format!("code={code}")))
         .respond_with(ResponseTemplate::new(200).set_body_json(
@@ -110,7 +110,7 @@ impl Setup {
     /// A `SignIn` played to its end in the browser with `answer`: how it ended, without
     /// its number, which is the one `SignIn` answered.
     async fn sign_in_with(&mut self, answer: &str) -> (String, String, String) {
-        let (sign_in, url) = self.manager.sign_in().await.unwrap();
+        let (sign_in, url) = self.manager.sign_in("", "").await.unwrap();
         assert_eq!(simulate_browser(&url, answer).await.status(), 200);
         let (ended, outcome, message, account) = self.next_finished().await;
         assert_eq!(ended, sign_in);
@@ -146,7 +146,7 @@ fn id_of(path: &str) -> konedrived::config::AccountId {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sign_in_that_succeeds_makes_the_account_under_its_email() {
     let mut s = setup(Duration::from_secs(10)).await;
-    let (sign_in, url) = s.manager.sign_in().await.unwrap();
+    let (sign_in, url) = s.manager.sign_in("", "").await.unwrap();
     assert!(url.contains("prompt=select_account"), "Microsoft's account picker: {url}");
 
     // Under way: nothing of it anywhere.
@@ -188,7 +188,7 @@ async fn a_failed_and_a_cancelled_sign_in_make_nothing() {
     assert_eq!((outcome.as_str(), message.as_str(), account.as_str()), (FAILED, "Access was denied in the browser.", "/"));
     s.there_are(0).await;
 
-    let (sign_in, url) = s.manager.sign_in().await.unwrap();
+    let (sign_in, url) = s.manager.sign_in("", "").await.unwrap();
     // Not this one's number: one that ended, and one that never was.
     assert!(!s.manager.cancel_sign_in(sign_in - 1).await.unwrap());
     assert!(!s.manager.cancel_sign_in(sign_in + 7).await.unwrap());
@@ -201,9 +201,12 @@ async fn a_failed_and_a_cancelled_sign_in_make_nothing() {
     s.no_more_finished().await;
     s.there_are(0).await;
 
-    let (sign_in, _url) = s.manager.sign_in().await.unwrap();
-    s.manager.set_client_id("11111111-2222-3333-4444-555555555555").await.unwrap();
+    // A newer sign-in ends the one under way.
+    let (sign_in, _url) = s.manager.sign_in("", "").await.unwrap();
+    let (newer, _url) = s.manager.sign_in("", "").await.unwrap();
     assert_eq!(s.next_finished().await, (sign_in, CANCELLED.to_owned(), String::new(), "/".to_owned()));
+    assert!(s.manager.cancel_sign_in(newer).await.unwrap());
+    assert_eq!(s.next_finished().await, (newer, CANCELLED.to_owned(), String::new(), "/".to_owned()));
     s.there_are(0).await;
     s.no_more_finished().await;
 }
@@ -219,7 +222,7 @@ fn redirect_of(authorize_url: &str, answer: &str) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sign_in_that_times_out_makes_nothing() {
     let mut s = setup(Duration::from_millis(300)).await;
-    let (sign_in, _url) = s.manager.sign_in().await.unwrap();
+    let (sign_in, _url) = s.manager.sign_in("", "").await.unwrap();
     let (ended, outcome, message, account) = s.next_finished().await;
     assert_eq!((ended, outcome.as_str(), account.as_str()), (sign_in, FAILED, "/"));
     assert!(message.starts_with("Timed out waiting for the browser"), "{message}");
@@ -236,7 +239,7 @@ async fn the_drive_decides_whether_an_account_is_added_and_the_email_names_it() 
     assert_eq!(outcome, SIGNED_IN);
 
     // The same Microsoft account again: the account that has the drive, and nothing made.
-    let (sign_in, url) = s.manager.sign_in().await.unwrap();
+    let (sign_in, url) = s.manager.sign_in("", "").await.unwrap();
     let page = simulate_browser(&url, "code=good-code").await.text().await.unwrap();
     assert!(page.contains("<p>This Microsoft account is already connected as &#39;test@outlook.com&#39;.</p>"), "{page}");
     let (ended, outcome, message, account) = s.next_finished().await;
@@ -267,8 +270,8 @@ async fn a_second_sign_in_ends_the_first_as_cancelled() {
     let mut s = setup(Duration::from_secs(10)).await;
     let other = s._bus.connect().await;
     let other = AccountsProxy::builder(&other).cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
-    let (first, first_url) = s.manager.sign_in().await.unwrap();
-    let (second, url) = other.sign_in().await.unwrap();
+    let (first, first_url) = s.manager.sign_in("", "").await.unwrap();
+    let (second, url) = other.sign_in("", "").await.unwrap();
     assert_ne!(first, second, "a number is given once");
     assert_eq!(s.next_finished().await, (first, CANCELLED.to_owned(), String::new(), "/".to_owned()));
     s.there_are(0).await;
@@ -284,16 +287,16 @@ async fn a_second_sign_in_ends_the_first_as_cancelled() {
     s.no_more_finished().await;
 }
 
-/// A refused call ends nothing: a `SignIn` and a `SetClientId` that are refused, here for a
-/// `config.toml` that cannot be read, leave the sign-in under way as it was.
+/// A refused call ends nothing: a `SignIn` that is refused, here for a `config.toml` that
+/// cannot be read or a tenant that cannot be one, leaves the sign-in under way as it was.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_call_leaves_the_sign_in_under_way() {
     let mut s = setup(Duration::from_secs(10)).await;
-    let (first, url) = s.manager.sign_in().await.unwrap();
+    let (first, url) = s.manager.sign_in("", "").await.unwrap();
     let config = Paths::in_dir(s.dir.path()).config_file;
     std::fs::write(&config, b"this is not = = toml").unwrap();
-    assert!(s.manager.sign_in().await.is_err(), "refused before the browser is opened");
-    assert!(s.manager.set_client_id("11111111-2222-3333-4444-555555555555").await.is_err());
+    assert!(s.manager.sign_in("", "").await.is_err(), "refused before the browser is opened");
+    assert!(s.manager.sign_in(CLIENT_ID, "a/b").await.is_err());
     s.no_more_finished().await;
 
     // The first one is still the one under way: it signs in once the file can be read.
@@ -310,7 +313,7 @@ async fn a_refused_call_leaves_the_sign_in_under_way() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sign_in_whose_account_cannot_be_saved_makes_nothing() {
     let mut s = setup(Duration::from_secs(10)).await;
-    let (sign_in, url) = s.manager.sign_in().await.unwrap();
+    let (sign_in, url) = s.manager.sign_in("", "").await.unwrap();
     std::fs::write(Paths::in_dir(s.dir.path()).config_file, b"this is not = = toml").unwrap();
     assert_eq!(simulate_browser(&url, "code=good-code").await.status(), 200);
     let (ended, outcome, message, account) = s.next_finished().await;
@@ -351,4 +354,59 @@ async fn dev_tools_are_a_development_builds() {
         assert_eq!(s.account(added.as_str()).await.state().await.unwrap(), "signed-out");
         assert_eq!(s.account(added.as_str()).await.label().await.unwrap(), "Local");
     }
+}
+
+/// A sign-in with an app registration of one's own: its address is the tenant's, with its
+/// client ID, and the account it makes keeps both, in `config.toml` and as `ClientId` and
+/// `Tenant`. Its token is exchanged at the tenant's own endpoint.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_in_with_an_own_registration_makes_an_account_that_keeps_it() {
+    let mut s = setup(Duration::from_secs(10)).await;
+    Mock::given(method("POST"))
+        .and(path("/contoso.onmicrosoft.com/oauth2/v2.0/token"))
+        .and(body_string_contains(format!("client_id={CLIENT_ID}")))
+        .and(body_string_contains("code=work-code"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"token_type": "Bearer", "access_token": "AT1", "expires_in": 3600, "refresh_token": "RT-work"}),
+        ))
+        .expect(1)
+        .mount(&s.server)
+        .await;
+    let (sign_in, url) = s.manager.sign_in(CLIENT_ID, " contoso.onmicrosoft.com ").await.unwrap();
+    let parsed = url::Url::parse(&url).unwrap();
+    assert_eq!(parsed.path(), "/contoso.onmicrosoft.com/oauth2/v2.0/authorize");
+    assert!(parsed.query_pairs().any(|(k, v)| k == "client_id" && v == CLIENT_ID), "{url}");
+    assert_eq!(simulate_browser(&url, "code=work-code").await.status(), 200);
+    let (ended, outcome, _, account) = s.next_finished().await;
+    assert_eq!((ended, outcome.as_str()), (sign_in, SIGNED_IN));
+
+    let config = s.daemon.manager.config().snapshot();
+    let [entry] = config.accounts.as_slice() else { panic!("one account: {config:?}") };
+    let written = std::fs::read_to_string(Paths::in_dir(s.dir.path()).config_file).unwrap();
+    assert!(written.contains(&format!("client_id = \"{CLIENT_ID}\"")) && written.contains("tenant = \"contoso.onmicrosoft.com\""), "{written}");
+    assert_eq!(entry.app_registration().own_client_id(), CLIENT_ID);
+    let proxy = AccountProxy::builder(&s.client).path(account).unwrap().build().await.unwrap();
+    assert_eq!(proxy.client_id().await.unwrap(), CLIENT_ID);
+    assert_eq!(proxy.tenant().await.unwrap(), "contoso.onmicrosoft.com");
+}
+
+/// What is not an app registration is refused `InvalidArgs`, with what is wrong, and starts
+/// nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sign_in_refuses_what_is_not_a_registration() {
+    let mut s = setup(Duration::from_secs(10)).await;
+    for (client_id, tenant, said) in [
+        ("abc", "", konedrived::config::INVALID_CLIENT_ID),
+        (CLIENT_ID, "a/b", konedrived::config::INVALID_TENANT),
+        ("", "consumers", konedrived::config::TENANT_WITHOUT_CLIENT_ID),
+    ] {
+        match s.manager.sign_in(client_id, tenant).await {
+            Err(zbus::Error::MethodError(name, Some(message), _)) => {
+                assert_eq!((name.as_str(), message.as_str()), ("org.freedesktop.DBus.Error.InvalidArgs", said));
+            }
+            other => panic!("{client_id:?} {tenant:?}: {other:?}"),
+        }
+    }
+    s.no_more_finished().await;
+    s.there_are(0).await;
 }

@@ -15,7 +15,7 @@ use konedrive_graph::token::StaticToken;
 use tokio::sync::oneshot;
 
 use crate::account::account_trouble::SignInFailure;
-use crate::config::{DriveId, Mode};
+use crate::config::{AppRegistration, DriveId, Mode};
 
 /// What a sign-in is refused with when Graph names no drive.
 pub(crate) const NO_DRIVE: &str = "Microsoft Graph did not say which drive this is";
@@ -29,10 +29,11 @@ pub(crate) fn http_client() -> reqwest::Result<reqwest::Client> {
         .build()
 }
 
-/// A client asking for `mode`'s scope, for the authorization, the code exchange or a
-/// refresh.
-pub fn oauth_client(http: reqwest::Client, endpoints: Endpoints, client_id: &str, mode: Mode) -> OAuthClient {
-    OAuthClient::new(http, endpoints, client_id.to_owned()).with_scope(scopes_for(mode == Mode::ReadWrite))
+/// A client of `registration` at its tenant, asking for `mode`'s scope, for the
+/// authorization, the code exchange or a refresh.
+pub fn oauth_client(http: reqwest::Client, endpoints: &Endpoints, registration: &AppRegistration, mode: Mode) -> OAuthClient {
+    let authority = endpoints.authority(registration.tenant().as_segment());
+    OAuthClient::new(http, authority, registration.client_id().to_owned()).with_scope(scopes_for(mode == Mode::ReadWrite))
 }
 
 /// An attempt that waits for the browser: its listener is bound, and its authorization URL

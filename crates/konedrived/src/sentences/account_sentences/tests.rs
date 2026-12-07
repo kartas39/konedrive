@@ -1,5 +1,5 @@
 use super::say_writes_refusal;
-use crate::account::account_trouble::{AccountTrouble, ReadWriteFailure, Refused, SignInFailure};
+use crate::account::account_trouble::{AccountTrouble, AppRegistrationFailure, ReadWriteFailure, Refused, SignInFailure};
 use crate::account::state::ModeNote;
 use crate::config::AccountId;
 
@@ -12,8 +12,8 @@ fn each_failure_of_a_sign_in_in_the_browser_says_what_happened() {
         (SignInFailure::CannotListen { detail: detail() }, "cannot listen on localhost: connection reset"),
         (
             SignInFailure::BrowserTimedOut,
-            "Timed out waiting for the browser. If Microsoft showed an error page, check the app registration: client ID \
-             and redirect URI http://localhost.",
+            "Timed out waiting for the browser. If Microsoft showed an error page, check the app registration: its client \
+             ID, its tenant and the redirect URI http://localhost.",
         ),
         (SignInFailure::Browser { detail: detail() }, "connection reset"),
         (SignInFailure::AccessDenied, "Access was denied in the browser."),
@@ -90,6 +90,48 @@ fn each_failure_of_a_switch_to_read_write_says_the_account_stays_read_only() {
     }
 }
 
+/// Each way a change of app registration does not go through says so: another OneDrive in
+/// words of its own, everything else with "The app registration was not changed." after it.
+#[test]
+fn each_failure_of_a_change_of_registration_says_the_registration_was_not_changed() {
+    let said = [
+        (
+            AppRegistrationFailure::Failed(SignInFailure::AccessDenied),
+            "Access was denied in the browser. The app registration was not changed.",
+        ),
+        (
+            AppRegistrationFailure::Failed(SignInFailure::MicrosoftRefused { error: "invalid_request".into(), description: "bad".into() }),
+            "Microsoft reported an error: invalid_request: bad. The app registration was not changed.",
+        ),
+        (AppRegistrationFailure::Removed, "This account was removed."),
+        (
+            AppRegistrationFailure::DriveNotKnown,
+            "config.toml records no OneDrive drive for this account. The app registration was not changed.",
+        ),
+        (
+            AppRegistrationFailure::OtherOneDrive { who: "ann@contoso.com".into() },
+            "The browser signed in to a different OneDrive than ann@contoso.com, so the app registration was not changed. \
+             Another organization or another Microsoft account is a different OneDrive: add it as one more, or remove this \
+             one and add that one.",
+        ),
+        (
+            AppRegistrationFailure::ConfigUnreadable,
+            "config.toml cannot be read now. The app registration was not changed.",
+        ),
+        (
+            AppRegistrationFailure::NotStored { detail: "secret storage is locked".into() },
+            "secret storage is locked. The app registration was not changed.",
+        ),
+        (
+            AppRegistrationFailure::NotSaved { detail: "cannot save config.toml: disk full".into() },
+            "cannot save config.toml: disk full. The app registration was not changed.",
+        ),
+    ];
+    for (failure, sentence) in said {
+        assert_eq!(failure.to_string(), sentence);
+    }
+}
+
 /// What an account's `LastError` says of each trouble.
 #[test]
 fn each_trouble_of_an_account_says_what_went_wrong() {
@@ -97,7 +139,7 @@ fn each_trouble_of_an_account_says_what_went_wrong() {
         (AccountTrouble::SignIn(Refused::Removed), "This account was removed."),
         (AccountTrouble::ReadWrite(ReadWriteFailure::Removed), "This account was removed."),
         (AccountTrouble::ProfileNotRead { detail: "timed out".into() }, "Could not load account info: timed out"),
-        (AccountTrouble::NoClientId, "Set a client ID first, then sign in again."),
+        (AccountTrouble::AppRegistration(AppRegistrationFailure::Removed), "This account was removed."),
         (AccountTrouble::StoredSignInLost, "The stored sign-in was lost. Sign in again."),
         (AccountTrouble::Token { detail: "the session expired".into() }, "the session expired"),
     ];

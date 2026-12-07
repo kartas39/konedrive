@@ -77,7 +77,8 @@ fn present(path: &Path) -> bool {
 /// migrated, the folder's drive as its identity, both migration flags set, the folder when
 /// there is one — when there is anything to carry over: a folder, the cached account or the
 /// tree store at version 1's paths, or the version-1 refresh token in the wallet
-/// (`legacy_token`, awaited only when nothing else says so). Otherwise the client id alone.
+/// (`legacy_token`, awaited only when nothing else says so), with the client ID of version 1.
+/// Otherwise no account.
 async fn to_v2(v1: V1Config, paths: &Paths, legacy_token: impl Future<Output = bool>) -> Config {
     let carry = !v1.sync_root.is_empty() || present(&paths.account_cache) || present(&paths.tree_db) || legacy_token.await;
     let root = (!v1.sync_root.is_empty()).then(|| RootConfig {
@@ -86,9 +87,11 @@ async fn to_v2(v1: V1Config, paths: &Paths, legacy_token: impl Future<Output = b
         source: v1.sync_root_source,
         baloo_excluded: v1.sync_root_baloo_excluded,
     });
+    // The client ID every sign-in went with, to `common`, goes to the account.
     let accounts = if carry {
         vec![AccountConfig {
             drive_id: DriveId::new(v1.sync_root_drive_id),
+            client_id: v1.client_id.trim().to_owned(),
             legacy_token: true,
             migrate_files: true,
             root,
@@ -97,7 +100,7 @@ async fn to_v2(v1: V1Config, paths: &Paths, legacy_token: impl Future<Output = b
     } else {
         Vec::new()
     };
-    Config { config_version: CONFIG_VERSION, client_id: v1.client_id, accounts, ..Config::default() }
+    Config { config_version: CONFIG_VERSION, accounts, ..Config::default() }
 }
 
 /// `docs/design/accounts.md` §9, step 4: `text` (the version-1 file) is copied to `config.toml.v1`, then version 2 is
@@ -200,6 +203,31 @@ pub fn move_hold_settings(store: &ConfigStore) {
             on_battery.as_str()
         ),
         Err(e) => store.note_trouble(ConfigTrouble::HoldSettingsNotMoved { detail: e.to_string() }),
+    }
+}
+
+/// Once, at a start after [`ConfigStore::open`] and before the accounts are loaded: the
+/// top-level `client_id` of before, which every account signed in with, goes to every account
+/// without one of its own, and leaves the file, in one write
+/// ([`Config::take_old_client_id`]). Every file written before holds the key, mostly empty, so
+/// the first start writes each once. Nothing is written when there is no key, so a second
+/// start changes nothing, and nothing is tried on an unreadable file, as
+/// [`move_hold_settings`] does. A write that fails is logged and shown in
+/// [`ConfigStore::last_error`]; the key stays for the next start, and the accounts sign in with
+/// it meanwhile ([`Config::app_registration`]).
+pub fn move_client_id(store: &ConfigStore) {
+    if store.is_poisoned() {
+        return;
+    }
+    let moved = store.update(|config| Ok::<_, ConfigError>(config.take_old_client_id().map(|key| (key, config.accounts.len()))));
+    match moved {
+        Ok(None) => {}
+        Ok(Some((key, _))) if key.trim().is_empty() => tracing::info!("config.toml: the empty top-level client_id is dropped"),
+        Ok(Some((key, 0))) => tracing::info!("config.toml: the top-level client_id {key:?} is dropped: no account signed in with it"),
+        Ok(Some((key, _))) => {
+            tracing::info!("config.toml: the top-level client_id {key:?} moved to every account without one of its own")
+        }
+        Err(e) => store.note_trouble(ConfigTrouble::ClientIdNotMoved { detail: e.to_string() }),
     }
 }
 

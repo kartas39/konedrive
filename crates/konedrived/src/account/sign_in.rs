@@ -25,15 +25,22 @@ pub(crate) fn signed_in_sentence(email: Option<&str>) -> String {
 /// The identity guard for a sign-in that belongs to no account yet (`Accounts.SignIn`),
 /// and the account it allows, in one change of `config` — so one `ConfigStore` update, as
 /// [`AccountService::claim`] is: when no other account has `drive`, a new account after
-/// every other, under a fresh id, with the drive, the `email` as its `login_hint`, and
-/// its label ([`crate::config::signed_in_label`]). `Err` says why the sign-in is refused, and nothing was
-/// added.
-pub fn claim_new(config: &mut Config, drive: &DriveId, email: Option<&str>, unsettled: &[AccountId]) -> Result<AccountConfig, Refused> {
+/// every other, under a fresh id, with the drive, the `email` as its `login_hint`, the app
+/// `registration` it signed in with, and its label ([`crate::config::signed_in_label`]).
+/// `Err` says why the sign-in is refused, and nothing was added.
+pub fn claim_new(
+    config: &mut Config,
+    drive: &DriveId,
+    email: Option<&str>,
+    registration: &AppRegistration,
+    unsettled: &[AccountId],
+) -> Result<AccountConfig, Refused> {
     drive_is_free(config, None, drive, unsettled)?;
     let id = AccountId::fresh(config.accounts.iter().map(|a| &a.id));
     let label = crate::config::signed_in_label(config, &id, email);
     let mut account = AccountConfig::new(id, label, Origin::Added);
     account.drive_id = Some(drive.clone());
+    account.set_app_registration(registration);
     if let Some(email) = email.filter(|email| !email.is_empty()) {
         account.login_hint = email.to_owned();
     }
@@ -87,13 +94,13 @@ impl AccountService {
         let mut session = self.session.lock().await;
         // Asked again under the lock: a removal's sign-out, a sign-in or a restored session
         // that came first leaves no attempt behind.
-        let client_id = self.may_begin_sign_in()?;
+        let registration = self.may_begin_sign_in()?;
         if !self.state.try_transition(SignInState::SignedOut, SignInState::SigningIn) {
             return Err(AccountError::Busy);
         }
         self.state.update(|s| s.clear_error());
         // A read-write account signing in again asks for Files.ReadWrite again (§10).
-        let browser = match Attempt::bind(self.oauth_client(&client_id, self.sign_in_mode())).await {
+        let browser = match Attempt::bind(self.oauth_client(&registration, self.sign_in_mode())).await {
             Ok(browser) => browser,
             Err(failure) => {
                 let trouble = AccountTrouble::SignIn(Refused::Failed(failure));
@@ -117,17 +124,13 @@ impl AccountService {
         Ok(url)
     }
 
-    /// What refuses a sign-in whatever the state is, in the order it is said; otherwise the
-    /// client id the sign-in uses. Changes nothing.
-    fn may_begin_sign_in(&self) -> Result<String, AccountError> {
+    /// What refuses a sign-in whatever the state is; otherwise the app registration the
+    /// sign-in uses. Changes nothing.
+    fn may_begin_sign_in(&self) -> Result<AppRegistration, AccountError> {
         if self.is_retired() {
             return Err(AccountError::Failed(RETIRED.into()));
         }
-        let client_id = self.state.get().client_id;
-        if client_id.is_empty() {
-            return Err(AccountError::NoClientId);
-        }
-        Ok(client_id)
+        Ok(self.state.get().registration)
     }
 
     /// The authorization URL of the attempt `browser`: Microsoft's account picker for a
@@ -342,20 +345,18 @@ impl AccountService {
             // Wallet locked: the token manager already set `LastError` and the state is
             // still `SignedIn`, so a later unlock lets a retry succeed without user action.
             Err(AuthError::Locked) => Err(()),
-            // `SignedOut` covers three different situations in the token manager:
+            // `SignedOut` covers two different situations in the token manager:
             //   - invalid_grant: it already moved the state to `SignedOut` with
             //     `SESSION_EXPIRED`. The `still signed-in` guard below then does nothing,
             //     leaving that message alone.
-            //   - no refresh token in the wallet, or
-            //   - no client ID configured
-            // For the latter two the state was never touched, so it is still `SignedIn`
-            // here even though there is no way to actually refresh anything; that is the
-            // "signed in with a lost wallet item" / "signed in with no client ID" bug this
-            // guards against. Tell them apart from the account layer's own client ID.
+            //   - no refresh token in the wallet: the state was never touched, so it is
+            //     still `SignedIn` here even though there is no way to actually refresh
+            //     anything; that is the "signed in with a lost wallet item" bug this guards
+            //     against.
             Err(AuthError::SignedOut) => {
                 self.state.update(|s| {
                     if s.state == SignInState::SignedIn {
-                        s.set_error(if s.client_id.is_empty() { AccountTrouble::NoClientId } else { AccountTrouble::StoredSignInLost });
+                        s.set_error(AccountTrouble::StoredSignInLost);
                         s.state = SignInState::SignedOut;
                         s.clear_account();
                     }

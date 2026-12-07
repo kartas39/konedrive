@@ -40,6 +40,10 @@ fn each_trouble_of_the_file_says_what_happened_and_to_which_account() {
             ConfigTrouble::HoldSettingsNotMoved { detail: "disk full".into() },
             "moving the accounts' pause_on_metered and on_battery failed: disk full",
         ),
+        (
+            ConfigTrouble::ClientIdNotMoved { detail: "disk full".into() },
+            "moving the client_id of config.toml to its accounts failed: disk full",
+        ),
     ];
     for (trouble, sentence) in said {
         assert_eq!(trouble.to_string(), sentence);

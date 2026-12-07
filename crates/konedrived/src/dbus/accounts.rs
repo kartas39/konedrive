@@ -4,7 +4,9 @@ use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 use zbus::{interface, Connection};
 
+use crate::config::AppRegistration;
 use crate::dbus::fault::Fault;
+use konedrive_dbus::Refusal;
 use crate::daemon::manager::AccountManager;
 
 /// `org.konedrive.Accounts` (`dbus/org.konedrive.Accounts.xml`).
@@ -14,11 +16,13 @@ pub struct Accounts {
 
 #[interface(name = "org.konedrive.Accounts")]
 impl Accounts {
-    /// A new account by signing in: the sign-in's number and the URL to open. How it
+    /// A new account by signing in with the app registration `client_id` at `tenant`, two
+    /// empty strings for konedrive's own: the sign-in's number and the URL to open. How it
     /// ends: [`sign_in_finished`](Self::sign_in_finished).
     #[zbus(out_args("sign_in", "url"))]
-    async fn sign_in(&self, #[zbus(connection)] connection: &Connection) -> Result<(u32, String), Fault> {
-        Ok(self.manager.sign_in(connection).await?)
+    async fn sign_in(&self, client_id: &str, tenant: &str, #[zbus(connection)] connection: &Connection) -> Result<(u32, String), Fault> {
+        let registration = AppRegistration::parse(client_id, tenant).map_err(|why| Fault::refused(Refusal::InvalidArgs, why))?;
+        Ok(self.manager.sign_in(connection, registration).await?)
     }
 
     /// Cancels the sign-in `sign_in`: whether this call ended it. `false` for a number
@@ -44,12 +48,6 @@ impl Accounts {
         Ok(())
     }
 
-    async fn set_client_id(&self, id: &str, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> Result<(), Fault> {
-        self.manager.set_client_id(id).await?;
-        self.client_id_changed(&emitter).await?;
-        Ok(())
-    }
-
     /// Whether every account holds back on a metered connection; written to `config.toml`.
     async fn set_pause_on_metered(&self, on: bool, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> Result<(), Fault> {
         self.manager.set_pause_on_metered(on).await?;
@@ -68,11 +66,6 @@ impl Accounts {
     #[zbus(property)]
     async fn list(&self) -> Vec<OwnedObjectPath> {
         self.manager.paths()
-    }
-
-    #[zbus(property)]
-    async fn client_id(&self) -> String {
-        self.manager.config.client_id()
     }
 
     #[zbus(property)]
