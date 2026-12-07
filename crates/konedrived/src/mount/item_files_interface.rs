@@ -155,6 +155,15 @@ impl ItemFilesInterface {
         Ok(ItemPathStatus { item: id, kind: item.kind, onedrive_item, sync_state: item.file_sync_state(), is_pinned, is_downloading: self.download_states.is_downloading(id), is_open_for_writing: self.item_handles.is_open_for_writing(id), has_unsent_change: item.unsent_since.is_some() })
     }
 
+    /// The file's outstanding restore, including when its local row lost the binding.
+    pub(crate) async fn version_restore_at(&self, path: &Path) -> Result<Option<(LocalItemId, OneDriveItemReference)>, FilesRefusal> {
+        let relative = path.strip_prefix(&self.folder).map(Path::to_owned).map_err(|_| FilesRefusal::OutsideFolder)?;
+        self.store.read_items(move |reader| {
+            let Some(row) = reader.find_item_by_path(&relative)?.filter(|row| row.kind == ItemKind::File) else { return Ok(None) };
+            Ok(reader.version_restore_for(&row)?.map(|remote| (row.local_item_id, remote)))
+        }).await.map_err(to_refusal)
+    }
+
     /// Asks for the download of each of `files` and waits for them all: the first
     /// failure, when there is one, after the rest was waited for. While OneDrive asks the
     /// account to wait no download is started, and one that runs is given up

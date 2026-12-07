@@ -150,7 +150,14 @@ From a terminal, use `konedrivectl sync versions <path>` to find the version ID,
 If OneDrive does not confirm the request, sync holds the file, including across restarts.
 Check its OneDrive version history, then choose **Clear Restore Hold** in Dolphin or run
 `konedrivectl sync clear-restore-hold <path>`. Sync resumes when a fresh listing has
-reconciled the reviewed revision.
+reconciled the reviewed revision. If the cloud file is gone, the same action lets you
+acknowledge the deletion. Sync waits for a fresh listing to confirm that the original file
+is absent before handling any local edits.
+
+Before downgrading to a version without restore holds, finish any pending restores or
+clear their holds and wait for sync to reconcile them. Older versions ignore saved holds.
+If a hold is still pending, keep the older daemon stopped until you can run a version
+that understands restore holds again.
 
 Previews of images, videos, PDF and PostScript files, office documents (OpenDocument and Microsoft
 Office) and EPUB books come from OneDrive's own thumbnails, so showing them downloads nothing. A

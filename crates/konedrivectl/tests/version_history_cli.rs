@@ -10,6 +10,7 @@ use konedrive_dbus::{rows::{FileHistory, FileVersion}, testing::TestBus, ACCOUNT
 struct Files {
     calls: Arc<Mutex<Vec<Vec<String>>>>,
     hold: String,
+    removed: bool,
 }
 
 #[zbus::interface(name = "org.konedrive.Files")]
@@ -19,13 +20,13 @@ impl Files {
         FileHistory {
             drive_id: "D".into(),
             item_id: "F".into(),
-            etag: "revision".into(),
+            etag: if self.removed { String::new() } else { "revision".into() },
             restore_hold: self.hold.clone(),
             restore_blocked: String::new(),
-            versions: vec![
+            versions: if self.removed { Vec::new() } else { vec![
                 FileVersion { id: "2.0".into(), modified_at: "2026-03-01T10:00:00Z".into(), modified_by: "Ada".into(), size: 12 },
                 FileVersion { id: "1.0".into(), modified_at: String::new(), modified_by: String::new(), size: -1 },
-            ],
+            ] },
         }
     }
 
@@ -78,7 +79,7 @@ async fn version_commands_show_history_and_send_the_selected_version_after_confi
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn clearing_a_restore_hold_requires_an_explicit_answer_after_displaying_history() {
     use std::{io::Write, process::Stdio};
-    let files = Files { hold: "pending".into(), ..Files::default() };
+    let files = Files { hold: "pending".into(), removed: true, ..Files::default() };
     let bus = TestBus::start();
     let _daemon = bus.builder().serve_at(ACCOUNTS_PATH, files.clone()).unwrap().name(SERVICE_NAME).unwrap().build().await.unwrap();
     let path = tempfile::NamedTempFile::new().unwrap();
@@ -86,16 +87,22 @@ async fn clearing_a_restore_hold_requires_an_explicit_answer_after_displaying_hi
     let address = bus.address().to_owned();
     let target = shown.to_owned();
     tokio::task::spawn_blocking(move || {
-        for (answer, cleared) in [(b"n\n", false), (b"y\n", true)] {
+        for (answer, cleared) in [("", false), ("n\n", false), ("y\n", true)] {
             let mut child = common::command(&address, &["sync", "clear-restore-hold", &target], &[])
                 .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-            child.stdin.take().unwrap().write_all(answer).unwrap();
+            child.stdin.take().unwrap().write_all(answer.as_bytes()).unwrap();
             let output = child.wait_with_output().unwrap();
-            assert!(common::err_text(&output).contains("Ada"));
+            let prompt = common::err_text(&output);
+            assert!(prompt.contains("OneDrive no longer has"));
+            if answer.is_empty() {
+                assert!(prompt.contains("Rerun clear-restore-hold and answer the prompt"));
+                assert!(!prompt.contains("--yes"));
+            }
             assert_eq!(output.status.success(), cleared);
         }
     }).await.unwrap();
     assert_eq!(*files.calls.lock().unwrap(), vec![
-        vec!["versions", shown], vec!["versions", shown], vec!["clear", shown, "D", "F", "revision", "pending"],
+        vec!["versions", shown], vec!["versions", shown], vec!["versions", shown],
+        vec!["clear", shown, "D", "F", "", "pending"],
     ]);
 }

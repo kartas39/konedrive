@@ -120,7 +120,7 @@ async fn a_restore_refresh_acknowledges_the_final_commit_even_when_last_checked_
         assert!(store.begin_version_restore(row, "a.txt", &baseline)?);
         store.finish_version_restore("a.txt", konedrive_tree::RestoreOutcome::Confirmed)
     });
-    let reserved = || folder.fixture.read_rows(|reader| reader.version_restore_hold("a.txt", "")).is_some();
+    let reserved = || folder.fixture.read_rows(|reader| reader.version_restore_hold("a.txt", None)).is_some();
     handle.refresh();
     wait_for_store_error("delta link rejected").await;
     assert_eq!(listed_etag(), before);

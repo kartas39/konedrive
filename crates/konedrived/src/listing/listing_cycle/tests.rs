@@ -282,16 +282,16 @@ async fn a_restore_survives_the_end_of_a_resumed_full_enumeration() {
     // Even seeing the new eTag on this page cannot turn a resumed listing into a fresh one.
     folder.script_pages(&[&["a.txt", "b.txt", "docs", "docs!c.txt"]]);
     assert!(folder.run().await.unwrap().resumed);
-    assert_eq!(folder.fixture.read_rows(|reader| reader.version_restore_hold("a.txt", "")), Some(String::new()));
+    assert_eq!(folder.fixture.read_rows(|reader| reader.version_restore_hold("a.txt", None)), Some(String::new()));
     // A fresh delta can also lag the current item. The direct read sees the newest
     // revision, so the intermediate one already in the rows still cannot release it.
     folder.script_pages(&[&["a.txt"]]);
     folder.graph.with(|cloud| cloud.edit("a.txt", b"newest revision"));
     assert!(!folder.run().await.unwrap().resumed);
-    assert_eq!(folder.fixture.read_rows(|reader| reader.version_restore_hold("a.txt", "")), Some(String::new()));
+    assert_eq!(folder.fixture.read_rows(|reader| reader.version_restore_hold("a.txt", None)), Some(String::new()));
     folder.script_pages(&[&["a.txt"]]);
     assert!(!folder.run().await.unwrap().resumed);
-    assert_eq!(folder.fixture.read_rows(|reader| reader.version_restore_hold("a.txt", "")), None);
+    assert_eq!(folder.fixture.read_rows(|reader| reader.version_restore_hold("a.txt", None)), None);
 }
 
 #[tokio::test]

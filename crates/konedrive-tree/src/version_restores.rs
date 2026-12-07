@@ -20,6 +20,7 @@ enum Release {
     AwaitingAnswer,
     AfterConfirmation { listing: u64, observed: Option<RemoteRevision> },
     AfterReview { listing: u64, etag: String },
+    AfterReviewRemoved { listing: u64 },
 }
 
 /// The post-confirmation state of this Graph item, read in the verified account.
@@ -42,11 +43,15 @@ fn save(conn: &Connection, pending: &[Hold]) -> Result<(), TreeError> {
     meta::set(conn, meta::VERSION_RESTORES, Some(&value))
 }
 
-/// A folder's store lists exactly one drive. A replacement can take over its binding.
-fn bound_item(conn: &Connection, item: &str) -> Result<Option<Item>, TreeError> {
+fn restore_reference(conn: &Connection, item: &str) -> Result<OneDriveItemReference, TreeError> {
     let drive_id = meta::get(conn, meta::DRIVE_ID)?.and_then(DriveId::new)
         .ok_or_else(|| TreeError::Refused("cannot identify the drive of a pending restore".into()))?;
-    crate::item_store::find_bound_item(conn, &OneDriveItemReference { drive_id, item_id: OneDriveItemId::new(item) })
+    Ok(OneDriveItemReference { drive_id, item_id: OneDriveItemId::new(item) })
+}
+
+/// A folder's store lists exactly one drive. A replacement can take over its binding.
+fn bound_item(conn: &Connection, item: &str) -> Result<Option<Item>, TreeError> {
+    crate::item_store::find_bound_item(conn, &restore_reference(conn, item)?)
 }
 
 impl ItemReader<'_> {
@@ -68,12 +73,23 @@ impl ItemReader<'_> {
         }).collect())
     }
 
-    /// None for ordinary sync, an empty token for a confirmed POST, otherwise the
-    /// token of the specific hold the user can acknowledge after checking history.
-    pub fn version_restore_hold(&self, item: &str, current_etag: &str) -> Result<Option<String>, TreeError> {
+    /// Find a hold by its binding or by the original row if the binding was lost.
+    pub fn version_restore_for(&self, row: &Item) -> Result<Option<OneDriveItemReference>, TreeError> {
+        let pending = holds(self.conn())?;
+        let by_binding = row.onedrive_item.as_ref().and_then(|binding| {
+            pending.iter().find(|hold| binding.item_id.as_str() == hold.item)
+        });
+        let hold = by_binding.or_else(|| pending.iter().find(|hold| hold.row == row.local_item_id.as_i64()));
+        hold.map(|hold| restore_reference(self.conn(), &hold.item)).transpose()
+    }
+
+    /// The token for reviewing this hold. An empty token means reconciliation is
+    /// already pending. A missing eTag means Graph verified the item is absent.
+    pub fn version_restore_hold(&self, item: &str, current_etag: Option<&str>) -> Result<Option<String>, TreeError> {
         Ok(holds(self.conn())?.into_iter().find(|hold| hold.item == item).map(|hold| match hold.release {
             Release::AfterConfirmation { .. } => String::new(),
-            Release::AfterReview { etag, .. } if etag == current_etag => String::new(),
+            Release::AfterReview { etag, .. } if Some(etag.as_str()) == current_etag => String::new(),
+            Release::AfterReviewRemoved { .. } if current_etag.is_none() => String::new(),
             _ => hold.token,
         }))
     }
@@ -117,11 +133,14 @@ impl TreeStore {
         match outcome {
             RestoreOutcome::Refused => { pending.remove(index); }
             RestoreOutcome::Confirmed => pending[index].release = Release::AfterConfirmation { listing, observed: None },
-            RestoreOutcome::Reviewed { token, etag } => {
+            RestoreOutcome::Reviewed { token, revision } => {
                 if pending[index].token != token || matches!(pending[index].release, Release::AfterConfirmation { .. }) {
                     return Ok(false);
                 }
-                pending[index].release = Release::AfterReview { listing, etag };
+                pending[index].release = match revision {
+                    RemoteRevision::Present(etag) => Release::AfterReview { listing, etag },
+                    RemoteRevision::Removed => Release::AfterReviewRemoved { listing },
+                };
             }
         }
         save(&tx, &pending)?;
@@ -133,7 +152,7 @@ impl TreeStore {
 pub enum RestoreOutcome {
     Refused,
     Confirmed,
-    Reviewed { token: String, etag: String },
+    Reviewed { token: String, revision: RemoteRevision },
 }
 
 /// Part of the final delta-page transaction. A saved next link retains the original
@@ -153,6 +172,9 @@ pub(crate) fn reconcile(tx: &Transaction<'_>, listing: ListingId) -> Result<(), 
             }
             Release::AfterReview { listing: after, etag } if listing.as_u64() > *after => {
                 bound_item(tx, &hold.item)?.is_some_and(|row| row.onedrive.is_some() && row.onedrive_etag.as_ref() == Some(etag))
+            }
+            Release::AfterReviewRemoved { listing: after } if listing.as_u64() > *after => {
+                bound_item(tx, &hold.item)?.is_none_or(|row| row.onedrive.is_none())
             }
             _ => false,
         };

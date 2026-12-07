@@ -48,7 +48,7 @@ VersionDialog::VersionDialog(SyncClient &client, const QString &path, QWidget *p
         m_reload->setEnabled(false);
         updateRestoreButton();
         m_client.clearRestoreHold(m_path, m_history, this, [this](const QString &error) {
-            load(error.isEmpty() ? i18nc("@info", "Sync will resume after the reviewed revision is reconciled.") : error);
+            load(error.isEmpty() ? i18nc("@info", "Sync will resume after a fresh listing reconciles the OneDrive change.") : error);
         });
     });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::close);
@@ -85,7 +85,8 @@ void VersionDialog::load(const QString &notice)
             const auto size = version.size >= 0 ? locale.formattedDataSize(version.size) : QString();
             new QTreeWidgetItem(m_versions, {version.id, time, version.modifiedBy, size});
         }
-        const QString detail = history.versions.isEmpty() ? i18nc("@info", "OneDrive has no versions to show for this file.") : history.restoreBlocked;
+        const QString detail = history.versions.isEmpty() && history.restoreBlocked.isEmpty()
+            ? i18nc("@info", "OneDrive has no versions to show for this file.") : history.restoreBlocked;
         m_status->setText(notice.isEmpty() ? detail : (detail.isEmpty() ? notice : notice + QLatin1Char('\n') + detail));
         m_status->setVisible(!m_status->text().isEmpty());
         updateRestoreButton();
@@ -96,7 +97,7 @@ void VersionDialog::load(const QString &notice)
 void VersionDialog::updateRestoreButton()
 {
     m_clearHold->setVisible(!m_history.restoreHold.isEmpty());
-    m_clearHold->setEnabled(m_reload->isEnabled() && !m_history.etag.isEmpty());
+    m_clearHold->setEnabled(m_reload->isEnabled());
     m_restore->setEnabled(m_reload->isEnabled() && !m_history.etag.isEmpty() && m_history.restoreBlocked.isEmpty() && !m_versions->selectedItems().isEmpty());
 }
 

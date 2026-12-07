@@ -73,11 +73,16 @@ pub(super) async fn path_command(daemon: &Daemon, command: PathCmd) -> anyhow::R
             if history.restore_hold.is_empty() {
                 bail!("This file has no unconfirmed restore to clear.");
             }
-            eprint!("{}", konedrivectl::text::files::version_history_text(&history.versions));
-            confirm_version_action(&format!("Clear the restore hold for {path:?} and resume sync with the current OneDrive revision {:?}?", history.etag))?;
+            let prompt = if history.etag.is_empty() {
+                format!("OneDrive no longer has {path:?}. Clear the restore hold after sync confirms the deletion?")
+            } else {
+                eprint!("{}", konedrivectl::text::files::version_history_text(&history.versions));
+                format!("Clear the restore hold for {path:?} and resume sync with the current OneDrive revision {:?}?", history.etag)
+            };
+            confirm_version_action(&prompt, "Rerun clear-restore-hold and answer the prompt to clear the hold.")?;
             files.clear_restore_hold(&path, &history.drive_id, &history.item_id, &history.etag, &history.restore_hold).await
                 .context("Could not clear the restore hold")?;
-            println!("Sync will resume after a fresh listing reconciles this revision.");
+            println!("Sync will resume after a fresh listing reconciles the OneDrive change.");
             Ok(())
         }
         PathCmd::RestoreVersion { path, version_id, yes } => restore_version(daemon, &path, &version_id, yes).await,
@@ -86,7 +91,7 @@ pub(super) async fn path_command(daemon: &Daemon, command: PathCmd) -> anyhow::R
 
 async fn restore_version(daemon: &Daemon, path: &str, version_id: &str, yes: bool) -> anyhow::Result<()> {
     use std::io::IsTerminal as _;
-    use konedrivectl::text::folder::NO_TERMINAL_TO_ASK;
+    use konedrivectl::text::folder::{NO_TERMINAL_TO_ASK, QUESTION_NOT_ANSWERED};
 
     if !yes && !std::io::stdin().is_terminal() {
         bail!("{NO_TERMINAL_TO_ASK}");
@@ -101,7 +106,7 @@ async fn restore_version(daemon: &Daemon, path: &str, version_id: &str, yes: boo
         bail!("Version {version_id:?} is not in this file's version history.");
     }
     if !yes {
-        confirm_version_action(&format!("Restore version {version_id:?} of {path:?} in OneDrive? The current version will stay in history."))?;
+        confirm_version_action(&format!("Restore version {version_id:?} of {path:?} in OneDrive? The current version will stay in history."), QUESTION_NOT_ANSWERED)?;
     }
     files.restore_version(&path, &history.drive_id, &history.item_id, &history.etag, version_id).await
         .context("Could not confirm the requested restore")?;
@@ -109,9 +114,9 @@ async fn restore_version(daemon: &Daemon, path: &str, version_id: &str, yes: boo
     Ok(())
 }
 
-fn confirm_version_action(prompt: &str) -> anyhow::Result<()> {
+fn confirm_version_action(prompt: &str, not_answered: &str) -> anyhow::Result<()> {
     use std::io::Write as _;
-    use konedrivectl::text::folder::{decide_unsent_answer, UnsentAnswer, NOTHING_CHANGED, QUESTION_NOT_ANSWERED};
+    use konedrivectl::text::folder::{decide_unsent_answer, UnsentAnswer, NOTHING_CHANGED};
 
     eprint!("{prompt} [y/N] ");
     std::io::stderr().flush().context("cannot write the question")?;
@@ -119,7 +124,7 @@ fn confirm_version_action(prompt: &str) -> anyhow::Result<()> {
     let read = std::io::stdin().read_line(&mut line).context("cannot read the answer")?;
     match decide_unsent_answer((read != 0).then_some(line.as_str())) {
         UnsentAnswer::GoOn => Ok(()),
-        UnsentAnswer::NotAnswered => bail!("{QUESTION_NOT_ANSWERED}"),
+        UnsentAnswer::NotAnswered => bail!("{not_answered}"),
         UnsentAnswer::Declined => Err(crate::Declined(NOTHING_CHANGED).into()),
     }
 }

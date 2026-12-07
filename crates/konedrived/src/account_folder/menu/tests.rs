@@ -48,7 +48,7 @@ fn free_up_is_offered_for_what_has_something_to_free_and_disabled_with_its_reaso
         (taken(false, false, true), Some(FreeUpWhy::NotUploaded), Offer::Disabled, Some(FreeUpWhy::NotUploaded)),
     ];
     for (item, refused, offer, why) in cases {
-        let menu = menu_of(&["/f/a"], vec![(vec![0], Part { taken: vec![Some(item)], free_up_refused: refused })], false);
+        let menu = menu_of(&["/f/a"], vec![(vec![0], Part { taken: vec![Some(item)], free_up_refused: refused, ..Part::default() })], false);
         assert_eq!((menu.free_up, menu.free_up_why), (offer, why), "{item:?} {refused:?}");
     }
 }

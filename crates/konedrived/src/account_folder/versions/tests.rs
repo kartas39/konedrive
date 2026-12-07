@@ -12,7 +12,7 @@ use crate::account_folder::{
     staged_folder::{end_running_sync, make_kept_parts, make_service_with_drive, publish_running_view, stage_running_sync},
     testing::parts,
 };
-use crate::mount::item_fixture::ItemFixture;
+use crate::mount::item_fixture::{DiskMarksRead, ItemFixture};
 
 fn client(server: &MockServer) -> DriveClient {
     DriveClient::new(url::Url::parse(&format!("{}/", server.uri())).unwrap(), Arc::new(StaticToken::new("T"))).unwrap()
@@ -230,5 +230,72 @@ fn an_unconfirmed_restore_holds_a_concurrent_edit_across_restart_until_review() 
                 entry.path() != path && std::fs::read(entry.path()).is_ok_and(|bytes| bytes == b"my local edit"))).await;
         assert_eq!(graph.with(|cloud| cloud.item(item_id).unwrap().content.clone()), b"another remote edit");
         end_running_sync(&resumed).await;
+    });
+}
+
+#[test]
+fn a_deleted_cloud_file_can_be_reviewed_and_its_local_edit_leaves_the_hold() {
+    let fixture = ItemFixture::new();
+    let file = fixture.show_onedrive_file("notes.txt", b"before");
+    let row = file.local_item_id;
+    fixture.land_copy(row, b"before");
+    let remote = file.onedrive_item.unwrap();
+    let (drive_id, item_id) = (remote.drive_id.as_str(), remote.item_id.as_str());
+    fixture.runtime().block_on(async {
+        let graph = fixture.start_fake_onedrive().await;
+        let before = file.onedrive_etag.unwrap();
+        let held_id = item_id.to_owned();
+        assert!(fixture.write_rows(move |store| store.begin_version_restore(row, &held_id, &before)));
+        fixture.change_file_here(row, b"my local edit");
+        graph.with(|cloud| cloud.trash(item_id));
+
+        let (service, _) = make_service_with_drive(&fixture, graph.client());
+        parts(&service).account.state().update(|state| {
+            state.mode = Mode::ReadWrite;
+            state.live_drive = drive_id.into();
+        });
+        stage_running_sync(&service, &fixture, graph.client()).await;
+        crate::sync_tasks::tests::wait_until("the deletion is listed", ||
+            fixture.find_item(row).is_some_and(|item| item.onedrive.is_none())).await;
+
+        // Also exercise the binding-free path while the original local edit remains.
+        fixture.write_rows(move |store| store.item_store().give_up_binding(row, false));
+        fixture.write_disk_marks("notes.txt", &DiskMarksRead { onedrive_item_id: None, is_whole: true, ctag: None });
+        assert!(fixture.find_item(row).unwrap().onedrive_item.is_none());
+
+        let local_path = fixture.disk_path("notes.txt");
+        let menu = service.menu_part(std::slice::from_ref(&local_path)).await;
+        let actions = crate::account_folder::menu::decide(
+            &[local_path.to_str().unwrap().to_owned()], &[(vec![0], menu)], false,
+        );
+        assert_eq!(actions.version_history_path.as_deref(), local_path.to_str());
+        let status = Arc::new(std::sync::atomic::AtomicU16::new(404));
+        let answer = Arc::clone(&status);
+        Mock::given(method("GET")).and(wiremock::matchers::path_regex(r"^/drives/[^/]+/items/notes\.txt$"))
+            .respond_with(move |_: &wiremock::Request| ResponseTemplate::new(answer.load(Ordering::SeqCst)))
+            .expect(6).mount(&graph.server).await;
+        let history = service.versions(&local_path).await.unwrap();
+        assert_eq!(history.item_id, item_id);
+        assert!(history.etag.is_empty());
+        assert!(history.versions.is_empty());
+        assert!(!history.restore_hold.is_empty(), "a listing alone cannot clear an unconfirmed hold");
+        assert_eq!(fixture.read_disk_file("notes.txt").unwrap(), b"my local edit");
+        assert!(service.clear_restore_hold(&local_path, drive_id, item_id, "", "stale-token").await.is_err());
+        assert!(service.clear_restore_hold(&local_path, drive_id, item_id, "stale-etag", &history.restore_hold).await.is_err());
+
+        // A later permissions failure cannot be acknowledged as a deletion.
+        status.store(403, Ordering::SeqCst);
+        assert!(service.versions(&local_path).await.is_err());
+        assert!(service.clear_restore_hold(&local_path, drive_id, item_id, "", &history.restore_hold).await.is_err());
+        status.store(404, Ordering::SeqCst);
+        service.clear_restore_hold(&local_path, drive_id, item_id, "", &history.restore_hold).await.unwrap();
+        let held_id = item_id.to_owned();
+        crate::sync_tasks::tests::wait_until("a fresh listing releases the reviewed deletion", ||
+            fixture.read_rows({
+                let id = held_id.clone();
+                move |items| items.version_restore_hold(&id, None)
+            }).is_none()).await;
+        assert_eq!(fixture.read_disk_file("notes.txt").unwrap(), b"my local edit");
+        end_running_sync(&service).await;
     });
 }

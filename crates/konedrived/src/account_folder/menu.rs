@@ -111,6 +111,8 @@ pub struct Part {
     /// What `FreeUp` would refuse the taken paths for, if it would: a change waiting to
     /// be uploaded.
     pub free_up_refused: Option<FreeUpWhy>,
+    /// A single file with pending restore recovery.
+    pub has_restore_hold: bool,
 }
 
 impl SyncService {
@@ -125,6 +127,9 @@ impl SyncService {
         let mut changed = false;
         for path in paths {
             let Ok(status) = files.find_path_status(path).await else {
+                if paths.len() == 1 {
+                    part.has_restore_hold = files.version_restore_at(path).await.is_ok_and(|hold| hold.is_some());
+                }
                 part.taken.push(None);
                 continue;
             };
@@ -168,7 +173,9 @@ pub fn decide(paths: &[String], parts: &[(Vec<usize>, Part)], account_folder: bo
     // "Open in OneDrive" is for one selected path: an item `Pin` takes, which has a page
     // once OneDrive has it, or an account's folder itself.
     if let [only] = paths {
-        if matches!(taken.as_slice(), [(_, item)] if item.in_onedrive && !item.is_dir) {
+        if matches!(taken.as_slice(), [(_, item)] if item.in_onedrive && !item.is_dir)
+            || parts.iter().any(|(_, part)| part.has_restore_hold)
+        {
             menu.version_history_path = Some(only.clone());
         }
         let offer = match taken.as_slice() {

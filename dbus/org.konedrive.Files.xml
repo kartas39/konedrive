@@ -96,8 +96,9 @@
       <arg name="versions" type="a(sssx)" direction="out"/>
       <arg name="restore_hold" type="s" direction="out"/>
     </method>
-    <!-- Accept the displayed revision for this unconfirmed restore. A fresh
-         listing must still commit it before sync can use the file. -->
+    <!-- Accept the displayed revision for this unconfirmed restore. An empty
+         eTag with a hold token acknowledges that Graph reported the item missing.
+         A fresh listing must still reconcile the revision or removal. -->
     <method name="ClearRestoreHold">
       <arg name="path" type="s" direction="in"/>
       <arg name="drive_id" type="s" direction="in"/>

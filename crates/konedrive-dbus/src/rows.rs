@@ -138,6 +138,7 @@ pub struct FileVersion {
 pub struct FileHistory {
     pub drive_id: String,
     pub item_id: String,
+    /// Empty with a nonempty hold token when OneDrive verified the item is missing.
     pub etag: String,
     /// Why restoring is unavailable, or empty when it is offered.
     pub restore_blocked: String,
