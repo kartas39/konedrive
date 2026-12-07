@@ -137,8 +137,8 @@ The right-click menu has, under **OneDrive**:
   comes into a pinned folder later is downloaded too. Status says how many files are still to
   download, how much the folder takes on this computer, and how much of it is always kept;
 - **Free Up Space** — makes it online-only again, and unpins it;
-- **Version History…** — shows the versions OneDrive kept for one file, including an online-only
-  file. Choose **Restore…** to make an earlier version current. The previous current version stays
+- **Version History** — shows the versions OneDrive kept for one file, including an online-only
+  file. Choose **Restore** to make an earlier version current. The previous current version stays
   in OneDrive's history. Restoring requires read-write access and a file with no local edits waiting
   to upload. Once OneDrive confirms the restore, the folder updates through sync.
 - **Open in OneDrive** — opens its page in OneDrive's web interface, where it can be shared and its

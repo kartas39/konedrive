@@ -39,7 +39,7 @@ VersionDialog::VersionDialog(SyncClient &client, const QString &path, QWidget *p
     m_versions->header()->setStretchLastSection(false);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
-    m_restore = buttons->addButton(i18nc("@action:button", "Restore…"), QDialogButtonBox::ActionRole);
+    m_restore = buttons->addButton(i18nc("@action:button", "Restore"), QDialogButtonBox::ActionRole);
     m_restore->setObjectName(QStringLiteral("konedrive_restore_version"));
     m_reload = buttons->addButton(i18nc("@action:button", "Reload"), QDialogButtonBox::ActionRole);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::close);

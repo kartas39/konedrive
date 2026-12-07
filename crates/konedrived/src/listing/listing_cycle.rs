@@ -31,8 +31,8 @@
 //!    begin a full listing in the same cycle; a delta link refused otherwise fails the
 //!    cycle and is kept;
 //! 5. the page with the delta link ends the listing: the plan woken with `ListingEnded`,
-//!    the thumbnail filler nudged, `last_checked` written. The folder's counts on the bus
-//!    are not the cycle's: the plan's task, woken after every page, is their one writer.
+//!    reconciliation acknowledged, the thumbnail filler nudged, `last_checked` written.
+//!    The plan's task owns the folder's counts on the bus.
 //!
 //! A page the store refuses because its listing is not the one under way any more is
 //! dropped, and the cycle ends there with no fault ([`is_listing_given_up`]). A full
@@ -234,11 +234,12 @@ impl ListingCycle {
     /// One cycle, from the check of the account to the listing's end or the first
     /// failure, and what came of it published (the folder's trouble, `LastChecked`).
     /// Called by `ListingPoller`, on its schedule, on a refresh and when the live socket
-    /// says so. `cancel` ends it between two
-    /// requests; the page being written is written whole. A page the store refuses because
-    /// its listing was given up ends the cycle with what it did until then, and no fault.
-    pub(crate) async fn run(&self, cancel: &CancellationToken) -> Result<ListingCycleReport, CycleError> {
-        let result = self.run_in_turn(cancel).await;
+    /// says so. `on_reconciled` runs when the final delta page commits, before the
+    /// last-checked write. `cancel` ends the cycle between requests; the page being
+    /// written is written whole. A page the store refuses because its listing was given
+    /// up ends the cycle with what it did until then, and no fault.
+    pub(crate) async fn run(&self, cancel: &CancellationToken, on_reconciled: impl FnOnce()) -> Result<ListingCycleReport, CycleError> {
+        let result = self.run_in_turn(cancel, on_reconciled).await;
         self.state.update(|state| match &result {
             Ok(_) => state.cycle.sync_trouble = None,
             Err(CycleError::Cancelled) => {}
@@ -248,7 +249,7 @@ impl ListingCycle {
     }
 
     /// [`run`](Self::run) without what it publishes: the turn taken, then the cycle.
-    async fn run_in_turn(&self, cancel: &CancellationToken) -> Result<ListingCycleReport, CycleError> {
+    async fn run_in_turn(&self, cancel: &CancellationToken, on_reconciled: impl FnOnce()) -> Result<ListingCycleReport, CycleError> {
         let _turn = cancellable(cancel, self.turn.lock()).await?;
         self.check_account(cancel).await?;
         let (mut listing, mut from, mut origin) = self.begin(false).await?;
@@ -286,11 +287,11 @@ impl ListingCycle {
                 ListingLink::NextLink(next) => {
                     (from, origin) = (DeltaFrom::Link(next), PageLinkOrigin::GivenInThisCycle);
                 }
-                // The listing ended in the store with this page: that is told before
-                // anything that may fail is read.
                 ListingLink::DeltaLink(_) => {
-                    self.end_cycle(&report).await?;
                     report.ended = true;
+                    self.sync_plan_wake.wake(WakeCause::ListingEnded);
+                    on_reconciled();
+                    self.end_cycle(&report).await?;
                     return Ok(report);
                 }
             }
@@ -451,14 +452,9 @@ impl ListingCycle {
         Ok((changes, read_began_at_count))
     }
 
-    /// The listing ended: the plan woken with `WakeCause::ListingEnded`, the thumbnail
-    /// filler nudged (`after_listing`), `last_checked` written
-    /// (`TreeStore::set_last_checked`), the conflicts on record looked over (through
-    /// `report`). Called as soon as the store ended the listing.
-    /// The wake and the nudge come first, and nothing that can fail stands before them:
-    /// the listing ended in the store whatever becomes of the rest.
+    /// Finishes a committed listing: nudges the thumbnail filler, writes
+    /// `last_checked`, and looks over the conflicts on record.
     async fn end_cycle(&self, report: &ListingCycleReport) -> Result<(), CycleError> {
-        self.sync_plan_wake.wake(WakeCause::ListingEnded);
         if let Some(after_listing) = &self.after_listing {
             after_listing.notify_one();
         }

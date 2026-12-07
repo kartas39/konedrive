@@ -27,6 +27,7 @@
 // test: no_cycle_runs_while_the_accounts_work_is_stopped
 // test: a_handle_with_no_poller_counts_the_cycles_it_is_asked_for
 // test: a_refresh_for_restore_waits_for_a_cycle_that_started_after_the_request
+// test: a_restore_refresh_acknowledges_the_final_commit_even_when_last_checked_fails
 
 use std::time::Duration;
 use std::sync::Arc;
@@ -64,7 +65,7 @@ pub(crate) struct ListingPollHandle {
 #[derive(Clone, Copy, Default)]
 struct CycleProgress {
     started: u64,
-    succeeded: u64,
+    reconciled: u64,
 }
 
 impl ListingPollHandle {
@@ -92,14 +93,15 @@ impl ListingPollHandle {
         self.refresh.notify_one();
     }
 
-    /// Ask for a successful cycle whose fetch begins after this call. A cycle already
-    /// underway could have read the item before a restore changed it.
+    /// Wait for reconciliation to commit in a cycle that begins after this call, or
+    /// for the poller to stop. A cycle already underway could have read the item
+    /// before a restore changed it.
     pub(crate) async fn refresh_and_wait(&self) {
         let mut progress = self.progress.clone();
         let already_started = progress.borrow().started;
         self.refresh();
         tokio::select! {
-            _ = progress.wait_for(|progress| progress.succeeded > already_started) => {}
+            _ = progress.wait_for(|progress| progress.reconciled > already_started) => {}
             () = self.cancel.cancelled() => {}
         }
     }
@@ -211,11 +213,9 @@ async fn run_cycles(cycle: Arc<ListingCycle>, schedule: Schedule, running: Arc<R
             continue;
         }
         progress.send_modify(|progress| progress.started += 1);
-        let last_cycle = match cycle.run(&cancel).await {
-            Ok(report) => {
-                if report.ended {
-                    progress.send_modify(|progress| progress.succeeded = progress.started);
-                }
+        let on_reconciled = || progress.send_modify(|progress| progress.reconciled = progress.started);
+        let last_cycle = match cycle.run(&cancel, on_reconciled).await {
+            Ok(_) => {
                 failure_count = 0;
                 LastCycle::Ended
             }

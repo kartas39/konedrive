@@ -117,7 +117,7 @@ public:
             }
         });
 
-        menu->versionHistory = new QAction(QIcon::fromTheme(QStringLiteral("document-open-recent")), i18nc("@action:inmenu", "Version History…"), parentWidget);
+        menu->versionHistory = new QAction(QIcon::fromTheme(QStringLiteral("document-open-recent")), i18nc("@action:inmenu", "Version History"), parentWidget);
         menu->versionHistory->setObjectName(QStringLiteral("konedrive_version_history"));
         menu->versionHistory->setEnabled(false);
         connect(menu->versionHistory, &QAction::triggered, menu, [this, menu, parent = QPointer<QWidget>(parentWidget)]() {

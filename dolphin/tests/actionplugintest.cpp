@@ -496,7 +496,10 @@ private Q_SLOTS:
         const auto actions = plugin->actions(selection({path}), &window);
         QCOMPARE(names(answered(actions)), (QStringList{Section, VersionHistory, SectionEnd}));
         QVERIFY(m_fake->calls().isEmpty());
-        find(actions, VersionHistory)->trigger();
+        auto *history = find(actions, VersionHistory);
+        QVERIFY(history);
+        QCOMPARE(history->text(), QStringLiteral("Version History"));
+        history->trigger();
 
         auto *dialog = window.findChild<QDialog *>(QStringLiteral("konedrive_version_dialog"));
         QVERIFY(dialog);
@@ -504,6 +507,7 @@ private Q_SLOTS:
         auto *restore = dialog->findChild<QPushButton *>(QStringLiteral("konedrive_restore_version"));
         QVERIFY(versions);
         QVERIFY(restore);
+        QCOMPARE(restore->text(), QStringLiteral("Restore"));
         QTRY_COMPARE(versions->topLevelItemCount(), 2);
         QCOMPARE(versions->topLevelItem(0)->text(0), QStringLiteral("2.0"));
         QCOMPARE(versions->topLevelItem(0)->text(2), QStringLiteral("Ada"));
