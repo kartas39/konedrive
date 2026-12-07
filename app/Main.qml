@@ -107,13 +107,19 @@ Kirigami.ApplicationWindow {
     }
 
     /// Adding a OneDrive: Microsoft's sign-in in the browser at once, and the page that
-    /// waits for it.
-    function addOneDrive() {
+    /// waits for it. With KOneDrive's own app registration, or with the user's own
+    /// `clientId` at `tenant`.
+    function addOneDrive(clientId = "", tenant = "") {
         if (!Accounts.adding) {
             Accounts.clearAddError();
-            Accounts.addAccount("");
+            Accounts.addAccount(clientId, tenant);
         }
         showPage("signIn");
+    }
+
+    /// The dialog that adds a OneDrive with the user's own app registration.
+    function addOneDriveWithOwnApplication() {
+        ownApplicationDialog.open();
     }
 
     /// Opens the dialog that picks the folder of `item` (an AccountItem).
@@ -222,6 +228,7 @@ Kirigami.ApplicationWindow {
         header: AccountSwitcher {
             visible: Accounts.count > 0
             onAddRequested: root.addOneDrive()
+            onAddOwnApplicationRequested: root.addOneDriveWithOwnApplication()
         }
 
         // With no account: adding one.
@@ -352,5 +359,12 @@ Kirigami.ApplicationWindow {
 
     FolderPicker {
         id: folderPicker
+    }
+
+    // One for the window's lifetime: what was typed stays for the next try.
+    AppRegistrationDialog {
+        id: ownApplicationDialog
+        objectName: "ownApplicationDialog"
+        onSignInRequested: (clientId, tenant) => root.addOneDrive(clientId, tenant)
     }
 }

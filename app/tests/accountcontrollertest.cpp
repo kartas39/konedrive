@@ -168,6 +168,63 @@ private Q_SLOTS:
         QCOMPARE(openSpy.count(), 3);
     }
 
+    /// A change of app registration opens its sign-in and waits for it, as the command line
+    /// does: until ClientId and Tenant are the new ones, LastError says why not, or the window
+    /// gives it up. What it asked for is what the dialog opens with until a change goes through.
+    void aChangeOfAppRegistrationWaitsForItsSignIn()
+    {
+        const QString own = QStringLiteral("0f8fad5b-d9cb-469f-a165-70867728950e");
+        startFake();
+        m_daemon->account->set({{QStringLiteral("State"), QStringLiteral("signed-in")}, {QStringLiteral("LastError"), QStringLiteral("an older trouble")}});
+        AccountController controller(fake::FirstAccount);
+        QTRY_COMPARE(controller.lastError(), QStringLiteral("an older trouble"));
+        QCOMPARE(controller.registrationToEdit(), (QStringList{QString(), QString()}));
+        QSignalSpy openSpy(&controller, &AccountController::openUrlRequested);
+
+        // Refused in the browser: LastError says why, and the registration stays.
+        controller.setAppRegistration(QStringLiteral(" ") + own, QStringLiteral("contoso.onmicrosoft.com "));
+        QTRY_VERIFY(controller.appRegistrationSignInPending());
+        QVERIFY(controller.changingToOwnRegistration());
+        QCOMPARE(controller.signInUrl(), openSpy.at(0).at(0).toString());
+        QVERIFY(m_daemon->account->calls.contains(QStringLiteral("SetAppRegistration:%1:contoso.onmicrosoft.com").arg(own)));
+        QTRY_COMPARE(controller.lastError(), QString()); // SetAppRegistration cleared it
+        QTest::qWait(100);
+        QVERIFY(controller.appRegistrationSignInPending());
+        m_daemon->account->finishRegistrationChange(QStringLiteral("another OneDrive"));
+        QTRY_VERIFY(!controller.appRegistrationSignInPending());
+        QCOMPARE(controller.clientId(), QString());
+        QCOMPARE(controller.state(), QStringLiteral("signed-in"));
+        QCOMPARE(controller.registrationToEdit(), (QStringList{own, QStringLiteral("contoso.onmicrosoft.com")}));
+
+        // Given up here: the daemon's sign-in is cancelled.
+        controller.setAppRegistration(own, QStringLiteral("contoso.onmicrosoft.com"));
+        QTRY_VERIFY(controller.appRegistrationSignInPending());
+        controller.cancelAppRegistrationChange();
+        QVERIFY(!controller.appRegistrationSignInPending());
+        QCOMPARE(controller.signInUrl(), QString());
+        QTRY_VERIFY(m_daemon->account->calls.contains(QStringLiteral("CancelSignIn")));
+
+        // Through: the new registration, and the dialog opens with it.
+        controller.setAppRegistration(own, QStringLiteral("contoso.onmicrosoft.com"));
+        QTRY_VERIFY(controller.appRegistrationSignInPending());
+        m_daemon->account->finishRegistrationChange();
+        QTRY_COMPARE(controller.clientId(), own);
+        QCOMPARE(controller.tenant(), QStringLiteral("contoso.onmicrosoft.com"));
+        QVERIFY(!controller.appRegistrationSignInPending());
+        QCOMPARE(controller.signInUrl(), QString());
+        QCOMPARE(controller.registrationToEdit(), (QStringList{own, QStringLiteral("contoso.onmicrosoft.com")}));
+        QCOMPARE(openSpy.count(), 3);
+
+        // The registration it has already: no sign-in. A refused call says so.
+        controller.setAppRegistration(own, QStringLiteral("contoso.onmicrosoft.com"));
+        QTRY_VERIFY(m_daemon->account->calls.count(QStringLiteral("SetAppRegistration:%1:contoso.onmicrosoft.com").arg(own)) == 4);
+        QTRY_VERIFY(!controller.appRegistrationSignInPending());
+        QCOMPARE(openSpy.count(), 3);
+        controller.setAppRegistration(QStringLiteral("bad"), QString());
+        QTRY_COMPARE(controller.actionError(), QStringLiteral("The app registration was not changed: invalid client ID"));
+        QVERIFY(!controller.appRegistrationSignInPending());
+    }
+
     /// Refusals the window knows are told in its own words, never the
     /// daemon's; no account is refused for what it is.
     void aRefusedSwitchSaysWhyInPlainWords()

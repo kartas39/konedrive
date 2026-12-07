@@ -45,6 +45,8 @@ AccountController::AccountController(const QDBusConnection &bus, const QString &
             // The daemon that comes back knows nothing of it.
             ++m_modeCall;
             endModeSwitch();
+            ++m_registrationCall;
+            endAppRegistrationChange();
         } else {
             fetchAll();
         }
@@ -99,6 +101,8 @@ void AccountController::applyProperties(const QVariantMap &properties)
     };
     take(QStringLiteral("Label"), m_label);
     take(QStringLiteral("Mode"), m_mode);
+    take(QStringLiteral("ClientId"), m_clientId);
+    take(QStringLiteral("Tenant"), m_tenant);
     take(QStringLiteral("State"), m_state);
     take(QStringLiteral("LastError"), m_lastError);
     take(QStringLiteral("DisplayName"), m_displayName);
@@ -129,6 +133,20 @@ void AccountController::applyProperties(const QVariantMap &properties)
             endModeSwitch();
         }
     }
+    // A change of app registration ends as the command line's does: the account on another
+    // registration, or LastError saying why not (SetAppRegistration cleared it before it
+    // answered).
+    if (appRegistrationSignInPending()) {
+        const bool refused = properties.contains(QStringLiteral("LastError")) && !m_lastError.isEmpty();
+        const bool changed = QStringList{m_clientId, m_tenant} != m_registrationBefore;
+        if (changed || refused) {
+            if (changed) {
+                m_triedRegistration.reset();
+            }
+            ++m_registrationCall;
+            endAppRegistrationChange();
+        }
+    }
     Q_EMIT accountChanged();
 }
 
@@ -144,6 +162,20 @@ void AccountController::endModeSwitch()
         Q_EMIT signInUrlChanged();
     }
     Q_EMIT modeSwitchChanged();
+}
+
+void AccountController::endAppRegistrationChange()
+{
+    if (!m_changingRegistration) {
+        return;
+    }
+    const bool hadUrl = appRegistrationSignInPending();
+    m_changingRegistration = false;
+    if (hadUrl) {
+        m_signInUrl.clear();
+        Q_EMIT signInUrlChanged();
+    }
+    Q_EMIT appRegistrationChangeChanged();
 }
 
 void AccountController::setServiceAvailable(bool available)
@@ -187,6 +219,11 @@ void AccountController::setLabel(const QString &label)
 
 void AccountController::signIn()
 {
+    // The daemon gives up a sign-in still waiting for its browser for this one.
+    ++m_modeCall;
+    endModeSwitch();
+    ++m_registrationCall;
+    endAppRegistrationChange();
     call(m_iface->BeginSignIn(), [this](const QDBusPendingCall &pending) {
         const QDBusPendingReply<QString> reply = pending;
         m_signInUrl = reply.value();
@@ -222,6 +259,8 @@ void AccountController::setMode(const QString &mode, bool force)
 {
     const quint64 call = ++m_modeCall;
     endModeSwitch();
+    ++m_registrationCall;
+    endAppRegistrationChange();
     m_switchingTo = mode;
     Q_EMIT modeSwitchChanged();
     setActionError(QString());
@@ -262,6 +301,60 @@ void AccountController::cancelModeSwitch()
     ++m_modeCall;
     endModeSwitch();
     call(m_iface->CancelSignIn());
+}
+
+void AccountController::setAppRegistration(const QString &clientId, const QString &tenant)
+{
+    const quint64 call = ++m_registrationCall;
+    endAppRegistrationChange();
+    ++m_modeCall;
+    endModeSwitch();
+    m_changingRegistration = true;
+    m_registrationBefore = {m_clientId, m_tenant};
+    m_triedRegistration = QStringList{clientId.trimmed(), tenant.trimmed()};
+    Q_EMIT appRegistrationChangeChanged();
+    setActionError(QString());
+    auto *watcher = new QDBusPendingCallWatcher(m_iface->SetAppRegistration(clientId.trimmed(), tenant.trimmed()), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, call](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        if (call != m_registrationCall) {
+            return; // given up, or another change asked for since
+        }
+        const QDBusPendingReply<QString> reply = *w;
+        if (reply.isError()) {
+            endAppRegistrationChange();
+            setActionError(i18n("The app registration was not changed: %1", reply.error().message()));
+            return;
+        }
+        const QString url = reply.value();
+        if (url.isEmpty()) {
+            // The registration the account has already.
+            m_triedRegistration.reset();
+            endAppRegistrationChange();
+            return;
+        }
+        m_signInUrl = url;
+        Q_EMIT signInUrlChanged();
+        Q_EMIT appRegistrationChangeChanged();
+        Q_EMIT openUrlRequested(url);
+        // LastError, which SetAppRegistration cleared, read again now.
+        fetchAll();
+    });
+}
+
+void AccountController::cancelAppRegistrationChange()
+{
+    if (!appRegistrationSignInPending()) {
+        return;
+    }
+    ++m_registrationCall;
+    endAppRegistrationChange();
+    call(m_iface->CancelSignIn());
+}
+
+QStringList AccountController::registrationToEdit() const
+{
+    return m_triedRegistration.value_or(QStringList{m_clientId, m_tenant});
 }
 
 QString AccountController::modeRefusalText(const QString &mode, const QString &errorName, const QString &message)

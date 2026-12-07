@@ -115,18 +115,24 @@ private Q_SLOTS:
         QCOMPARE(model.at(0)->status()->text(), QStringLiteral("The KOneDrive service is not running"));
     }
 
-    void theClientIdIsTheManagers()
+    /// What the dialog of an own app registration takes is what the daemon takes: a client ID
+    /// that is a GUID, and a tenant of letters, digits, "." and "-"; empty fields say nothing.
+    void theRegistrationRulesAreTheDaemons()
     {
         start({});
-        DaemonController controller;
-        QTRY_VERIFY(controller.serviceAvailable());
-        controller.setClientId(QStringLiteral("bad"));
-        QTRY_VERIFY(controller.actionError().contains(QStringLiteral("invalid client ID")));
-
-        controller.setClientId(QStringLiteral("  ") + ClientId + QStringLiteral(" "));
-        QTRY_COMPARE(controller.clientId(), ClientId);
-        QVERIFY(controller.actionError().isEmpty());
-        QVERIFY(m_daemon->manager->calls.contains(QStringLiteral("SetClientId:") + ClientId));
+        DaemonController daemon;
+        AccountsModel model(&daemon);
+        QCOMPARE(model.clientIdProblem(QString()), QString());
+        QCOMPARE(model.clientIdProblem(QStringLiteral(" ") + ClientId.toUpper() + QStringLiteral(" ")), QString());
+        for (const QString &bad : QStringList{QStringLiteral("abc"), ClientId + QStringLiteral("0"), QStringLiteral("0f8fad5bd9cb469fa16570867728950e")}) {
+            QVERIFY2(model.clientIdProblem(bad).startsWith(QStringLiteral("An Application (client) ID looks like")), qPrintable(bad));
+        }
+        for (const QString &good : QStringList{QString(), QStringLiteral("consumers"), QStringLiteral(" contoso.onmicrosoft.com "), ClientId}) {
+            QCOMPARE(model.tenantProblem(good), QString());
+        }
+        for (const QString &bad : QStringList{QStringLiteral("a/b"), QStringLiteral("a?b"), QStringLiteral("con toso")}) {
+            QVERIFY2(model.tenantProblem(bad).startsWith(QStringLiteral("A Directory (tenant) ID is a GUID")), qPrintable(bad));
+        }
     }
 
     /// The first account until one is chosen; the choice is remembered in
@@ -190,11 +196,10 @@ private Q_SLOTS:
         QVERIFY(!current.othersNeedAttention());
     }
 
-    /// Sign In: the client id when none is set, then Accounts.SignIn, whose
-    /// URL is opened in the browser; there is no account, so no row, until
-    /// the daemon says the sign-in ended "signed-in", and then the account it
-    /// names is chosen and shown.
-    void addingSetsTheClientIdSignsInAndChooses()
+    /// Sign In: Accounts.SignIn with the app registration asked for, whose URL is opened in
+    /// the browser; there is no account, so no row, until the daemon says the sign-in ended
+    /// "signed-in", and then the account it names is chosen and shown.
+    void addingSignsInWithTheRegistrationAndChooses()
     {
         start({});
         DaemonController daemon;
@@ -204,14 +209,15 @@ private Q_SLOTS:
 
         QSignalSpy added(&model, &AccountsModel::accountAdded);
         QSignalSpy open(&model, &AccountsModel::openUrlRequested);
-        model.addAccount(ClientId);
+        model.addAccount(ClientId, QStringLiteral(" contoso.onmicrosoft.com"));
         QVERIFY(model.adding());
+        QVERIFY(model.addingWithOwnApplication());
         QTRY_COMPARE(open.count(), 1);
         const QString path = fake::FirstAccount;
         QCOMPARE(open.at(0).at(0).toString(), QStringLiteral("https://login.example/authorize?sign_in=1"));
         // Kept for Copy Sign-In Link while the sign-in waits.
         QCOMPARE(model.signInUrl(), QStringLiteral("https://login.example/authorize?sign_in=1"));
-        QCOMPARE(m_daemon->manager->calls, (QStringList{QStringLiteral("SetClientId:") + ClientId, QStringLiteral("SignIn")}));
+        QCOMPARE(m_daemon->manager->calls, (QStringList{QStringLiteral("SignIn:%1:contoso.onmicrosoft.com").arg(ClientId)}));
         // Nothing is made before the sign-in has succeeded.
         QCOMPARE(m_daemon->objects.size(), 0);
         QCOMPARE(model.count(), 0);
@@ -222,6 +228,7 @@ private Q_SLOTS:
         QTRY_COMPARE(added.count(), 1);
         QCOMPARE(added.at(0).at(0).toString(), path);
         QVERIFY(!model.adding());
+        QVERIFY(!model.addingWithOwnApplication());
         QCOMPARE(model.addError(), QString());
         QCOMPARE(model.signInUrl(), QString());
         QCOMPARE(current.path(), path);
@@ -229,11 +236,11 @@ private Q_SLOTS:
 
         QCOMPARE(model.count(), 1);
         QTRY_COMPARE(model.at(0)->account()->label(), QStringLiteral("ann@example.com"));
-        QVERIFY(model.anySignedIn());
 
-        // With a client id already set, Sign In goes straight to SignIn.
+        // KOneDrive's own registration.
         m_daemon->manager->calls.clear();
         model.addAccount(QString());
+        QVERIFY(!model.addingWithOwnApplication());
         QTRY_COMPARE(open.count(), 2);
         m_daemon->finishSignIn(QStringLiteral("signed-in"), QStringLiteral("bea@example.com"));
         QTRY_COMPARE(added.count(), 2);
@@ -402,7 +409,7 @@ private Q_SLOTS:
         model.addAccount(QStringLiteral("bad"));
         QTRY_VERIFY(!model.adding());
         QVERIFY2(model.addError().contains(QStringLiteral("invalid client ID")), qPrintable(model.addError()));
-        QVERIFY(!m_daemon->manager->calls.contains(QStringLiteral("SignIn")));
+        QCOMPARE(m_daemon->signIn, 0u);
         QCOMPARE(added.count(), 0);
 
         // The dialog opens clean next time.
@@ -434,14 +441,6 @@ private Q_SLOTS:
         QTRY_VERIFY(!model.adding());
         QCOMPARE(model.addError(), QString());
         QVERIFY(m_daemon->manager->calls.contains(QStringLiteral("SignIn")));
-
-        // SetClientId refused.
-        m_daemon->manager->calls.clear();
-        model.addAccount(QStringLiteral("bad"));
-        model.cancelAdd();
-        QTRY_VERIFY(!model.adding());
-        QCOMPARE(model.addError(), QString());
-        QVERIFY(!m_daemon->manager->calls.contains(QStringLiteral("SignIn")));
     }
 
     /// A daemon that goes away while an account is being added sends no

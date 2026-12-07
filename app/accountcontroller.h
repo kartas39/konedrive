@@ -8,6 +8,7 @@
 #include <QVariantMap>
 
 #include <functional>
+#include <optional>
 
 class OrgKonedriveAccountInterface;
 class QDBusServiceWatcher;
@@ -34,6 +35,16 @@ class AccountController : public QObject
     /// turns "read-write", LastError says why not, the account leaves "signed-in", or
     /// cancelModeSwitch(). Account says nothing while it waits.
     Q_PROPERTY(bool modeSignInPending READ modeSignInPending NOTIFY modeSwitchChanged)
+    /// The account's app registration (Account.ClientId, Account.Tenant): its own client ID,
+    /// empty for KOneDrive's; the tenant it signs in at, empty for common.
+    Q_PROPERTY(QString clientId READ clientId NOTIFY accountChanged)
+    Q_PROPERTY(QString tenant READ tenant NOTIFY accountChanged)
+    /// A change of app registration waits for its sign-in, whose link is signInUrl: until
+    /// ClientId and Tenant are no longer the ones it started from, LastError says why not, or
+    /// cancelAppRegistrationChange(). The account's state does not change while it waits.
+    Q_PROPERTY(bool appRegistrationSignInPending READ appRegistrationSignInPending NOTIFY appRegistrationChangeChanged)
+    /// The change under way is to an app registration of the user's own.
+    Q_PROPERTY(bool changingToOwnRegistration READ changingToOwnRegistration NOTIFY appRegistrationChangeChanged)
     Q_PROPERTY(QString state READ state NOTIFY accountChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY accountChanged)
     /// The account keeps a wish for read-only (Account.ReadOnlyWanted): it is read-write
@@ -63,6 +74,10 @@ public:
     QString mode() const { return m_mode; }
     QString switchingTo() const { return m_switchingTo; }
     bool modeSignInPending() const { return m_switchingTo == QLatin1String("read-write") && !m_signInUrl.isEmpty(); }
+    QString clientId() const { return m_clientId; }
+    QString tenant() const { return m_tenant; }
+    bool appRegistrationSignInPending() const { return m_changingRegistration && !m_signInUrl.isEmpty(); }
+    bool changingToOwnRegistration() const { return m_changingRegistration && m_triedRegistration && !m_triedRegistration->first().isEmpty(); }
     QString state() const { return m_state; }
     QString lastError() const { return m_lastError; }
     bool switchingToReadOnly() const { return m_switchingToReadOnly; }
@@ -87,6 +102,16 @@ public:
     Q_INVOKABLE void setMode(const QString &mode, bool force = false);
     /// Gives up a switch to read-write waiting for its sign-in (CancelSignIn).
     Q_INVOKABLE void cancelModeSwitch();
+    /// SetAppRegistration(clientId, tenant), two empty strings for KOneDrive's own: the
+    /// sign-in URL it answers is opened like signIn()'s, and the change waits for it
+    /// (appRegistrationSignInPending). A refusal lands in actionError.
+    Q_INVOKABLE void setAppRegistration(const QString &clientId, const QString &tenant);
+    /// Gives up a change of app registration waiting for its sign-in (CancelSignIn).
+    Q_INVOKABLE void cancelAppRegistrationChange();
+    /// What the dialog that changes the app registration opens with: the client ID and the
+    /// tenant the last change asked for, until a change goes through; the account's own
+    /// otherwise.
+    Q_INVOKABLE QStringList registrationToEdit() const;
 
     /// What the window says when SetMode(`mode`) was refused `errorName`, the daemon's
     /// `message` kept only where no plain words fit.
@@ -98,6 +123,7 @@ Q_SIGNALS:
     void signInUrlChanged();
     void actionErrorChanged();
     void modeSwitchChanged();
+    void appRegistrationChangeChanged();
     /// BeginSignIn returned the authorization URL; the UI opens it in the browser.
     void openUrlRequested(const QString &url);
     /// The user asked to sign out from this window (the Notifier stays quiet about it).
@@ -112,6 +138,7 @@ private:
     void applyProperties(const QVariantMap &properties);
     void setServiceAvailable(bool available);
     void endModeSwitch();
+    void endAppRegistrationChange();
     void setActionError(const QString &message);
     void call(const QDBusPendingCall &pending, std::function<void(const QDBusPendingCall &)> onSuccess = {});
 
@@ -123,6 +150,8 @@ private:
     bool m_serviceAvailable = false;
     QString m_label;
     QString m_mode = QStringLiteral("read-only");
+    QString m_clientId;
+    QString m_tenant;
     QString m_state = QStringLiteral("signed-out");
     QString m_lastError;
     bool m_switchingToReadOnly = false;
@@ -136,4 +165,12 @@ private:
     QString m_switchingTo;
     /// Counts setMode() and cancelModeSwitch() calls: an answer to an older one is ignored.
     quint64 m_modeCall = 0;
+    /// A change of app registration is under way: asked for, or waiting for the browser.
+    bool m_changingRegistration = false;
+    /// ClientId and Tenant when the change under way was asked for.
+    QStringList m_registrationBefore;
+    /// The client ID and the tenant the last change asked for, until a change goes through.
+    std::optional<QStringList> m_triedRegistration;
+    /// Counts setAppRegistration() and cancelAppRegistrationChange() calls, as m_modeCall.
+    quint64 m_registrationCall = 0;
 };

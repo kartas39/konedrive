@@ -7,12 +7,13 @@ import org.konedrive.app
 
 /// The top of the sidebar: the OneDrive the pages below show, and a menu to
 /// switch to another or add one more. Shown with one too — it names the
-/// account and is where "Add Another OneDrive…" lives. A warning sign on it
-/// means another account needs attention.
+/// account and is where "Add Another OneDrive…" and "Add OneDrive with Own
+/// Application…" live. A warning sign on it means another account needs attention.
 QQC2.ItemDelegate {
     id: switcher
 
     signal addRequested()
+    signal addOwnApplicationRequested()
 
     readonly property var account: Current.account
 
@@ -146,6 +147,12 @@ QQC2.ItemDelegate {
             text: i18nc("@action:inmenu", "Add Another OneDrive…")
             icon.name: "list-add-user"
             onTriggered: switcher.addRequested()
+        }
+        QQC2.MenuItem {
+            objectName: "addOwnApplicationItem"
+            text: i18nc("@action:inmenu", "Add OneDrive with Own Application…")
+            icon.name: "list-add-user"
+            onTriggered: switcher.addOwnApplicationRequested()
         }
     }
 }
