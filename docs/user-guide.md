@@ -154,6 +154,12 @@ reconciled the reviewed revision. If the cloud file is gone, the same action let
 acknowledge the deletion. Sync waits for a fresh listing to confirm that the original file
 is absent before handling any local edits.
 
+If you removed the local file while its hold was pending, open **Issues → Restore Holds**
+in KOneDrive and select **Review Restore Hold**. From the terminal, run
+`konedrivectl sync upload-queue` to find its ID, then run
+`konedrivectl sync review-restore-hold <id>`. The review tells you if clearing the hold
+lets sync send a queued deletion to OneDrive.
+
 Before downgrading to a version without restore holds, finish any pending restores or
 clear their holds and wait for sync to reconcile them. Older versions ignore saved holds.
 If a hold is still pending, keep the older daemon stopped until you can run a version

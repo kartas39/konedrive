@@ -5,12 +5,13 @@
 // test: a_restored_version_reaches_the_mount_through_the_normal_listing
 // test: an_unconfirmed_restore_holds_a_concurrent_edit_across_restart_until_review
 // test: a_deleted_cloud_file_can_be_reviewed_and_its_local_edit_leaves_the_hold
+// test: an_unlinked_file_can_be_reviewed_by_hold_id_and_deleted_in_onedrive
 
 use std::{path::Path, sync::Arc};
 
-use konedrive_dbus::rows::{FileHistory, FileVersion};
-use konedrive_graph::drive::{DriveError, WriteError};
-use konedrive_tree::{FileSyncState, ItemKind, OneDriveItemReference, RemoteRevision, RestoreOutcome, TreeError};
+use konedrive_dbus::rows::{FileHistory, FileVersion, RestoreHold, RestoreReview};
+use konedrive_graph::drive::{DriveClient, DriveError, DriveItemVersion, WriteError};
+use konedrive_tree::{FileSyncState, ItemKind, OneDriveItemReference, RemoteRevision, RestoreOutcome, TreeError, VersionRestore};
 
 use crate::config::Mode;
 use crate::mount::{FilesRefusal, ItemMount, ItemPathStatus};
@@ -66,12 +67,7 @@ impl SyncService {
             item_id: item_id.into(),
             etag: current_etag.unwrap_or_default(),
             restore_blocked: restore_blocked.into(),
-            versions: versions.into_iter().map(|version| FileVersion {
-                modified_by: version.modified_by().unwrap_or_default().into(),
-                id: version.id,
-                modified_at: version.last_modified_date_time.unwrap_or_default(),
-                size: version.size.unwrap_or(-1),
-            }).collect(),
+            versions: versions.into_iter().map(describe_version).collect(),
         })
     }
 
@@ -188,23 +184,122 @@ impl SyncService {
         let graph_drive = self.version_drive_id(&remote)?;
         let _reservation = parts.running_steps.reserve_restore(row, remote.clone(), Arc::clone(&parts.sync_plan_wake))
             .ok_or_else(|| SyncError::Io("Wait for this file's current operation to finish.".into()))?;
-        let revision = match self.drive().ok_or(SyncError::NotSignedIn)?.item_in_drive(&graph_drive, item_id).await {
-            Ok(current) if !etag.is_empty() && current.id == item_id && current.e_tag.as_deref() == Some(etag) => RemoteRevision::Present(etag.to_owned()),
-            Err(DriveError::NotFound) if etag.is_empty() => RemoteRevision::Removed,
-            Ok(_) | Err(DriveError::NotFound) => return Err(history_changed()),
-            Err(error) => return Err(history_error(error)),
-        };
+        let drive = self.drive().ok_or(SyncError::NotSignedIn)?;
+        let revision = reviewed_revision(&drive, &graph_drive, item_id, etag).await?;
         if files.version_restore_at(path).await? != Some((row, remote)) {
             return Err(history_changed());
         }
         let id = item_id.to_owned();
-        let reviewed = RestoreOutcome::Reviewed { token: token.to_owned(), revision };
+        let reviewed = RestoreOutcome::Reviewed { token: token.to_owned(), revision, removing: None };
         if !parts.store.call(move |store| store.finish_version_restore(&id, reviewed)).await.map_err(store_error)? {
             return Err(history_changed());
         }
         poll.refresh();
         Ok(())
     }
+
+    /// Outstanding restores belong to an account even when the file is absent locally.
+    pub(crate) async fn list_restore_holds(&self) -> Result<Vec<RestoreHold>, SyncError> {
+        let view = self.view();
+        let (Some(record), Some(parts)) = (view.record, view.parts) else { return Ok(Vec::new()) };
+        let folder = record.root.path;
+        let store = parts.store;
+        let holds = store.read_items(|items| items.version_restores_to_review()).await.map_err(store_error)?;
+        Ok(holds.into_iter().map(|hold| {
+            let path = restore_path(&folder, &hold);
+            RestoreHold { id: hold.id, path, removing: hold.removing }
+        }).collect())
+    }
+
+    pub(crate) async fn review_restore_hold(&self, id: &str) -> Result<RestoreReview, SyncError> {
+        let (folder, store) = {
+            let _folder = self.folder.read().await;
+            (self.require_record()?.root.path, self.tree_store().ok_or_else(|| self.sync_not_running())?)
+        };
+        let id = id.to_owned();
+        let selection = id.clone();
+        let hold = store.read_items(move |items| items.version_restore_to_review(&selection)).await.map_err(store_error)?
+            .ok_or_else(hold_changed)?;
+        let drive = self.drive().ok_or(SyncError::NotSignedIn)?;
+        let drive_id = self.version_drive_id(&hold.remote)?;
+        let item_id = hold.remote.item_id.as_str();
+        let (etag, versions) = match drive.item_in_drive(&drive_id, item_id).await {
+            Ok(item) if item.id == item_id => {
+                let etag = item.e_tag.filter(|etag| !etag.is_empty())
+                    .ok_or_else(|| SyncError::Io("OneDrive did not provide the current revision. Review the hold again later.".into()))?;
+                let versions = drive.versions(&drive_id, item_id).await.map_err(history_error)?;
+                (Some(etag), versions.into_iter().map(describe_version).collect())
+            }
+            Ok(_) => return Err(hold_changed()),
+            Err(DriveError::NotFound) => (None, Vec::new()),
+            Err(error) => return Err(history_error(error)),
+        };
+
+        let item = item_id.to_owned();
+        let observed = etag.clone();
+        let current = store.read_items(move |items| {
+            Ok((items.version_restore_to_review(&id)?, items.version_restore_hold(&item, observed.as_deref())?))
+        }).await.map_err(store_error)?;
+        let (Some(hold), Some(token)) = current else { return Err(hold_changed()) };
+        if token.is_empty() {
+            return Err(SyncError::Io("This hold has already been reviewed and is waiting for a fresh listing.".into()));
+        }
+        Ok(RestoreReview { path: restore_path(&folder, &hold), etag: etag.unwrap_or_default(), removing: hold.removing, versions })
+    }
+
+    pub(crate) async fn clear_restore_hold_by_id(&self, id: &str, etag: &str, removing: bool) -> Result<(), SyncError> {
+        let _folder = self.folder.read().await;
+        let view = self.view();
+        let (Some(parts), Some(poll)) = (view.parts, view.poll) else {
+            return Err(SyncError::Io("Resume syncing this folder before clearing a restore hold.".into()));
+        };
+        let selection = id.to_owned();
+        let hold = parts.store.read_items(move |items| items.version_restore_to_review(&selection)).await.map_err(store_error)?
+            .filter(|hold| hold.removing == removing).ok_or_else(hold_changed)?;
+        let drive_id = self.version_drive_id(&hold.remote)?;
+        let _reservation = parts.running_steps.reserve_restore(hold.row, hold.remote.clone(), Arc::clone(&parts.sync_plan_wake))
+            .ok_or_else(|| SyncError::Io("Wait for this file's current operation to finish.".into()))?;
+        let item_id = hold.remote.item_id.as_str();
+        let drive = self.drive().ok_or(SyncError::NotSignedIn)?;
+        let revision = reviewed_revision(&drive, &drive_id, item_id, etag).await?;
+        let item = item_id.to_owned();
+        let reviewed = RestoreOutcome::Reviewed { token: hold.id, revision, removing: Some(removing) };
+        if !parts.store.call(move |store| store.finish_version_restore(&item, reviewed)).await.map_err(store_error)? {
+            return Err(hold_changed());
+        }
+        poll.refresh();
+        Ok(())
+    }
+
+}
+
+fn restore_path(folder: &Path, hold: &VersionRestore) -> String {
+    hold.path.as_ref().map_or_else(
+        || hold.remote.item_id.as_str().to_owned(),
+        |path| folder.join(path).to_string_lossy().into_owned(),
+    )
+}
+
+fn describe_version(version: DriveItemVersion) -> FileVersion {
+    FileVersion {
+        modified_by: version.modified_by().unwrap_or_default().into(),
+        id: version.id,
+        modified_at: version.last_modified_date_time.unwrap_or_default(),
+        size: version.size.unwrap_or(-1),
+    }
+}
+
+async fn reviewed_revision(drive: &DriveClient, drive_id: &str, item_id: &str, etag: &str) -> Result<RemoteRevision, SyncError> {
+    match drive.item_in_drive(drive_id, item_id).await {
+        Ok(current) if !etag.is_empty() && current.id == item_id && current.e_tag.as_deref() == Some(etag) => Ok(RemoteRevision::Present(etag.to_owned())),
+        Err(DriveError::NotFound) if etag.is_empty() => Ok(RemoteRevision::Removed),
+        Ok(_) | Err(DriveError::NotFound) => Err(hold_changed()),
+        Err(error) => Err(history_error(error)),
+    }
+}
+
+fn hold_changed() -> SyncError {
+    SyncError::Io("The restore hold or the file changed. Review the hold again before clearing it.".into())
 }
 
 fn store_error(error: TreeError) -> SyncError {

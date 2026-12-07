@@ -117,6 +117,15 @@ async fn introspection_matches_the_checked_in_xml() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restore_hold_queue_methods_match_the_checked_in_xml() {
+    const XML: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dbus/org.konedrive.UploadQueue.xml"));
+    let s = setup(Duration::from_secs(5)).await;
+    let live = introspect(&s.client, s.proxy.inner().path().as_str()).await;
+    let interface = konedrive_dbus::UPLOAD_QUEUE_INTERFACE_NAME;
+    assert_eq!(signature_lines(&live, interface), signature_lines(XML, interface));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn files_version_methods_match_the_checked_in_xml() {
     const FILES_XML: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dbus/org.konedrive.Files.xml"));
     let s = setup(Duration::from_secs(5)).await;

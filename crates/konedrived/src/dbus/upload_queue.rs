@@ -20,6 +20,20 @@ impl UploadQueue {
             .collect())
     }
 
+    async fn restore_holds(&self) -> Result<Vec<rows::RestoreHold>> {
+        Ok(self.service.list_restore_holds().await?)
+    }
+
+    #[zbus(out_args("path", "etag", "removing", "versions"))]
+    async fn review_restore_hold(&self, id: String) -> Result<(String, String, bool, Vec<rows::FileVersion>)> {
+        let rows::RestoreReview { path, etag, removing, versions } = self.service.review_restore_hold(&id).await?;
+        Ok((path, etag, removing, versions))
+    }
+
+    async fn clear_restore_hold(&self, id: String, etag: String, removing: bool) -> Result<()> {
+        Ok(self.service.clear_restore_hold_by_id(&id, &etag, removing).await?)
+    }
+
     /// How many changes made here are unsent, in any state of the folder (`SyncService::count_unsent`).
     async fn unsent_count(&self) -> Result<u64> {
         Ok(self.service.count_unsent().await?)

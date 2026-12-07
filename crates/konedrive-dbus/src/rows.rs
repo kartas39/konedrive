@@ -133,6 +133,24 @@ pub struct FileVersion {
     pub size: i64,
 }
 
+/// An account's outstanding restore, reachable even after a local unlink.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct RestoreHold {
+    pub id: String,
+    pub path: String,
+    pub removing: bool,
+}
+
+/// The state of the original OneDrive item that the user is asked to review.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct RestoreReview {
+    pub path: String,
+    /// Empty when OneDrive verified the original item is missing.
+    pub etag: String,
+    pub removing: bool,
+    pub versions: Vec<FileVersion>,
+}
+
 /// File identity and history together so a restore can check what was first shown.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct FileHistory {

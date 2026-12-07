@@ -106,3 +106,67 @@ async fn clearing_a_restore_hold_requires_an_explicit_answer_after_displaying_hi
         vec!["clear", shown, "D", "F", "", "pending"],
     ]);
 }
+
+struct Accounts;
+
+#[zbus::interface(name = "org.konedrive.Accounts")]
+impl Accounts {
+    #[zbus(property)]
+    fn list(&self) -> Vec<zbus::zvariant::OwnedObjectPath> {
+        vec![konedrive_dbus::account_path("test").unwrap()]
+    }
+}
+
+struct Account;
+
+#[zbus::interface(name = "org.konedrive.Account")]
+impl Account {
+    #[zbus(property)]
+    fn id(&self) -> &str { "test" }
+    #[zbus(property)]
+    fn label(&self) -> &str { "Test" }
+    #[zbus(property)]
+    fn email(&self) -> &str { "test@example.com" }
+}
+
+#[derive(Clone, Default)]
+struct Queue {
+    cleared: Arc<Mutex<Vec<(String, String, bool)>>>,
+}
+
+#[zbus::interface(name = "org.konedrive.UploadQueue")]
+impl Queue {
+    fn review_restore_hold(&self, id: &str) -> konedrive_dbus::rows::RestoreReview {
+        assert_eq!(id, "held-file");
+        konedrive_dbus::rows::RestoreReview {
+            path: "/missing/notes.txt".into(), etag: "revision".into(), removing: true, versions: Vec::new(),
+        }
+    }
+
+    fn clear_restore_hold(&self, id: &str, etag: &str, removing: bool) {
+        self.cleared.lock().unwrap().push((id.into(), etag.into(), removing));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_deletion_can_be_reviewed_by_id_without_an_existing_path() {
+    use std::{io::Write, process::Stdio};
+    let queue = Queue::default();
+    let bus = TestBus::start();
+    let path = konedrive_dbus::account_path("test").unwrap();
+    let _daemon = bus.builder().serve_at(ACCOUNTS_PATH, Accounts).unwrap()
+        .serve_at(path.clone(), Account).unwrap().serve_at(path, queue.clone()).unwrap()
+        .name(SERVICE_NAME).unwrap().build().await.unwrap();
+    let address = bus.address().to_owned();
+    tokio::task::spawn_blocking(move || {
+        for (answer, cleared) in [(b"n\n", false), (b"y\n", true)] {
+            let mut child = common::command(&address, &["sync", "review-restore-hold", "held-file"], &[])
+                .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+            child.stdin.take().unwrap().write_all(answer).unwrap();
+            let output = child.wait_with_output().unwrap();
+            assert!(common::err_text(&output).contains("send its queued deletion to OneDrive"), "{output:?}");
+            assert_eq!(output.status.success(), cleared);
+        }
+    }).await.unwrap();
+    assert_eq!(*queue.cleared.lock().unwrap(), [("held-file".into(), "revision".into(), true)]);
+}

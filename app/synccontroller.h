@@ -151,6 +151,7 @@ class SyncController : public QObject
     Q_PROPERTY(QVariantList activeUploadsHistory READ activeUploadsHistory NOTIFY historyChanged)
     /// What is kept back, one entry per reason: {group, reason, count, bytes, why}
     /// (NotUploadedSummary()), groups in the order one-action, per-file, waiting.
+    Q_PROPERTY(QVariantList restoreHolds READ restoreHolds NOTIFY restoreHoldsChanged)
     Q_PROPERTY(QVariantList notUploadedSummary READ notUploadedSummary NOTIFY notUploadedChanged)
     /// Whether the summary has been read since the daemon appeared.
     Q_PROPERTY(bool notUploadedKnown READ notUploadedKnown NOTIFY notUploadedChanged)
@@ -247,6 +248,7 @@ public:
     QVariantList activeUploadsHistory() const { return m_history[3]; }
     /// Samples kept in each history: two minutes, one a second.
     static constexpr int HistoryLength = 120;
+    QVariantList restoreHolds() const { return m_restoreHolds; }
     QVariantList notUploadedSummary() const { return m_notUploadedSummary; }
     bool notUploadedKnown() const { return m_notUploadedKnown; }
     qulonglong blockedBytes() const { return m_blockedBytes; }
@@ -308,6 +310,8 @@ public:
     /// (a call within the second is put off to its end). The pages call it
     /// while they are shown: nothing reloads it on its own.
     Q_INVOKABLE void loadNotUploaded();
+    Q_INVOKABLE void reviewRestoreHold(const QString &id);
+    Q_INVOKABLE void clearRestoreHold(const QString &id, const QString &etag, bool removing);
     /// The files of `reason` are shown (NotUploadedFiles(reason, perFileCap)
     /// now, and with every loadNotUploaded()), or no longer.
     Q_INVOKABLE void setNotUploadedFilesShown(const QString &reason, bool shown);
@@ -327,6 +331,8 @@ Q_SIGNALS:
     void skippedChanged();
     void actionErrorChanged();
     void freeUpResultChanged();
+    void restoreHoldsChanged();
+    void restoreHoldReviewed(const QVariantMap &review);
     void notUploadedChanged();
     void historyChanged();
     void notUploadedFilesChanged();
@@ -430,6 +436,7 @@ private:
     /// Download speed, upload speed, active downloads, active uploads.
     QVariantList m_history[4];
     QTimer *m_sampler;
+    QVariantList m_restoreHolds;
     QVariantList m_notUploadedSummary;
     bool m_notUploadedKnown = false;
     qulonglong m_blockedBytes = 0;

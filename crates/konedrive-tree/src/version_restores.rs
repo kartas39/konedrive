@@ -30,6 +30,25 @@ pub enum RemoteRevision {
     Removed,
 }
 
+/// Recovery information that survives unlinking the local file.
+pub struct VersionRestore {
+    pub id: String,
+    pub remote: OneDriveItemReference,
+    pub row: LocalItemId,
+    pub path: Option<std::path::PathBuf>,
+    pub removing: bool,
+}
+
+impl Hold {
+    fn is_reviewable(&self) -> bool {
+        !matches!(self.release, Release::AfterConfirmation { .. })
+    }
+}
+
+fn is_queued_removal(item: &Item) -> bool {
+    item.local.is_none() && item.onedrive.is_some() && item.unsent_since.is_some()
+}
+
 fn holds(conn: &Connection) -> Result<Vec<Hold>, TreeError> {
     let Some(value) = meta::get(conn, meta::VERSION_RESTORES)? else { return Ok(Vec::new()) };
     serde_json::from_str(&value).map_err(|error| TreeError::Refused(format!("unreadable version restore record: {error}").into()))
@@ -71,6 +90,30 @@ impl ItemReader<'_> {
             Release::AfterConfirmation { listing: after, .. } if listing.as_u64() > after => Some((hold.item, hold.token)),
             _ => None,
         }).collect())
+    }
+
+    pub fn version_restores_to_review(&self) -> Result<Vec<VersionRestore>, TreeError> {
+        holds(self.conn())?.into_iter().filter(Hold::is_reviewable).map(|hold| self.describe_restore(hold)).collect()
+    }
+
+    pub fn version_restore_to_review(&self, id: &str) -> Result<Option<VersionRestore>, TreeError> {
+        holds(self.conn())?.into_iter().find(|hold| hold.token == id && hold.is_reviewable())
+            .map(|hold| self.describe_restore(hold)).transpose()
+    }
+
+    fn describe_restore(&self, hold: Hold) -> Result<VersionRestore, TreeError> {
+        let remote = restore_reference(self.conn(), &hold.item)?;
+        let bound = crate::item_store::find_bound_item(self.conn(), &remote)?;
+        let row = bound.as_ref().map_or_else(|| LocalItemId::new(hold.row), |item| item.local_item_id);
+        let removing = bound.as_ref().is_some_and(is_queued_removal);
+        let path = match self.find_path(row)? {
+            Some(path) => Some(path),
+            None => match self.find_synced_path(row) {
+                Err(TreeError::Refused(_)) => None,
+                found => found?,
+            },
+        };
+        Ok(VersionRestore { id: hold.token, remote, row, path, removing })
     }
 
     /// Find a hold by its binding or by the original row if the binding was lost.
@@ -133,9 +176,15 @@ impl TreeStore {
         match outcome {
             RestoreOutcome::Refused => { pending.remove(index); }
             RestoreOutcome::Confirmed => pending[index].release = Release::AfterConfirmation { listing, observed: None },
-            RestoreOutcome::Reviewed { token, revision } => {
-                if pending[index].token != token || matches!(pending[index].release, Release::AfterConfirmation { .. }) {
+            RestoreOutcome::Reviewed { token, revision, removing } => {
+                if pending[index].token != token || !pending[index].is_reviewable() {
                     return Ok(false);
+                }
+                if let Some(expected) = removing {
+                    let actual = bound_item(&tx, item)?.as_ref().is_some_and(is_queued_removal);
+                    if actual != expected {
+                        return Ok(false);
+                    }
                 }
                 pending[index].release = match revision {
                     RemoteRevision::Present(etag) => Release::AfterReview { listing, etag },
@@ -152,7 +201,7 @@ impl TreeStore {
 pub enum RestoreOutcome {
     Refused,
     Confirmed,
-    Reviewed { token: String, revision: RemoteRevision },
+    Reviewed { token: String, revision: RemoteRevision, removing: Option<bool> },
 }
 
 /// Part of the final delta-page transaction. A saved next link retains the original

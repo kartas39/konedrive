@@ -473,6 +473,9 @@ public:
     uint tooBigCount() const { return value("TooBigCount").toUInt(); }
 
 public Q_SLOTS:
+    KonedriveRestoreHoldList RestoreHolds();
+    void ReviewRestoreHold(const QString &id, const QDBusMessage &message);
+    void ClearRestoreHold(const QString &id, const QString &etag, bool removing);
     KonedriveUploadQueueList Changes(uint limit);
     qulonglong UnsentCount();
     KonedriveSkippedList NotUploaded();
@@ -634,6 +637,7 @@ public:
     qulonglong freedBytes = 0;
     /// Changes(), oldest first.
     KonedriveUploadQueueList uploadQueueRows;
+    KonedriveRestoreHoldList restoreHolds;
     /// NotUploaded().
     KonedriveSkippedList notUploadedList;
     /// NotUploadedSummary(), and NotUploadedFiles() by reason.
@@ -750,6 +754,26 @@ inline KonedriveUploadQueueList FakeUploadQueue::Changes(uint limit)
 {
     m_sync->calls << QStringLiteral("Changes");
     return limit == 0 ? m_sync->uploadQueueRows : m_sync->uploadQueueRows.mid(0, int(limit));
+}
+
+inline KonedriveRestoreHoldList FakeUploadQueue::RestoreHolds()
+{
+    return m_sync->restoreHolds;
+}
+
+inline void FakeUploadQueue::ReviewRestoreHold(const QString &id, const QDBusMessage &message)
+{
+    m_sync->calls << QStringLiteral("ReviewRestoreHold:") + id;
+    const auto hold = m_sync->restoreHolds.constFirst();
+    const KonedriveFileVersionList versions{{QStringLiteral("1.0"), QStringLiteral("2026-03-01T10:00:00Z"), QStringLiteral("Ada"), 5}};
+    message.setDelayedReply(true);
+    fake::bus().send(message.createReply({hold.path, QStringLiteral("cloud-revision"), hold.removing, QVariant::fromValue(versions)}));
+}
+
+inline void FakeUploadQueue::ClearRestoreHold(const QString &id, const QString &etag, bool removing)
+{
+    m_sync->calls << QStringLiteral("ClearRestoreHold:%1:%2:%3").arg(id, etag, removing ? QStringLiteral("delete") : QStringLiteral("keep"));
+    m_sync->restoreHolds.clear();
 }
 
 inline qulonglong FakeUploadQueue::UnsentCount()

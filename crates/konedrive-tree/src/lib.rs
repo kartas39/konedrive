@@ -28,7 +28,7 @@ mod shared;
 mod step_memory;
 mod sync_plan;
 mod version_restores;
-pub use version_restores::{RemoteRevision, RestoreOutcome};
+pub use version_restores::{RemoteRevision, RestoreOutcome, VersionRestore};
 
 pub use activity::{ActivityKind, ActivityRow, ACTIVITY_KEPT};
 pub use conflicts::ConflictRow;

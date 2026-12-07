@@ -1585,6 +1585,40 @@ private Q_SLOTS:
     /// refuses, Issues and Status come up at once and build a handful of rows
     /// — a line per reason, files only for a per-file reason opened — and the
     /// window never asks for every row.
+    void aRestoreHoldCanBeClearedFromIssuesAfterLocalDeletion()
+    {
+        FakeDaemon fake;
+        fake.sync->folder->set({{QStringLiteral("Path"), QStringLiteral("/home/u/OneDrive")},
+                                {QStringLiteral("State"), QStringLiteral("ready")},
+                                {QStringLiteral("Source"), QStringLiteral("onedrive")}});
+        fake.sync->restoreHolds = {{QStringLiteral("saved-id"), QStringLiteral("/home/u/OneDrive/notes.txt"), true}};
+        QVERIFY(fake.start());
+
+        App app;
+        QVERIFY(app.load());
+        QTRY_COMPARE(app.accounts.count(), 1);
+        QTRY_VERIFY(app.accounts.at(0)->sync()->serviceAvailable());
+        QMetaObject::invokeMethod(app.window, "showPage", Q_ARG(QVariant, QStringLiteral("issues")));
+        QTRY_COMPARE(app.window->property("currentPage").toString(), QStringLiteral("issues"));
+        auto *issues = app.find("issuesPage");
+        QVERIFY(issues);
+        QTRY_COMPARE(app.accounts.at(0)->sync()->restoreHolds().size(), 1);
+        QTRY_VERIFY(itemDescribed(issues, QStringLiteral("Queued deletion from OneDrive")));
+        QVERIFY(QMetaObject::invokeMethod(itemDescribed(issues, QStringLiteral("Queued deletion from OneDrive")), "clicked"));
+
+        auto *dialog = app.find<QObject>("restoreHoldReviewDialog");
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        const auto details = dialog->property("details").toMap();
+        QCOMPARE(details.value(QStringLiteral("path")).toString(), QStringLiteral("/home/u/OneDrive/notes.txt"));
+        QVERIFY(details.value(QStringLiteral("removing")).toBool());
+        QVERIFY(details.value(QStringLiteral("versions")).toStringList().constFirst().contains(QStringLiteral("Ada")));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "confirm"));
+        QTRY_VERIFY(fake.sync->calls.contains(QStringLiteral("ClearRestoreHold:saved-id:cloud-revision:delete")));
+        QTRY_VERIFY(app.accounts.at(0)->sync()->restoreHolds().isEmpty());
+        fake.stop();
+    }
+
     void thousandsKeptBackAreAFewLines()
     {
         const QString root = QStringLiteral("/home/u/OneDrive");

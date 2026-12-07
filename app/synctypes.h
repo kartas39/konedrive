@@ -150,6 +150,55 @@ inline const QDBusArgument &operator>>(const QDBusArgument &argument, KonedriveU
     return argument;
 }
 
+struct KonedriveRestoreHold {
+    QString id;
+    QString path;
+    bool removing = false;
+};
+using KonedriveRestoreHoldList = QList<KonedriveRestoreHold>;
+Q_DECLARE_METATYPE(KonedriveRestoreHold)
+
+inline QDBusArgument &operator<<(QDBusArgument &argument, const KonedriveRestoreHold &hold)
+{
+    argument.beginStructure();
+    argument << hold.id << hold.path << hold.removing;
+    argument.endStructure();
+    return argument;
+}
+
+inline const QDBusArgument &operator>>(const QDBusArgument &argument, KonedriveRestoreHold &hold)
+{
+    argument.beginStructure();
+    argument >> hold.id >> hold.path >> hold.removing;
+    argument.endStructure();
+    return argument;
+}
+
+struct KonedriveFileVersion {
+    QString id;
+    QString modifiedAt;
+    QString modifiedBy;
+    qlonglong size = -1;
+};
+using KonedriveFileVersionList = QList<KonedriveFileVersion>;
+Q_DECLARE_METATYPE(KonedriveFileVersion)
+
+inline QDBusArgument &operator<<(QDBusArgument &argument, const KonedriveFileVersion &version)
+{
+    argument.beginStructure();
+    argument << version.id << version.modifiedAt << version.modifiedBy << version.size;
+    argument.endStructure();
+    return argument;
+}
+
+inline const QDBusArgument &operator>>(const QDBusArgument &argument, KonedriveFileVersion &version)
+{
+    argument.beginStructure();
+    argument >> version.id >> version.modifiedAt >> version.modifiedBy >> version.size;
+    argument.endStructure();
+    return argument;
+}
+
 /// One row of NotUploadedSummary(): (group, reason, count, bytes). Groups:
 /// one-action, per-file, waiting.
 struct KonedriveKeptBack {
@@ -193,6 +242,10 @@ inline void registerKonedriveSyncTypes()
     qDBusRegisterMetaType<KonedriveTransferList>();
     qDBusRegisterMetaType<KonedriveUploadQueueRow>();
     qDBusRegisterMetaType<KonedriveUploadQueueList>();
+    qDBusRegisterMetaType<KonedriveRestoreHold>();
+    qDBusRegisterMetaType<KonedriveRestoreHoldList>();
+    qDBusRegisterMetaType<KonedriveFileVersion>();
+    qDBusRegisterMetaType<KonedriveFileVersionList>();
     qDBusRegisterMetaType<KonedriveKeptBack>();
     qDBusRegisterMetaType<KonedriveKeptBackList>();
 }

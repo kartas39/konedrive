@@ -214,6 +214,8 @@ pub(crate) enum FolderCmd {
         #[arg(long)]
         all: bool,
     },
+    /// Review and clear an outstanding restore using its ID from upload-queue
+    ReviewRestoreHold { id: String },
     /// Pause syncing: nothing is uploaded and OneDrive is not asked for changes.
     /// Opening a file still downloads it
     Pause {

@@ -23,6 +23,8 @@ ListPage {
     readonly property var sync: Current.sync
     readonly property var window: QQC2.ApplicationWindow.window
     readonly property var conflicts: sync ? sync.conflicts : null
+    readonly property var restoreHolds: sync ? sync.restoreHolds : []
+    property string requestedRestoreHold: ""
     /// What can't upload: the summary without what waits and goes up by itself.
     readonly property var summary: sync ? sync.notUploadedSummary.filter(row => row.group !== "waiting") : []
     /// The per-file reasons opened.
@@ -38,7 +40,7 @@ ListPage {
     property var shownSkipped: -1
     /// The section showSection() asked for, until it is brought to the top.
     property string wantedSection: ""
-    readonly property bool nothing: summary.length === 0 && (sync === null || (sync.conflictCount === 0 && sync.skippedCount === 0))
+    readonly property bool nothing: summary.length === 0 && restoreHolds.length === 0 && (sync === null || (sync.conflictCount === 0 && sync.skippedCount === 0))
 
     function countsNow() {
         return sync ? sync.pendingCount + "/" + sync.blockedCount + "/" + sync.quotaFull + "/" + sync.spaceWaitingCount + "/" + sync.tooBigCount : "";
@@ -146,11 +148,15 @@ ListPage {
         // A section asked for is brought while the page is shown, not the next time it is.
         if (!visible) {
             wantedSection = "";
+            requestedRestoreHold = "";
+            restoreReview.close();
         }
         load();
         loadSkipped();
     }
     onSyncChanged: {
+        requestedRestoreHold = "";
+        restoreReview.close();
         opened = {};
         take();
         load();
@@ -185,7 +191,18 @@ ListPage {
             }
         }
         function onServiceAvailableChanged() {
+            if (!page.sync.serviceAvailable) {
+                page.requestedRestoreHold = "";
+                restoreReview.close();
+            }
             page.load();
+        }
+        function onRestoreHoldReviewed(review) {
+            if (page.visible && review.id === page.requestedRestoreHold) {
+                page.requestedRestoreHold = "";
+                restoreReview.details = review;
+                restoreReview.open();
+            }
         }
     }
     // A dismissed conflict may leave the count as it was, with the next one in its place.
@@ -202,6 +219,60 @@ ListPage {
         }
         function onDataChanged() {
             Qt.callLater(page.take);
+        }
+    }
+
+    Kirigami.Dialog {
+        id: restoreReview
+        objectName: "restoreHoldReviewDialog"
+
+        property var details: ({})
+        function confirm() {
+            if (page.sync && details.id) {
+                page.sync.clearRestoreHold(details.id, details.etag, details.removing);
+                close();
+            }
+        }
+        title: i18nc("@title:window", "Review Restore Hold")
+        preferredWidth: Kirigami.Units.gridUnit * 36
+        standardButtons: Kirigami.Dialog.Cancel
+        customFooterActions: [
+            Kirigami.Action {
+                text: i18nc("@action:button", "Clear Restore Hold")
+                enabled: page.sync !== null && !!restoreReview.details.id
+                onTriggered: restoreReview.confirm()
+            }
+        ]
+
+        ColumnLayout {
+            QQC2.Label {
+                Layout.fillWidth: true
+                text: restoreReview.details.path || ""
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+            }
+            QQC2.Label {
+                Layout.fillWidth: true
+                text: !restoreReview.details.etag
+                    ? i18n("OneDrive no longer has the original file. Sync will continue after a fresh listing confirms it is gone.")
+                    : restoreReview.details.removing
+                        ? i18n("Clearing the hold lets sync send the queued deletion to OneDrive after a fresh listing.")
+                        : i18n("Sync will continue after a fresh listing confirms the reviewed OneDrive revision.")
+                wrapMode: Text.WordWrap
+            }
+            QQC2.ScrollView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Kirigami.Units.gridUnit * 9
+                visible: !!restoreReview.details.etag
+
+                QQC2.TextArea {
+                    readOnly: true
+                    selectByMouse: true
+                    textFormat: TextEdit.PlainText
+                    text: (restoreReview.details.versions || []).join("\n")
+                    wrapMode: TextEdit.Wrap
+                }
+            }
         }
     }
 
@@ -243,6 +314,29 @@ ListPage {
                     text: i18n("Nothing needs your attention")
                     explanation: i18n("Changes that can't upload, files whose two versions were both kept, and items that can't be shown in the folder are listed here.")
                     icon.name: "checkmark"
+                }
+            }
+
+            FormCard.FormHeader {
+                visible: page.restoreHolds.length > 0
+                title: i18nc("@title:group", "Restore Holds")
+            }
+            FormCard.FormCard {
+                visible: page.restoreHolds.length > 0
+
+                Repeater {
+                    model: page.restoreHolds
+                    delegate: FormCard.FormButtonDelegate {
+                        required property var modelData
+                        objectName: "reviewRestoreHold"
+                        text: i18nc("@action:button", "Review Restore Hold")
+                        description: modelData.removing ? i18n("Queued deletion from OneDrive: %1", modelData.path) : modelData.path
+                        icon.name: "document-open-recent"
+                        onClicked: {
+                            page.requestedRestoreHold = modelData.id;
+                            page.sync.reviewRestoreHold(modelData.id);
+                        }
+                    }
                 }
             }
 

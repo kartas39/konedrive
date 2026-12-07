@@ -114,7 +114,7 @@ async fn restore_version(daemon: &Daemon, path: &str, version_id: &str, yes: boo
     Ok(())
 }
 
-fn confirm_version_action(prompt: &str, not_answered: &str) -> anyhow::Result<()> {
+pub(super) fn confirm_version_action(prompt: &str, not_answered: &str) -> anyhow::Result<()> {
     use std::io::Write as _;
     use konedrivectl::text::folder::{decide_unsent_answer, UnsentAnswer, NOTHING_CHANGED};
 

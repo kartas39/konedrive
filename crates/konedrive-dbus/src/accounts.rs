@@ -363,6 +363,9 @@ pub trait Transfers {
 pub trait UploadQueue {
     /// The changes waiting to be uploaded, oldest first, at most `limit` (0 for all).
     fn changes(&self, limit: u32) -> zbus::Result<Vec<Change>>;
+    fn restore_holds(&self) -> zbus::Result<Vec<crate::rows::RestoreHold>>;
+    fn review_restore_hold(&self, id: &str) -> zbus::Result<crate::rows::RestoreReview>;
+    fn clear_restore_hold(&self, id: &str, etag: &str, removing: bool) -> zbus::Result<()>;
     /// How many changes made here are not sent, whatever holds them: for the warning
     /// before a Forget and a removal of the account. Answered for a folder in any state.
     fn unsent_count(&self) -> zbus::Result<u64>;

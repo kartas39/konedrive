@@ -82,6 +82,35 @@ pub(super) async fn folder_command(
             }
             println!("{}", uploading_line(&read::transfer_summary(proxy).await?));
             print!("{}", upload_queue_text(&rows, more, &prefix));
+            let holds = match proxy.queue.restore_holds().await {
+                Ok(holds) => holds,
+                Err(error) if konedrive_dbus::Refusal::from_error(&error) == Some(konedrive_dbus::Refusal::UnknownMethod) => Vec::new(),
+                Err(error) => return Err(error.into()),
+            };
+            for hold in holds {
+                let action = if hold.removing { "Delete from OneDrive" } else { "Restore" };
+                println!("Waiting for restore review — {action}: {}", hold.path);
+                println!("  {prefix} sync review-restore-hold {}", hold.id);
+            }
+        }
+        FolderCmd::ReviewRestoreHold { id } => {
+            use konedrive_dbus::accounts::UploadQueueProxy;
+            let queue = UploadQueueProxy::builder(daemon.unlimited_connection().await?)
+                .path(chosen.account.path.clone())?.build().await?;
+            let review = queue.review_restore_hold(&id).await.context("Could not review the restore hold")?;
+            if review.etag.is_empty() {
+                eprintln!("OneDrive no longer has {:?}.", review.path);
+            } else {
+                eprint!("{}", konedrivectl::text::files::version_history_text(&review.versions));
+            }
+            let prompt = if review.removing && !review.etag.is_empty() {
+                format!("Clear the hold for {:?} and allow sync to send its queued deletion to OneDrive?", review.path)
+            } else {
+                format!("Clear the restore hold for {:?}?", review.path)
+            };
+            super::path::confirm_version_action(&prompt, "Rerun review-restore-hold and answer the prompt to clear the hold.")?;
+            queue.clear_restore_hold(&id, &review.etag, review.removing).await.context("Could not clear the restore hold")?;
+            println!("Sync will resume after a fresh listing reconciles the OneDrive change.");
         }
         FolderCmd::Pause { duration } => {
             let seconds = match duration.as_deref() {

@@ -299,3 +299,60 @@ fn a_deleted_cloud_file_can_be_reviewed_and_its_local_edit_leaves_the_hold() {
         end_running_sync(&service).await;
     });
 }
+
+#[test]
+fn an_unlinked_file_can_be_reviewed_by_hold_id_and_deleted_in_onedrive() {
+    let fixture = ItemFixture::new();
+    let file = fixture.show_onedrive_file("notes.txt", b"before");
+    let row = file.local_item_id;
+    fixture.land_copy(row, b"before");
+    let remote = file.onedrive_item.unwrap();
+    let item_id = remote.item_id.as_str();
+    fixture.runtime().block_on(async {
+        let graph = fixture.start_fake_onedrive().await;
+        let etag = file.onedrive_etag.unwrap();
+        let cloud_etag = etag.clone();
+        let item = item_id.to_owned();
+        assert!(fixture.write_rows(move |store| store.begin_version_restore(row, &item, &etag)));
+        assert!(fixture.remove_here(row).unwrap().local.is_none());
+
+        Mock::given(method("GET")).and(wiremock::matchers::path_regex(r"^/drives/[^/]+/items/notes\.txt$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":item_id, "eTag":cloud_etag})))
+            .mount(&graph.server).await;
+        Mock::given(method("GET")).and(wiremock::matchers::path_regex(r"^/drives/[^/]+/items/notes\.txt/versions$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"value":[{"id":"1.0"}]})))
+            .expect(1).mount(&graph.server).await;
+
+        let (service, _) = make_service_with_drive(&fixture, graph.client());
+        parts(&service).account.state().update(|state| {
+            state.mode = Mode::ReadWrite;
+            state.live_drive = remote.drive_id.as_str().into();
+        });
+        stage_running_sync(&service, &fixture, graph.client()).await;
+        let sending = service.view().sending_holds.unwrap();
+        crate::sync_tasks::tests::wait_until("the first listing is complete", || !sending.is_held(StepClass::Metadata, service.clock.now())).await;
+
+        let path = fixture.disk_path("notes.txt");
+        assert!(!path.exists());
+        assert!(service.versions(&path).await.is_err());
+        assert!(graph.with(|cloud| cloud.item(item_id).is_some()));
+        let mut holds = service.list_restore_holds().await.unwrap();
+        assert_eq!(holds.len(), 1);
+        let hold = holds.pop().unwrap();
+        assert_eq!(hold.path, path.to_str().unwrap());
+        assert!(hold.removing);
+
+        let review = service.review_restore_hold(&hold.id).await.unwrap();
+        assert!(review.removing);
+        assert_eq!(review.versions[0].id, "1.0");
+        assert!(service.clear_restore_hold_by_id(&hold.id, &review.etag, false).await.is_err());
+        assert!(service.clear_restore_hold_by_id(&hold.id, "old-revision", true).await.is_err());
+        assert!(graph.with(|cloud| cloud.item(item_id).is_some()));
+        service.clear_restore_hold_by_id(&hold.id, &review.etag, review.removing).await.unwrap();
+
+        crate::sync_tasks::tests::wait_until("ordinary sync sends the queued deletion", || graph.with(|cloud| cloud.item(item_id).is_none())).await;
+        assert!(service.list_restore_holds().await.unwrap().is_empty());
+        assert!(!path.exists());
+        end_running_sync(&service).await;
+    });
+}

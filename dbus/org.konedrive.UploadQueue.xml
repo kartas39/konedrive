@@ -19,6 +19,29 @@
       <arg name="rows" type="a(tsssttsx)" direction="out"/>
       <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="KonedriveUploadQueueList"/>
     </method>
+    <!-- Outstanding restore holds by opaque ID, display path, and whether a
+         local unlink left a OneDrive removal to send. Paths are for display. -->
+    <method name="RestoreHolds">
+      <arg name="holds" type="a(ssb)" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="KonedriveRestoreHoldList"/>
+    </method>
+    <!-- Reads the original item and its versions. An empty eTag means OneDrive
+         reported the item missing. -->
+    <method name="ReviewRestoreHold">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="path" type="s" direction="out"/>
+      <arg name="etag" type="s" direction="out"/>
+      <arg name="removing" type="b" direction="out"/>
+      <arg name="versions" type="a(sssx)" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out3" value="KonedriveFileVersionList"/>
+    </method>
+    <!-- Accepts the reviewed cloud and local deletion state for this hold. Sync
+         can proceed after a fresh listing reconciles it. -->
+    <method name="ClearRestoreHold">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="etag" type="s" direction="in"/>
+      <arg name="removing" type="b" direction="in"/>
+    </method>
     <!-- How many changes made here are not sent to OneDrive: every one,
          whatever holds it. Answered for a folder in any state, also one that is not up or
          whose sync does not run (0 with no folder). What a client reads

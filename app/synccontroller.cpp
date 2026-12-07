@@ -14,6 +14,7 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
@@ -102,6 +103,8 @@ SyncController::SyncController(const QDBusConnection &bus, const QString &path, 
             m_downloadTimeLeft = m_uploadTimeLeft = 0;
             m_uploads->setTransfers({});
             m_notUploadedKnown = false;
+            m_restoreHolds.clear();
+            Q_EMIT restoreHoldsChanged();
         } else {
             fetchAll();
         }
@@ -633,6 +636,39 @@ void SyncController::removeIgnorePattern(const QString &pattern)
     }
 }
 
+void SyncController::reviewRestoreHold(const QString &id)
+{
+    call(m_queue->ReviewRestoreHold(id), [this, id](const QDBusPendingCall &pending) {
+        const QDBusPendingReply<QString, QString, bool, KonedriveFileVersionList> reply = pending;
+        QStringList versions;
+        for (const auto &version : reply.argumentAt<3>()) {
+            QStringList details{version.id};
+            const QDateTime modified = QDateTime::fromString(version.modifiedAt, Qt::ISODate);
+            if (modified.isValid()) {
+                details.append(QLocale().toString(modified.toLocalTime(), QLocale::ShortFormat));
+            }
+            if (!version.modifiedBy.isEmpty()) {
+                details.append(version.modifiedBy);
+            }
+            versions.append(details.join(QStringLiteral(" · ")));
+        }
+        Q_EMIT restoreHoldReviewed({
+            {QStringLiteral("id"), id},
+            {QStringLiteral("path"), reply.argumentAt<0>()},
+            {QStringLiteral("etag"), reply.argumentAt<1>()},
+            {QStringLiteral("removing"), reply.argumentAt<2>()},
+            {QStringLiteral("versions"), versions},
+        });
+    });
+}
+
+void SyncController::clearRestoreHold(const QString &id, const QString &etag, bool removing)
+{
+    call(m_queue->ClearRestoreHold(id, etag, removing), [this](const QDBusPendingCall &) {
+        loadNotUploaded();
+    });
+}
+
 void SyncController::loadNotUploaded()
 {
     if (!m_serviceAvailable || m_notUploadedSoon->isActive()) {
@@ -645,6 +681,17 @@ void SyncController::loadNotUploaded()
         return;
     }
     m_notUploadedLast.start();
+    quietly(m_queue->RestoreHolds(), [this](const QDBusPendingCall &pending) {
+        const QDBusPendingReply<KonedriveRestoreHoldList> reply = pending;
+        QVariantList holds;
+        for (const auto &hold : reply.value()) {
+            holds.append(QVariantMap{{QStringLiteral("id"), hold.id}, {QStringLiteral("path"), hold.path}, {QStringLiteral("removing"), hold.removing}});
+        }
+        if (m_restoreHolds != holds) {
+            m_restoreHolds = holds;
+            Q_EMIT restoreHoldsChanged();
+        }
+    });
     // Refused Unsupported for a folder not connected to OneDrive, and
     // UnknownMethod by an older daemon: nothing is shown as kept back.
     quietly(m_queue->NotUploadedSummary(), [this](const QDBusPendingCall &pending) {
