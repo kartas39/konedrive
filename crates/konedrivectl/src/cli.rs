@@ -314,6 +314,16 @@ pub(crate) enum PathCmd {
         #[arg(long)]
         print: bool,
     },
+    /// Show the versions OneDrive has kept for one file
+    Versions { path: String },
+    /// Make a selected version current in OneDrive
+    RestoreVersion {
+        path: String,
+        version_id: String,
+        /// Restore without prompting
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Subcommand)]

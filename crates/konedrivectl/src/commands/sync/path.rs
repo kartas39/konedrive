@@ -1,5 +1,6 @@
 //! The `sync` commands that take a path: `Files` finds the account by it.
 
+use anyhow::{bail, Context as _};
 use konedrive_dbus::accounts::FilesProxy;
 use konedrivectl::text::files::{folders_unread_text, free_text, menu_text, pin_text, unpin_text, DOWNLOADED, FREED_UP, PLAIN_PREFIX};
 use konedrivectl::text::formats::warning_text;
@@ -55,7 +56,48 @@ pub(super) async fn path_command(daemon: &Daemon, command: PathCmd) -> anyhow::R
             }
             Ok(())
         }
+        PathCmd::Versions { path } => {
+            let path = absolute_str(&path)?;
+            let files = daemon.unlimited_files().await?;
+            let history = files.versions(&path).await.context("Could not read version history")?;
+            print!("{}", konedrivectl::text::files::version_history_text(&history.versions));
+            Ok(())
+        }
+        PathCmd::RestoreVersion { path, version_id, yes } => restore_version(daemon, &path, &version_id, yes).await,
     }
+}
+
+async fn restore_version(daemon: &Daemon, path: &str, version_id: &str, yes: bool) -> anyhow::Result<()> {
+    use std::io::{IsTerminal as _, Write as _};
+    use konedrivectl::text::folder::{decide_unsent_answer, UnsentAnswer, NOTHING_CHANGED, NO_TERMINAL_TO_ASK, QUESTION_NOT_ANSWERED};
+
+    if !yes && !std::io::stdin().is_terminal() {
+        bail!("{NO_TERMINAL_TO_ASK}");
+    }
+    let path = absolute_str(path)?;
+    let files = daemon.unlimited_files().await?;
+    let history = files.versions(&path).await.context("Could not read version history")?;
+    if !history.restore_blocked.is_empty() {
+        bail!("{}", history.restore_blocked);
+    }
+    if !history.versions.iter().any(|version| version.id == version_id) {
+        bail!("Version {version_id:?} is not in this file's version history.");
+    }
+    if !yes {
+        eprint!("Restore version {version_id:?} of {path:?} in OneDrive? The current version will stay in history. [y/N] ");
+        std::io::stderr().flush().context("cannot write the question")?;
+        let mut line = String::new();
+        let read = std::io::stdin().read_line(&mut line).context("cannot read the answer")?;
+        match decide_unsent_answer((read != 0).then_some(line.as_str())) {
+            UnsentAnswer::GoOn => {}
+            UnsentAnswer::NotAnswered => bail!("{QUESTION_NOT_ANSWERED}"),
+            UnsentAnswer::Declined => return Err(crate::Declined(NOTHING_CHANGED).into()),
+        }
+    }
+    files.restore_version(&path, &history.drive_id, &history.item_id, &history.etag, version_id).await
+        .context("Could not confirm the requested restore")?;
+    println!("Restored version {version_id:?} in OneDrive. The local file will update through sync.");
+    Ok(())
 }
 
 /// The one sequence of the commands that change what is here, by path: the paths `given`

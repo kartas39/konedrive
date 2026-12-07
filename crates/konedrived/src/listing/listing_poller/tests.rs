@@ -85,6 +85,22 @@ async fn a_refresh_given_while_a_cycle_runs_runs_another_after_it() {
 }
 
 #[tokio::test]
+async fn a_refresh_for_restore_waits_for_a_cycle_that_started_after_the_request() {
+    let (progress_tx, progress) = watch::channel(CycleProgress { started: 1, succeeded: 0 });
+    let (mut handle, _) = ListingPollHandle::for_tests();
+    handle.progress = progress;
+    let restore_refresh = handle.refresh_and_wait();
+    tokio::pin!(restore_refresh);
+    assert!(futures_util::poll!(&mut restore_refresh).is_pending());
+    progress_tx.send_replace(CycleProgress { started: 1, succeeded: 1 });
+    assert!(futures_util::poll!(&mut restore_refresh).is_pending(), "the earlier fetch cannot release the restore");
+    progress_tx.send_replace(CycleProgress { started: 3, succeeded: 1 });
+    assert!(futures_util::poll!(&mut restore_refresh).is_pending(), "a failure cannot release the restore");
+    progress_tx.send_replace(CycleProgress { started: 3, succeeded: 3 });
+    restore_refresh.await;
+}
+
+#[tokio::test]
 async fn a_failed_cycle_is_tried_again_on_the_retry_schedule() {
     let folder = ListedFolder::start().await;
     // The delta link is refused once: the cycle fails, and the link is kept.

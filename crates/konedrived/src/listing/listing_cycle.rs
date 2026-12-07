@@ -175,6 +175,7 @@ impl Drop for FullListingShown<'_> {
 /// What one cycle did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ListingCycleReport {
+    pub(crate) ended: bool,
     pub(crate) kind: ListingKind,
     pub(crate) pages: usize,
     /// How many changes the pages named.
@@ -252,7 +253,7 @@ impl ListingCycle {
         self.check_account(cancel).await?;
         let (mut listing, mut from, mut origin) = self.begin(false).await?;
         let _shown = FullListingShown(&self.state);
-        let mut report = ListingCycleReport { kind: listing.kind, pages: 0, changes: 0, read_again: 0 };
+        let mut report = ListingCycleReport { ended: false, kind: listing.kind, pages: 0, changes: 0, read_again: 0 };
         let mut allowance = FullListingAllowance::Unused;
         loop {
             self.state.update_if_changed(|state| state.cycle.listing = listing.kind == ListingKind::Full);
@@ -289,6 +290,7 @@ impl ListingCycle {
                 // anything that may fail is read.
                 ListingLink::DeltaLink(_) => {
                     self.end_cycle(&report).await?;
+                    report.ended = true;
                     return Ok(report);
                 }
             }

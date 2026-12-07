@@ -9,7 +9,7 @@ use std::time::Duration;
 use common::*;
 use konedrive_dbus::accounts::{AccountProxy, AccountsProxy};
 use konedrive_dbus::testing::TestBus;
-use konedrive_dbus::ACCOUNT_INTERFACE_NAME;
+use konedrive_dbus::{ACCOUNTS_PATH, ACCOUNT_INTERFACE_NAME, FILES_INTERFACE_NAME};
 use konedrived::account::secret::Slot;
 use konedrived::account::testing::MemoryWallet;
 use konedrived::config::{AccountId, DEFAULT_CLIENT_ID};
@@ -114,4 +114,12 @@ async fn introspection_matches_the_checked_in_xml() {
     let s = setup(Duration::from_secs(5)).await;
     let live = introspect(&s.client, s.proxy.inner().path().as_str()).await;
     assert_eq!(signature_lines(&live, ACCOUNT_INTERFACE_NAME), signature_lines(XML, ACCOUNT_INTERFACE_NAME));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn files_version_methods_match_the_checked_in_xml() {
+    const FILES_XML: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dbus/org.konedrive.Files.xml"));
+    let s = setup(Duration::from_secs(5)).await;
+    let live = introspect(&s.client, ACCOUNTS_PATH).await;
+    assert_eq!(signature_lines(&live, FILES_INTERFACE_NAME), signature_lines(FILES_XML, FILES_INTERFACE_NAME));
 }

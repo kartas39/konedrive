@@ -87,6 +87,8 @@ pub struct Menu {
     pub(crate) open_online: Offer,
     /// The path `WebUrl` is then called with; empty when `open_online` is `Hidden`.
     pub(crate) open_online_path: String,
+    /// What Versions is called with when a single OneDrive file is selected.
+    pub(crate) version_history_path: Option<String>,
 }
 
 /// One selected path `Pin` takes, as the menu's rules need it.
@@ -161,10 +163,14 @@ pub fn decide(paths: &[String], parts: &[(Vec<usize>, Part)], account_folder: bo
         free_up_why: None,
         open_online: Offer::Hidden,
         open_online_path: String::new(),
+        version_history_path: None,
     };
     // "Open in OneDrive" is for one selected path: an item `Pin` takes, which has a page
     // once OneDrive has it, or an account's folder itself.
     if let [only] = paths {
+        if matches!(taken.as_slice(), [(_, item)] if item.in_onedrive && !item.is_dir) {
+            menu.version_history_path = Some(only.clone());
+        }
         let offer = match taken.as_slice() {
             [(_, item)] if item.in_onedrive => Offer::Enabled,
             [_] => Offer::Disabled,

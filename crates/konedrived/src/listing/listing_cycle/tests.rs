@@ -229,7 +229,7 @@ async fn a_store_with_no_delta_link_begins_a_full_listing() {
 
     let report = cycle.run(&CancellationToken::new()).await.expect("the cycle");
 
-    assert_eq!(report, ListingCycleReport { kind: ListingKind::Full, pages: 3, changes: 5, read_again: 0 });
+    assert_eq!(report, ListingCycleReport { ended: true, kind: ListingKind::Full, pages: 3, changes: 5, read_again: 0 });
     assert_eq!(folder.requests().await, ["root/delta", "root/delta/page-2", "root/delta/page-3"]);
     let (under_way, delta_link, counts, last_checked) = store.call(|store| Ok((store.item_store().find_listing_under_way()?, store.delta_link()?, store.read_items(|reader| reader.count_items())?, store.last_checked()?))).await.expect("the store");
     assert_eq!((under_way, delta_link), (None, Some(folder.fake_delta_link())));
@@ -276,7 +276,7 @@ async fn a_full_listing_that_was_stopped_goes_on_from_the_link_the_store_kept() 
 
     let report = folder.run().await.expect("the cycle");
 
-    assert_eq!(report, ListingCycleReport { kind: ListingKind::Full, pages: 1, changes: 3, read_again: 0 });
+    assert_eq!(report, ListingCycleReport { ended: true, kind: ListingKind::Full, pages: 1, changes: 3, read_again: 0 });
     assert_eq!(folder.requests().await, ["root/delta/page-2"]);
     assert_eq!(folder.listing_under_way(), None);
     assert_eq!((folder.listed_name("a.txt").as_deref(), folder.listed_name("docs!c.txt").as_deref()), (Some("a.txt"), Some("c.txt")));
@@ -355,7 +355,7 @@ async fn each_page_is_written_with_the_count_read_before_its_fetch() {
 
     // The page was given with the count from before the confirmation: the store left the
     // row, and the item was read again.
-    assert_eq!(report, ListingCycleReport { kind: ListingKind::Delta, pages: 1, changes: 1, read_again: 1 });
+    assert_eq!(report, ListingCycleReport { ended: true, kind: ListingKind::Delta, pages: 1, changes: 1, read_again: 1 });
     assert_eq!(folder.listed_name("a.txt").as_deref(), Some("ours.txt"));
     let requests = folder.requests().await;
     assert_eq!(requests.len(), 2, "{requests:?}");
@@ -410,7 +410,7 @@ async fn no_next_page_is_asked_before_the_link_was_written() {
 
     let report = folder.run().await.expect("the cycle");
 
-    assert_eq!(report, ListingCycleReport { kind: ListingKind::Full, pages: 2, changes: 5, read_again: 1 });
+    assert_eq!(report, ListingCycleReport { ended: true, kind: ListingKind::Full, pages: 2, changes: 5, read_again: 1 });
     assert_eq!(folder.requests().await, ["root/delta", "items/a.txt", "root/delta/page-2"]);
     assert_eq!(folder.listed_name("a.txt").as_deref(), Some("ours.txt"));
 }

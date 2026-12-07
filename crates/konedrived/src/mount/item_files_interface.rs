@@ -55,6 +55,7 @@ pub(crate) struct ItemPathStatus {
     pub(crate) is_pinned: bool,
     pub(crate) is_downloading: bool,
     pub(crate) is_open_for_writing: bool,
+    pub(crate) has_unsent_change: bool,
 }
 
 impl ItemPathStatus {
@@ -151,7 +152,7 @@ impl ItemFilesInterface {
         let (item, is_pinned) = self.find_onedrive_item(path).await?;
         let Some(onedrive_item) = item.onedrive_item.clone() else { return Err(FilesRefusal::NotInOneDrive) };
         let id = item.local_item_id;
-        Ok(ItemPathStatus { item: id, kind: item.kind, onedrive_item, sync_state: item.file_sync_state(), is_pinned, is_downloading: self.download_states.is_downloading(id), is_open_for_writing: self.item_handles.is_open_for_writing(id) })
+        Ok(ItemPathStatus { item: id, kind: item.kind, onedrive_item, sync_state: item.file_sync_state(), is_pinned, is_downloading: self.download_states.is_downloading(id), is_open_for_writing: self.item_handles.is_open_for_writing(id), has_unsent_change: item.unsent_since.is_some() })
     }
 
     /// Asks for the download of each of `files` and waits for them all: the first

@@ -26,6 +26,7 @@
 // test: a_stop_cancels_the_cycle_between_two_requests_and_waits_for_the_page_being_written
 // test: no_cycle_runs_while_the_accounts_work_is_stopped
 // test: a_handle_with_no_poller_counts_the_cycles_it_is_asked_for
+// test: a_refresh_for_restore_waits_for_a_cycle_that_started_after_the_request
 
 use std::time::Duration;
 use std::sync::Arc;
@@ -51,12 +52,19 @@ pub(crate) struct ListingPollHandle {
     refresh: Arc<tokio::sync::Notify>,
     cancel: CancellationToken,
     live: Option<Arc<tokio::sync::Notify>>,
+    progress: watch::Receiver<CycleProgress>,
     /// How many cycles this handle was asked for, in a handle made by
     /// [`for_tests`](Self::for_tests): raised by [`refresh`](Self::refresh) and
     /// [`refresh_after_full_listing_request`](Self::refresh_after_full_listing_request)
     /// before they wake the poller. `None` in every handle a poller gave.
     #[cfg(test)]
     asked_cycle_count: Option<Arc<std::sync::atomic::AtomicUsize>>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct CycleProgress {
+    started: u64,
+    succeeded: u64,
 }
 
 impl ListingPollHandle {
@@ -66,7 +74,7 @@ impl ListingPollHandle {
     #[cfg(test)]
     pub(crate) fn for_tests() -> (Self, Arc<std::sync::atomic::AtomicUsize>) {
         let asked_cycle_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let handle = ListingPollHandle { refresh: Arc::new(tokio::sync::Notify::new()), cancel: CancellationToken::new(), live: None, asked_cycle_count: Some(Arc::clone(&asked_cycle_count)) };
+        let handle = ListingPollHandle { refresh: Arc::new(tokio::sync::Notify::new()), cancel: CancellationToken::new(), live: None, progress: watch::channel(CycleProgress::default()).1, asked_cycle_count: Some(Arc::clone(&asked_cycle_count)) };
         (handle, asked_cycle_count)
     }
 
@@ -82,6 +90,18 @@ impl ListingPollHandle {
             asked_cycle_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
         self.refresh.notify_one();
+    }
+
+    /// Ask for a successful cycle whose fetch begins after this call. A cycle already
+    /// underway could have read the item before a restore changed it.
+    pub(crate) async fn refresh_and_wait(&self) {
+        let mut progress = self.progress.clone();
+        let already_started = progress.borrow().started;
+        self.refresh();
+        tokio::select! {
+            _ = progress.wait_for(|progress| progress.succeeded > already_started) => {}
+            () = self.cancel.cancelled() => {}
+        }
     }
 
     /// A cycle now, after the store was asked for a full listing by the caller
@@ -121,11 +141,13 @@ impl ListingPoller {
             let context = LiveContext { drive: cycle.drive().clone(), running: Arc::clone(&running), state: cycle.state().clone(), refresh: Arc::clone(&refresh), up: Arc::clone(&up) };
             Live::start(context, timing, cancel.clone())
         });
-        let task = tokio::spawn(run_cycles(Arc::clone(&cycle), schedule, running, Arc::clone(&refresh), cancel.clone(), up.subscribe()));
+        let (progress_tx, progress) = watch::channel(CycleProgress::default());
+        let task = tokio::spawn(run_cycles(Arc::clone(&cycle), schedule, running, Arc::clone(&refresh), cancel.clone(), up.subscribe(), progress_tx));
         let handle = ListingPollHandle {
             refresh,
             cancel,
             live: live.as_ref().map(Live::waker),
+            progress,
             #[cfg(test)]
             asked_cycle_count: None,
         };
@@ -165,7 +187,7 @@ impl Drop for ListingPoller {
 /// ([`decide_cycle_wait`]) or at once on a refresh; none while the account's work is
 /// stopped, which is looked at again when a timed pause ends ([`decide_pause_wait`]),
 /// after the interval and on a refresh.
-async fn run_cycles(cycle: Arc<ListingCycle>, schedule: Schedule, running: Arc<Running>, refresh: Arc<Notify>, cancel: CancellationToken, mut up: watch::Receiver<bool>) {
+async fn run_cycles(cycle: Arc<ListingCycle>, schedule: Schedule, running: Arc<Running>, refresh: Arc<Notify>, cancel: CancellationToken, mut up: watch::Receiver<bool>, progress: watch::Sender<CycleProgress>) {
     let mut failure_count = 0usize;
     // False once the sender is gone: `changed` would then answer at once, for good.
     let mut is_up_open = true;
@@ -188,8 +210,12 @@ async fn run_cycles(cycle: Arc<ListingCycle>, schedule: Schedule, running: Arc<R
             }
             continue;
         }
+        progress.send_modify(|progress| progress.started += 1);
         let last_cycle = match cycle.run(&cancel).await {
-            Ok(_) => {
+            Ok(report) => {
+                if report.ended {
+                    progress.send_modify(|progress| progress.succeeded = progress.started);
+                }
                 failure_count = 0;
                 LastCycle::Ended
             }

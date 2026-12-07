@@ -137,9 +137,16 @@ The right-click menu has, under **OneDrive**:
   comes into a pinned folder later is downloaded too. Status says how many files are still to
   download, how much the folder takes on this computer, and how much of it is always kept;
 - **Free Up Space** — makes it online-only again, and unpins it;
+- **Version History…** — shows the versions OneDrive kept for one file, including an online-only
+  file. Choose **Restore…** to make an earlier version current. The previous current version stays
+  in OneDrive's history. Restoring requires read-write access and a file with no local edits waiting
+  to upload. Once OneDrive confirms the restore, the folder updates through sync.
 - **Open in OneDrive** — opens its page in OneDrive's web interface, where it can be shared and its
   versions seen. With two personal accounts this opens under the account your browser is signed in
   to (limitations log, F295).
+
+From a terminal, use `konedrivectl sync versions <path>` to find the version ID, then
+`konedrivectl sync restore-version <path> <version-id>`. Pass `--yes` for a restore in a script.
 
 Previews of images, videos, PDF and PostScript files, office documents (OpenDocument and Microsoft
 Office) and EPUB books come from OneDrive's own thumbnails, so showing them downloads nothing. A

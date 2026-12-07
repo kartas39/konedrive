@@ -10,6 +10,7 @@ pub mod item;
 mod send;
 pub mod socket;
 mod upload;
+mod versions;
 mod write;
 
 use std::sync::Arc;
@@ -27,6 +28,7 @@ pub use error::{Detail, DriveError, Status};
 pub use item::DriveItem;
 pub use send::RetryPolicy;
 pub use upload::{ChunkOutcome, SessionProgress, UploadSession, UploadTarget, CHUNK_SIZE, FRAGMENT_UNIT};
+pub use versions::DriveItemVersion;
 pub use write::{ItemChange, WriteError, MAX_RETRY_AFTER};
 
 use error::{classify, graph_error, Kind};
@@ -231,6 +233,11 @@ impl DriveClient {
 
     pub async fn item(&self, id: &str) -> Result<DriveItem, DriveError> {
         self.get_json(self.item_url(id, None)?).await
+    }
+
+    /// Item metadata addressed by its drive and item IDs.
+    pub async fn item_in_drive(&self, drive_id: &str, item_id: &str) -> Result<DriveItem, DriveError> {
+        self.get_json(self.item_in_drive_url(drive_id, item_id, &[])?).await
     }
 
     /// The drive's root folder: what the account's folder itself shows.

@@ -121,5 +121,28 @@ pub struct FreedSpace {
     pub bytes: u64,
 }
 
+/// One version retained in OneDrive (`Files.Versions`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct FileVersion {
+    pub id: String,
+    /// Graph's ISO 8601 timestamp, empty when absent.
+    pub modified_at: String,
+    /// Display name, empty when absent.
+    pub modified_by: String,
+    /// Bytes, or -1 when Graph did not give a size.
+    pub size: i64,
+}
+
+/// File identity and history together so a restore can check what was first shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct FileHistory {
+    pub drive_id: String,
+    pub item_id: String,
+    pub etag: String,
+    /// Why restoring is unavailable, or empty when it is offered.
+    pub restore_blocked: String,
+    pub versions: Vec<FileVersion>,
+}
+
 #[cfg(test)]
 mod tests;

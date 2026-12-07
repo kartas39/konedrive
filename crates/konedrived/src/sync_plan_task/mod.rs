@@ -86,7 +86,7 @@ use std::time::Duration;
 
 use konedrive_graph::drive::DriveQuota;
 use konedrive_graph::pool::TransferPool;
-use konedrive_tree::{FolderStep, FullListingCause, LocalItemId, PlanFault, Reason, Store, SyncPlan, SyncStep, WaitReason};
+use konedrive_tree::{FolderStep, FullListingCause, LocalItemId, OneDriveStep, PlanFault, Reason, Store, SyncPlan, SyncStep, WaitReason};
 use tokio_util::sync::CancellationToken;
 
 use crate::sync_parts::published_plan::{decide_is_shown_blocked, ItemAnswer, PublishedPlan};
@@ -824,7 +824,17 @@ impl SyncPlanTask {
         let running_step = step_choice::describe_running_step(&step);
         let item = running_step.item;
         let rows: Vec<LocalItemId> = std::iter::once(item).chain(running_step.other_items.iter().copied()).collect();
-        if !self.parts.running_steps.begin(running_step) {
+        let remote_items = match &step {
+            SyncStep::OneDrive(request) => {
+                let below = match request {
+                    OneDriveStep::SendDirectoryRemoval { below, .. } => below.as_slice(),
+                    _ => &[],
+                };
+                std::iter::once(request.item()).chain(below).filter_map(|row| row.onedrive_item.clone()).collect()
+            }
+            _ => Vec::new(),
+        };
+        if !self.parts.running_steps.begin_with_remote_items(running_step, remote_items) {
             return;
         }
         tracing::debug!("a step starts: {} of item {item}", step_choice::find_step_name(&step));

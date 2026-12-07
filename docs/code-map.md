@@ -525,6 +525,7 @@ access mode.
   `upload_queue/`. `[tests]`
 - `queries.rs` — the activity, the conflicts and their dismissal, the address of an item in
   OneDrive's web interface.
+- `versions.rs` — reading file history and restoring a version while coordinating sync. `[tests]`
 - `hydrate.rs` — `Hydrate`: a file downloaded now.
 - `free_up.rs` — `Dehydrate`, `FreeUpSpace` and `FreeUp`. `[tests]`
 - `pins.rs` — pins put on and taken off. `[tests]`
@@ -661,10 +662,11 @@ Integration tests: the compiled binary against a daemon on a private bus.
 - `status.rs` — `status`.
 - `mode_cli.rs` — `account mode`, and the token export's `--read-write`.
 - `version_cli.rs` — `--version`.
+- `version_history_cli.rs` — the version-history commands over D-Bus.
 - `sync_cli/main.rs` — the test binary `sync_cli`: its harness.
 - `sync_cli/registration.rs` — what `sync register` refuses, and a path that does not exist.
 - `sync_cli/status.rs` — `sync status`, skipped items.
-- `sync_cli/activity.rs` — transfers, conflicts, `sync open`, refresh.
+- `sync_cli/activity.rs` — transfers, conflicts, `sync open`, version history, refresh.
 - `sync_cli/refusals.rs` — the named refusals, explained.
 - `sync_cli/settings.rs` — pause, the ignore list, the settings.
 - `sync_cli/fuse.rs` — a mounted folder driven from the command line; run in the VM only
@@ -699,6 +701,7 @@ Integration tests: the compiled binary against a daemon on a private bus.
 - `drive/account.rs` — the two calls the account page needs: the profile and the drive.
   `[tests]`
 - `drive/item.rs` — a `driveItem`. `[tests]`
+- `drive/versions.rs` — OneDrive file history and native restoration. `[tests]`
 - `drive/write.rs` — the drive API, writing: a new folder, a move, a delete. `[tests]`
 - `drive/upload.rs` — upload sessions. `[tests]`
 - `drive/socket.rs` — change notifications over Socket.IO. `[tests]`
@@ -1079,6 +1082,7 @@ Each has its file in `crates/konedrived/src/dbus/`.
 - `overlayengine.h`, `overlayengine.cpp` — its logic: which emblem, and the cache of roots.
 - `actionplugin.cpp` — the context menu plugin: the OneDrive section, handed over waiting and
   set from the daemon's answer (`Files.Menu`) when it comes.
+- `versiondialog.h`, `versiondialog.cpp` — the file history and restore dialog.
 - `konedriveactions.json` — its description.
 - `filestate.h`, `filestate.cpp` — what a file in the folder is, from its extended attributes
   alone: what the emblems show, and whether a selection is in a sync folder at all.

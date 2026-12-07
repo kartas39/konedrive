@@ -150,6 +150,22 @@ pub fn menu_text(answer: &std::collections::HashMap<String, zbus::zvariant::Owne
     out
 }
 
+/// `sync versions`: newest first, with one line per version.
+pub fn version_history_text(versions: &[konedrive_dbus::rows::FileVersion]) -> String {
+    use std::fmt::Write as _;
+
+    if versions.is_empty() {
+        return "OneDrive has no versions to show for this file.\n".into();
+    }
+    let mut text = String::from("Version\tModified\tModified by\tBytes\n");
+    for version in versions {
+        let shown = |value: &str| if value.is_empty() { "—".into() } else { value.escape_debug().to_string() };
+        let size = u64::try_from(version.size).map_or_else(|_| "—".into(), |size| size.to_string());
+        let _ = writeln!(text, "{}\t{}\t{}\t{size}", shown(&version.id), shown(&version.modified_at), shown(&version.modified_by));
+    }
+    text
+}
+
 /// `sync free`: what was freed, and the downloaded files left as they are: being
 /// downloaded, open for writing, or changed here and not uploaded yet.
 pub fn free_text(freed: &Freed) -> String {
