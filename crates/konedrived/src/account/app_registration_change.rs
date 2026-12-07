@@ -38,9 +38,12 @@ impl AccountService {
         }
         if self.state.get().registration == registration {
             // Asked last, it is what the account keeps: a change to another one that waits
-            // for its browser is given up.
+            // for its browser is given up. One that was being taken meanwhile went through
+            // first, so the registration is asked again: then this is a change like any other.
             self.cancel_sign_in().await;
-            return Ok(String::new());
+            if self.state.get().registration == registration {
+                return Ok(String::new());
+            }
         }
         // The sign-in is taken only for the account's recorded drive: with none recorded it
         // could only fail, after the trip through the browser. So the drive is asked for now.

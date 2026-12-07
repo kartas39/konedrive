@@ -111,8 +111,8 @@ FormCard.FormCardPage {
                 objectName: "changeAppRegistrationButton"
                 text: i18nc("@action:button", "Change…")
                 icon.name: "document-edit"
-                // Not while a sign-in of this account waits for its browser.
-                enabled: page.account !== null && !page.account.appRegistrationSignInPending && !page.account.modeSignInPending
+                // Not while another sign-in of this account is asked for or waits for its browser.
+                enabled: page.account !== null && !page.account.changingAppRegistration && page.account.switchingTo !== "read-write"
                          && page.account.state !== "signing-in"
                 onClicked: appRegistrationDialog.open()
             }
@@ -177,8 +177,8 @@ FormCard.FormCardPage {
                 }
                 return i18n("What you add, change, rename, move or delete in the folder is uploaded to OneDrive and shows on your other devices.");
             }
-            // Not while a change of app registration waits for its sign-in: one sign-in at a time.
-            enabled: page.signedIn && !towardTwoWay && !towardReadOnly && !page.account.appRegistrationSignInPending
+            // Not while a change of app registration is asked for or waits: one sign-in at a time.
+            enabled: page.signedIn && !towardTwoWay && !towardReadOnly && !page.account.changingAppRegistration
             checked: shown
             // The inner switch writes `checked` back, ending the binding: kept in step here.
             onShownChanged: checked = shown
@@ -228,7 +228,7 @@ FormCard.FormCardPage {
         FormCard.FormButtonDelegate {
             objectName: "switchToReadOnlyNow"
             visible: page.account !== null && page.account.switchingToReadOnly
-            enabled: page.account !== null && page.account.switchingTo.length === 0 && !page.account.appRegistrationSignInPending
+            enabled: page.account !== null && page.account.switchingTo.length === 0 && !page.account.changingAppRegistration
             text: i18nc("@action:button", "Switch Now")
             description: i18n("What is not uploaded stays on this device, and is uploaded once two-way sync is on again.")
             icon.name: "object-locked"
@@ -237,7 +237,7 @@ FormCard.FormCardPage {
         FormCard.FormButtonDelegate {
             objectName: "cancelReadOnlySwitch"
             visible: page.account !== null && page.account.switchingToReadOnly
-            enabled: page.account !== null && page.account.switchingTo.length === 0 && !page.account.appRegistrationSignInPending
+            enabled: page.account !== null && page.account.switchingTo.length === 0 && !page.account.changingAppRegistration
             text: i18nc("@action:button", "Keep Two-Way Sync")
             icon.name: "dialog-cancel"
             onClicked: page.account.setMode("read-write", false)

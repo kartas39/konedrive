@@ -214,13 +214,17 @@ private Q_SLOTS:
         m_daemon->account->set({{QStringLiteral("State"), QStringLiteral("signed-in")}});
         QTRY_COMPARE(controller.state(), QStringLiteral("signed-in"));
 
-        // Through: the new registration, and the dialog opens with it.
+        // Through: the new registration, and the dialog opens with it. Asked for, it is under
+        // way before its answer comes.
         controller.setAppRegistration(own, QStringLiteral("contoso.onmicrosoft.com"));
+        QVERIFY(controller.changingAppRegistration());
+        QVERIFY(!controller.appRegistrationSignInPending());
         QTRY_VERIFY(controller.appRegistrationSignInPending());
         m_daemon->account->finishRegistrationChange();
         QTRY_COMPARE(controller.clientId(), own);
         QCOMPARE(controller.tenant(), QStringLiteral("contoso.onmicrosoft.com"));
         QVERIFY(!controller.appRegistrationSignInPending());
+        QVERIFY(!controller.changingAppRegistration());
         QCOMPARE(controller.signInUrl(), QString());
         QCOMPARE(controller.registrationToEdit(), (QStringList{own, QStringLiteral("contoso.onmicrosoft.com")}));
         QCOMPARE(openSpy.count(), 4);

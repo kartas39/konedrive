@@ -149,7 +149,8 @@ One account: its sign-in, mode, state, quota, cached profile, stored secret.
   read-only that waits until everything is sent, is forced or is taken back. `[tests]`
 - `app_registration_change.rs` — `Account.SetAppRegistration`: a sign-in with another app
   registration, taken only once it reached the account's own drive. `config.toml` is written
-  first, then the wallet; a wallet that refuses has `config.toml` written back. `[tests]`
+  first, then the wallet; a wallet that refuses has `config.toml` written back, a write that can
+  fail too (`accounts.md` §8.1). `[tests]`
 - `state.rs` — the observable account state (`AccountSnapshot`), with the wish for read-only
   and the mode's note in `LastError` (`ModeNote`, also why the account may not write). `[tests]`
 - `account_trouble.rs` — what went wrong for an account, as cases with their data: a sign-in

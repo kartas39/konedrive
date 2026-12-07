@@ -43,6 +43,10 @@ class AccountController : public QObject
     /// ClientId and Tenant are no longer the ones it started from, LastError says why not, or
     /// cancelAppRegistrationChange(). The account's state does not change while it waits.
     Q_PROPERTY(bool appRegistrationSignInPending READ appRegistrationSignInPending NOTIFY appRegistrationChangeChanged)
+    /// A change of app registration was asked for and has not ended: SetAppRegistration's
+    /// answer is on its way, or its sign-in waits (appRegistrationSignInPending). The page
+    /// starts no other sign-in of the account meanwhile.
+    Q_PROPERTY(bool changingAppRegistration READ changingAppRegistration NOTIFY appRegistrationChangeChanged)
     /// The change under way is to an app registration of the user's own.
     Q_PROPERTY(bool changingToOwnRegistration READ changingToOwnRegistration NOTIFY appRegistrationChangeChanged)
     Q_PROPERTY(QString state READ state NOTIFY accountChanged)
@@ -77,6 +81,7 @@ public:
     QString clientId() const { return m_clientId; }
     QString tenant() const { return m_tenant; }
     bool appRegistrationSignInPending() const { return m_changingRegistration && !m_signInUrl.isEmpty(); }
+    bool changingAppRegistration() const { return m_changingRegistration; }
     bool changingToOwnRegistration() const { return m_changingRegistration && m_triedRegistration && !m_triedRegistration->first().isEmpty(); }
     QString state() const { return m_state; }
     QString lastError() const { return m_lastError; }
