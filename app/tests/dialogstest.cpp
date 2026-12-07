@@ -1581,10 +1581,6 @@ private Q_SLOTS:
         fake.stop();
     }
 
-    /// Issue #20: with 5000 changes OneDrive has no room for and 3 names it
-    /// refuses, Issues and Status come up at once and build a handful of rows
-    /// — a line per reason, files only for a per-file reason opened — and the
-    /// window never asks for every row.
     void aRestoreHoldCanBeClearedFromIssuesAfterLocalDeletion()
     {
         FakeDaemon fake;
@@ -1619,6 +1615,10 @@ private Q_SLOTS:
         fake.stop();
     }
 
+    /// Issue #20: with 5000 changes OneDrive has no room for and 3 names it
+    /// refuses, Issues and Status come up at once and build a handful of rows
+    /// — a line per reason, files only for a per-file reason opened — and the
+    /// window never asks for every row.
     void thousandsKeptBackAreAFewLines()
     {
         const QString root = QStringLiteral("/home/u/OneDrive");
