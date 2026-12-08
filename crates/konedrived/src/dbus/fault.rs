@@ -14,7 +14,8 @@ use crate::account_folder::SyncError;
 /// Every interface refuses through this one type, each error of the daemon through its own
 /// `From`: the folder's and `Files` under the daemon's own names, `SetMode` and
 /// `TokenExport` under theirs (`docs/design/desktop.md` §2.10), and an argument that is not
-/// one (a label, a client id, a mode, an ignore pattern) under the bus's own `InvalidArgs`.
+/// one (a label, a client ID, a tenant, a mode, an ignore pattern) under the bus's own
+/// `InvalidArgs`.
 #[derive(Debug)]
 pub(crate) enum Fault {
     /// Anything zbus itself reports, passed through unchanged; it goes out under
@@ -104,7 +105,7 @@ impl From<SyncError> for Fault {
             SyncError::NotAllowed(_) => Refusal::NotAllowed,
             SyncError::NotUploaded(_) | SyncError::NotInOneDrive(_) => Refusal::NotUploaded,
             SyncError::Unreachable(_) => Refusal::Unreachable,
-            // The bus's own name for it, as the label, the client id and the mode go out.
+            // The bus's own name for it, as the label, the app registration and the mode go out.
             SyncError::InvalidArgs(_) => Refusal::InvalidArgs,
             SyncError::NotUp(_) => Refusal::NotUp,
             SyncError::Config(_)
@@ -148,7 +149,7 @@ pub fn export_fault(error: ModeError) -> Fault {
 
 /// How `Accounts` refuses: under the folder's names for what an account's folder refused
 /// (`NoRoot`, …) and `NoAccount`, and under the bus's own `InvalidArgs` and `Failed` for a
-/// label, a client id or `config.toml`.
+/// label, an app registration or `config.toml`.
 impl From<ManagerError> for Fault {
     fn from(error: ManagerError) -> Self {
         match error {
@@ -161,12 +162,13 @@ impl From<ManagerError> for Fault {
     }
 }
 
-/// How `Account` refuses a sign-in, a sign-out and a label: under the bus's own names.
+/// How `Account` refuses a sign-in, a sign-out, a label and an app registration: under the
+/// bus's own names.
 impl From<AccountError> for Fault {
     fn from(error: AccountError) -> Self {
         let message = error.to_string();
         match error {
-            AccountError::InvalidClientId | AccountError::InvalidLabel(_) => Fault::Refused(Refusal::InvalidArgs, message),
+            AccountError::InvalidAppRegistration(_) | AccountError::InvalidLabel(_) => Fault::Refused(Refusal::InvalidArgs, message),
             _ => Fault::Refused(Refusal::BusFailed, message),
         }
     }

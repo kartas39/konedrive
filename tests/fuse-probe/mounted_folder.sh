@@ -15,10 +15,12 @@ start_from_nothing_shows_onedrives_files_and_reads_them() {
     check "the folder shows what OneDrive holds" "$(listing)" "a.txt docs docs/b.txt empty"
     check "a file that was never read has its size and takes no space" "$(user "stat -c '%s %b' docs/b.txt")" "11 0"
     check "and is not downloaded" "$(state_of docs/b.txt)" online-only
+    check "a folder says what is below it" "$(state_of docs) $(state_of empty)" "online-only online-only"
     check "nothing was downloaded to show the folder" "$(onedrive count GET dl/)" 0
     check_folder_holds docs/b.txt 'inside docs'
     check_folder_holds a.txt 'at the top'
     check_state docs/b.txt hydrated
+    check_state docs hydrated
     check "a read-only folder takes no change" "$(errno_of "os.mkdir('made')")" EROFS
     check "nothing was changed in OneDrive" "$(onedrive changes)" 0
 }

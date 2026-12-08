@@ -6,7 +6,7 @@ import org.kde.kirigamiaddons.formcard as FormCard
 import org.konedrive.app
 
 /// The settings of the OneDrive chosen in the sidebar — an account, its folder and how it
-/// syncs, as one: its name and Microsoft account, two-way sync, its folder (or another one),
+/// syncs, as one: its name, Microsoft account and app registration, two-way sync, its folder (or another one),
 /// its previews and the free space its downloads leave, the advanced settings (what is never
 /// uploaded, signing out), and disconnecting it. Signing in again and opening the folder are
 /// on Status.
@@ -92,6 +92,55 @@ FormCard.FormCardPage {
                 onClicked: page.account.refreshAccountInfo()
             }
         }
+        FormCard.FormDelegateSeparator {}
+        // The app registration it signs in with (Account.ClientId, Account.Tenant), and its change.
+        FormCard.FormTextDelegate {
+            objectName: "appRegistrationLine"
+            text: i18nc("@label", "App registration")
+            description: {
+                if (page.account === null || page.account.clientId.length === 0) {
+                    return i18n("KOneDrive's own");
+                }
+                if (page.account.tenant.length === 0) {
+                    return i18n("Your own: %1, tenant common (any organization and personal accounts)", page.account.clientId);
+                }
+                return i18n("Your own: %1, tenant %2", page.account.clientId, page.account.tenant);
+            }
+            descriptionItem.wrapMode: Text.Wrap
+            trailing: QQC2.Button {
+                objectName: "changeAppRegistrationButton"
+                text: i18nc("@action:button", "Change…")
+                icon.name: "document-edit"
+                // Not while another sign-in of this account is asked for or waits for its browser.
+                enabled: page.account !== null && !page.account.changingAppRegistration && page.account.switchingTo !== "read-write"
+                         && page.account.state !== "signing-in"
+                onClicked: appRegistrationDialog.open()
+            }
+        }
+        FormCard.FormTextDelegate {
+            objectName: "appRegistrationWait"
+            visible: page.account !== null && page.account.appRegistrationSignInPending
+            text: i18n("Waiting for you to sign in with the new app registration in your browser…")
+            description: page.account !== null && page.account.changingToOwnRegistration
+                ? i18n("If Microsoft shows an error instead of its sign-in, the app registration does not fit: see “Your own app registration” in the user guide, then Cancel.")
+                : ""
+            textItem.wrapMode: Text.Wrap
+            descriptionItem.wrapMode: Text.Wrap
+            icon.name: "view-refresh"
+        }
+        FormCard.FormButtonDelegate {
+            visible: page.account !== null && page.account.appRegistrationSignInPending
+            text: i18nc("@action:button", "Copy Sign-In Link")
+            icon.name: "edit-copy"
+            onClicked: page.account.copySignInUrl()
+        }
+        FormCard.FormButtonDelegate {
+            objectName: "cancelAppRegistrationChange"
+            visible: page.account !== null && page.account.appRegistrationSignInPending
+            text: i18nc("@action:button", "Cancel")
+            icon.name: "dialog-cancel"
+            onClicked: page.account.cancelAppRegistrationChange()
+        }
     }
 
     // How the folder syncs: the account's mode (Account.Mode). While a switch is under way the
@@ -128,7 +177,8 @@ FormCard.FormCardPage {
                 }
                 return i18n("What you add, change, rename, move or delete in the folder is uploaded to OneDrive and shows on your other devices.");
             }
-            enabled: page.signedIn && !towardTwoWay && !towardReadOnly
+            // Not while a change of app registration is asked for or waits: one sign-in at a time.
+            enabled: page.signedIn && !towardTwoWay && !towardReadOnly && !page.account.changingAppRegistration
             checked: shown
             // The inner switch writes `checked` back, ending the binding: kept in step here.
             onShownChanged: checked = shown
@@ -178,7 +228,7 @@ FormCard.FormCardPage {
         FormCard.FormButtonDelegate {
             objectName: "switchToReadOnlyNow"
             visible: page.account !== null && page.account.switchingToReadOnly
-            enabled: page.account !== null && page.account.switchingTo.length === 0
+            enabled: page.account !== null && page.account.switchingTo.length === 0 && !page.account.changingAppRegistration
             text: i18nc("@action:button", "Switch Now")
             description: i18n("What is not uploaded stays on this device, and is uploaded once two-way sync is on again.")
             icon.name: "object-locked"
@@ -187,7 +237,7 @@ FormCard.FormCardPage {
         FormCard.FormButtonDelegate {
             objectName: "cancelReadOnlySwitch"
             visible: page.account !== null && page.account.switchingToReadOnly
-            enabled: page.account !== null && page.account.switchingTo.length === 0
+            enabled: page.account !== null && page.account.switchingTo.length === 0 && !page.account.changingAppRegistration
             text: i18nc("@action:button", "Keep Two-Way Sync")
             icon.name: "dialog-cancel"
             onClicked: page.account.setMode("read-write", false)
@@ -521,6 +571,17 @@ FormCard.FormCardPage {
                 onTriggered: renameDialog.close()
             }
         ]
+    }
+
+    AppRegistrationDialog {
+        id: appRegistrationDialog
+        objectName: "appRegistrationDialog"
+        forChange: true
+        onSignInRequested: (clientId, tenant) => {
+            if (item) {
+                item.account.setAppRegistration(clientId, tenant);
+            }
+        }
     }
 
     AnotherFolderDialog {

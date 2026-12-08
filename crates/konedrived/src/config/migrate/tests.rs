@@ -44,13 +44,14 @@ async fn a_version_1_folder_becomes_account_1() {
 
     let store = open(&paths, None).await;
     let config = store.snapshot();
-    assert_eq!(config.client_id, CLIENT);
+    assert_eq!(config.old_client_id, None, "the client ID goes to the account");
     let [account] = config.accounts.as_slice() else { panic!("one account: {config:?}") };
     assert!(account.id.is_valid(), "{}", account.id);
     assert_eq!(
         account,
         &AccountConfig {
             drive_id: DriveId::new("D1A2B3C4"),
+            client_id: CLIENT.into(),
             legacy_token: true,
             migrate_files: true,
             root: Some(RootConfig {
@@ -87,7 +88,7 @@ async fn what_version_1_carries_over() {
     /// folder when an account is carried over.
     type Case<'a> = (&'a str, &'a str, &'a [&'a str], Option<bool>, Option<Option<RootConfig>>);
     let cases: [Case; 4] = [
-        ("a client id alone", &client, &[], Some(false), None),
+        ("a client ID alone", &client, &[], Some(false), None),
         ("a refresh token, or a wallet that does not answer", &client, &[], Some(true), Some(None)),
         ("the cached account", &client, &["account.json"], None, Some(None)),
         ("a local folder from before the defaults", &local, &[], None, Some(Some(local_root.clone()))),
@@ -100,7 +101,8 @@ async fn what_version_1_carries_over() {
             std::fs::write(dir.path().join(file), "").unwrap();
         }
         let config = open(&paths, wallet).await.snapshot();
-        assert_eq!(config.client_id, CLIENT, "{case}");
+        assert_eq!(config.old_client_id, None, "{case}");
+        assert_eq!(config.accounts.first().map(|a| a.client_id.as_str()), expected.as_ref().map(|_| CLIENT), "{case}");
         assert_eq!(config.accounts.first().map(|a| a.root.clone()), expected, "{case}");
         assert!(config.accounts.len() <= 1, "{case}");
         assert!(v1_copy(&paths.config_file).exists(), "{case}");
@@ -289,4 +291,81 @@ async fn nothing_to_move_writes_nothing() {
     move_hold_settings(&store);
     assert_eq!(std::fs::read_to_string(&paths.config_file).unwrap(), text);
     assert_eq!((store.snapshot().pause_on_metered, store.snapshot().on_battery), (None, None));
+}
+
+/// The top-level `client_id` of before goes to every account without one of its own, with
+/// no tenant, and leaves the file in one write; a second start changes nothing. The empty key
+/// every file of before holds goes too, as does konedrive's own client ID written out, and a
+/// key with no account to take it.
+#[tokio::test]
+async fn the_top_level_client_id_moves_to_the_accounts_once() {
+    const OWN: &str = "11111111-2222-3333-4444-555555555555";
+    let account = |id: &str, keys: &str| format!("[[accounts]]\nid = \"{id}\"\nlabel = \"L{id}\"\n{keys}");
+    let both = format!(
+        "{}{}",
+        account("3f9a1c0e5b7d", "tenant = \"organizations\"\n"),
+        account("8c21d07a44e1", &format!("client_id = \"{OWN}\"\ntenant = \"consumers\"\n"))
+    );
+    for (key, accounts, taken) in [
+        (format!("client_id = \"{CLIENT}\"\n"), both.as_str(), [CLIENT, OWN]),
+        ("client_id = \"\"\n".to_owned(), both.as_str(), ["", OWN]),
+        (format!("client_id = \"{}\"\n", crate::config::DEFAULT_CLIENT_ID.to_uppercase()), both.as_str(), ["", OWN]),
+        (format!("client_id = \"{CLIENT}\"\n"), "", ["", ""]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::in_dir(dir.path());
+        std::fs::write(&paths.config_file, format!("config_version = 2\n{key}{accounts}")).unwrap();
+        let store = open(&paths, None).await;
+        move_client_id(&store);
+        let config = store.snapshot();
+        assert_eq!(config.old_client_id, None, "{key}{accounts}");
+        let own: Vec<&str> = config.accounts.iter().map(|a| a.client_id.as_str()).collect();
+        assert_eq!(own, taken.iter().take(config.accounts.len()).copied().collect::<Vec<_>>(), "{key}{accounts}");
+        let tenants: Vec<&str> = config.accounts.iter().map(|a| a.tenant.as_str()).collect();
+        if !accounts.is_empty() {
+            let first_tenant = if taken[0].is_empty() { "organizations" } else { "" };
+            assert_eq!(tenants, [first_tenant, "consumers"], "{key}{accounts}: a moved key has no tenant");
+        }
+        let written = std::fs::read_to_string(&paths.config_file).unwrap();
+        assert!(!written.split("[[accounts]]").next().unwrap().contains("client_id"), "the top-level key is gone: {written}");
+        assert_eq!(store.last_error(), "");
+
+        let again = open(&paths, None).await;
+        move_client_id(&again);
+        assert_eq!(std::fs::read_to_string(&paths.config_file).unwrap(), written, "the second start changes nothing");
+    }
+}
+
+/// konedrive's own client ID in a version 1 file is konedrive's registration: the account
+/// carried over takes none.
+#[tokio::test]
+async fn a_version_1_file_with_konedrives_client_id_gives_the_account_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::in_dir(dir.path());
+    write_v1(&paths, &format!("client_id = \"{}\"\nsync_root = \"/home/ann/OneDrive\"\n", crate::config::DEFAULT_CLIENT_ID));
+    let store = open(&paths, None).await;
+    let [account] = store.snapshot().accounts.try_into().expect("one account");
+    assert_eq!((account.client_id.as_str(), account.tenant.as_str()), ("", ""));
+    let written = std::fs::read_to_string(&paths.config_file).unwrap();
+    assert!(!written.contains("client_id"), "{written}");
+}
+
+/// A file with no top-level `client_id` is not written, and an unreadable one is left to its
+/// own error.
+#[tokio::test]
+async fn no_client_id_to_move_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::in_dir(dir.path());
+    let text = "config_version = 2\n\n[[accounts]]\nid = \"3f9a1c0e5b7d\"\nlabel = \"Personal\"\n";
+    std::fs::write(&paths.config_file, text).unwrap();
+    move_client_id(&open(&paths, None).await);
+    assert_eq!(std::fs::read_to_string(&paths.config_file).unwrap(), text);
+
+    let unreadable = "config_version = 2\nclient_id = \"x\"\nthis is not [toml\n";
+    std::fs::write(&paths.config_file, unreadable).unwrap();
+    let store = open(&paths, None).await;
+    let parse_error = store.last_error();
+    move_client_id(&store);
+    assert_eq!(store.last_error(), parse_error);
+    assert_eq!(std::fs::read_to_string(&paths.config_file).unwrap(), unreadable);
 }

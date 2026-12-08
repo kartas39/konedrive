@@ -38,4 +38,6 @@ pub enum ConfigTrouble {
     /// The accounts' `pause_on_metered` and `on_battery` could not be moved to the one
     /// setting every account shares.
     HoldSettingsNotMoved { detail: String },
+    /// The top-level `client_id` could not be moved to the accounts.
+    ClientIdNotMoved { detail: String },
 }

@@ -16,7 +16,7 @@ use commands::account::account;
 #[cfg(feature = "dev-tools")]
 use commands::dev::dev;
 use commands::login::login;
-use commands::settings::{set_client_id, settings};
+use commands::settings::settings;
 use commands::status::status;
 use commands::sync::sync;
 use commands::version::print_version;
@@ -81,10 +81,9 @@ async fn main() -> ExitCode {
 /// does something else. `KONEDRIVE_ACCOUNT`, a default for a whole shell, is ignored by them.
 fn takes_no_account(command: &Cmd) -> Option<&'static str> {
     match command {
-        Cmd::SetClientId { .. } => Some("the client ID is one for every account"),
         Cmd::Settings { .. } => Some("the settings are one for every account"),
         Cmd::Account { command: AccountCmd::List } => Some("`account list` shows every account"),
-        Cmd::Account { command: AccountCmd::Add } => Some("`account add` adds a new account"),
+        Cmd::Account { command: AccountCmd::Add { .. } } => Some("`account add` adds a new account"),
         #[cfg(feature = "dev-tools")]
         Cmd::Dev { command: cli::DevCmd::AddAccount { .. } } => Some("`dev add-account` adds a new account"),
         Cmd::Account { command: AccountCmd::Rename { .. } | AccountCmd::Remove { .. } } => {
@@ -111,7 +110,6 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
     let option = cli.account.as_deref();
     match command {
         Cmd::Account { command } => account(&daemon, option, command).await,
-        Cmd::SetClientId { id } => set_client_id(&daemon, &id).await,
         Cmd::Settings { command } => settings(&daemon, command).await,
         Cmd::Login => login(&daemon, option).await,
         Cmd::Logout => {

@@ -59,6 +59,7 @@ a property cannot be read one way and announced another:
 | Member | Meaning |
 |---|---|
 | `Id` (`s`), `Label` (`s`) | the account's id, the last element of its object path, and its name ([accounts.md](accounts.md) §2) |
+| `ClientId` (`s`), `Tenant` (`s`) | the app registration the account signs in with ([accounts.md](accounts.md) §8.1): its own client ID, empty for konedrive's; the tenant as stored, empty for `common`. Only `SetAppRegistration` changes them |
 | `Mode` (`s`) | the access mode the account runs in, `read-only` or `read-write` ([accounts.md](accounts.md) §10) |
 | `State` (`s`) | `signed-out`, `signing-in` or `signed-in` |
 | `LastError` (`s`) | the reason for the last failure, a sign-in refused as another account's included; with none, why an account `config.toml` says is read-write runs read-only, or that Microsoft answered a read-only request with a token that can write (F66); empty otherwise |
@@ -69,6 +70,7 @@ a property cannot be read one way and announced another:
 | `CancelSignIn()`, `SignOut()`, `RefreshInfo()` | as named; `SignOut` deletes the refresh token and the cached profile and quota |
 | `SetLabel(s)` | renames the account; `InvalidArgs` for a label the rules refuse, with the rule |
 | `SetMode(s mode, b force) → s sign_in_url` | switches the access mode ([accounts.md](accounts.md) §10); the URL of the sign-in a switch to read-write needs, empty when none. Refused `NotSignedIn` (to read-write), `InvalidArgs` for another mode, `Failed` when it cannot be done now. A switch to read-write ends in `Mode` turning `read-write`, or in `LastError` saying why not; cancelled, in neither |
+| `SetAppRegistration(s client_id, s tenant) → s sign_in_url` | changes the account's app registration ([accounts.md](accounts.md) §8.1), two empty strings for konedrive's own: the URL of a sign-in with it, empty for the registration the account has already. Refused `InvalidArgs` with `SignIn`'s messages, the bus's `Failed` when it cannot be done now. It ends in `ClientId` and `Tenant` turning the new ones, or in `LastError` saying why not; cancelled, in neither |
 
 No token is ever exposed through `Account`.
 
@@ -200,13 +202,11 @@ folder, and `NotUp`, with why, for a folder that is not up or whose sync has not
 | Member | Meaning |
 |---|---|
 | `List` (`ao`) | every account's object, in account order |
-| `ClientId` (`s`) | the application every account signs in with ([accounts.md](accounts.md) §8.1) |
 | `LastError` (`s`) | trouble that belongs to no account: `config.toml` cannot be read or was written by a newer version, a migration step failed, an account could not be loaded |
 | `Version`, `Commit` (`s`) | the daemon's build; never change while it runs (§4, the version line) |
 | `PauseOnMetered` (`b`), `OnBattery` (`s`) | the automatic hold's settings, one pair for every account ([writes.md](writes.md) §6.3) |
-| `SignIn() → (u sign_in, s url)`, `CancelSignIn(u) → b`, `SignInFinished(u, s, s, o)` (signal) | adding an account by signing in ([accounts.md](accounts.md) §8.2) |
+| `SignIn(s client_id, s tenant) → (u sign_in, s url)`, `CancelSignIn(u) → b`, `SignInFinished(u, s, s, o)` (signal) | adding an account by signing in with an app registration, two empty strings for konedrive's own ([accounts.md](accounts.md) §8.2) |
 | `Remove(o account)` | removing an account ([accounts.md](accounts.md) §8.3) |
-| `SetClientId(s)` | overrides the built-in client id; `InvalidArgs` for a malformed one, the bus's `Failed` while any account is signing in or signed in |
 | `SetPauseOnMetered(b)`, `SetOnBattery(s)` | change the hold's settings for every account at once, written to `config.toml`; each ends every account's `SyncAnyway`. `InvalidArgs` for an `on_battery` choice other than `sync`, `power-saver` or `pause` |
 
 The same object is an `org.freedesktop.DBus.ObjectManager` ([accounts.md](accounts.md) §5).
@@ -220,7 +220,7 @@ The calls on one file or on chosen paths, each routed by path to the account who
 |---|---|
 | `Hydrate(s path)` | downloads one file now ([mount.md](mount.md) §5) |
 | `Dehydrate(s path)` | frees up one file ([mount.md](mount.md) §6): `NotUploaded` for one with an unsent change, `NotAllowed` for one a pin holds for, `NotHydrated` for one that is being downloaded, `InUse` for one that could not be freed after all; one that is not on disk is answered at once, as freed |
-| `ItemState(s path) → s` | `online-only`, `hydrating`, `hydrated`, or `not-managed` (a directory, a file of the user's own, a path in no folder): the folder's `user.konedrive.state`, read by name through the mount, never by opening the file |
+| `ItemState(s path) → s` | `online-only`, `hydrating`, `hydrated`, or `not-managed` (a file or a folder OneDrive has not yet, a path in no folder): the folder's `user.konedrive.state`, read by name through the mount, never by opening the file; a folder's says what is below it (§11.1) |
 | `Pin(as) → u`, `Unpin(as) → u`, `FreeUp(as) → (u files, t bytes, u skipped_pinned)` | "Always keep on this device", unpinning, and "Free up space" for chosen paths ([pinning.md](pinning.md) §4, §4.1) |
 | `WebUrl(s path) → s url` | "Open in OneDrive": the address of the item's page in OneDrive's web interface, asked of Graph each time; an account's folder itself answers the drive's root. `NotUploaded` for an item OneDrive does not have yet, `NotSignedIn`, `Unreachable` when OneDrive does not answer, `NotManaged` for a file of the user's own, `Failed` otherwise. The caller opens the address (F295) |
 | `Menu(as) → a{sv}` | what a file manager's context menu may offer for a selection ([pinning.md](pinning.md) §4.2): the keys `paths`, `always-keep` (`hidden`, `off`, `on`), `free-up` (`hidden`, `enabled`, `disabled`), `free-up-why` (`not-uploaded`), `open-online` (`hidden`, `enabled`, `disabled`) and `open-online-path` |
@@ -242,11 +242,11 @@ item OneDrive does not have yet), `Unreachable`, `NoConflict`, `NoAccount`, `Wri
 `ModeNotGranted` (the token export, §2.11), and `Failed` for everything without a name of its own
 (an I/O failure, an account held back at load, a `Hydrate` during OneDrive's `Retry-After`).
 
-An argument that will not do — a label, a client id, a mode, an `on_battery` choice, an ignore
-pattern — is refused with the bus's own `InvalidArgs`. `Accounts` refuses with the bus's `Failed`
-(`org.freedesktop.DBus.Error.Failed`) a call that is not possible now: a client id changed while
-an account is signed in, anything while `config.toml` cannot be read. `Account`'s `BeginSignIn`,
-`SignOut` and `SetLabel` refuse with the bus's `Failed` too; `SetMode`'s `Failed` is
+An argument that will not do — a label, a client ID, a tenant, a mode, an `on_battery` choice, an
+ignore pattern — is refused with the bus's own `InvalidArgs`. `Accounts` refuses with the bus's
+`Failed` (`org.freedesktop.DBus.Error.Failed`) a call that is not possible now: anything while
+`config.toml` cannot be read. `Account`'s `BeginSignIn`, `SignOut`, `SetLabel` and
+`SetAppRegistration` refuse with the bus's `Failed` too; `SetMode`'s `Failed` is
 `org.konedrive.Error.Failed`. The mapping is one file, `crates/konedrived/src/dbus/fault.rs`.
 
 ### 2.11 A development build
@@ -303,22 +303,22 @@ label and email in any case. A name that fits no account, or several, or several
 named, stops the command with exit status 2 and lists them; with no account at all it stops with
 status 1 and says how to add one. A name that fits two accounts — one's label is another's email,
 or a hand-edited `config.toml` — is refused, never taken as the first. The commands that take a
-path, and `account list`, `account add`, `account rename`, `account remove`, `set-client-id`,
-`settings` and `sync anyway --all`, refuse `--account` with status 2 and ignore
+path, and `account list`, `account add`, `account rename`, `account remove`, `settings` and
+`sync anyway --all`, refuse `--account` with status 2 and ignore
 `KONEDRIVE_ACCOUNT`. With several accounts each success line starts with the account's label.
 
 | Command | Account | Calls |
 |---|---|---|
 | `--version` | — | the command's own build, then `Accounts.Version` and `Commit` |
-| `account list` | — | every account's id, label, email, sign-in state, mode, and folder with its `Folder.State` |
-| `account add` | — | `Accounts.SignIn`; waits for its `SignInFinished`, six minutes at most. Ctrl-C and the limit call `CancelSignIn`: on `true` it says "cancelled" or "timed out", on `false` it waits for the outcome, so it never says "cancelled" for an account that is then added. A daemon that leaves the bus ends the wait |
+| `account list` | — | every account's id, label, email, sign-in state, mode, app registration (`KOneDrive's own` or `your own`), and folder with its `Folder.State` |
+| `account add [--client-id <id> [--tenant <tenant>]]` | — | `Accounts.SignIn`, with the user's own app registration when given; waits for its `SignInFinished`, six minutes at most. Ctrl-C and the limit call `CancelSignIn`: on `true` it says "cancelled" or "timed out", on `false` it waits for the outcome, so it never says "cancelled" for an account that is then added. A daemon that leaves the bus ends the wait |
 | `account rename <account> <label>` | — | `Account.SetLabel` |
 | `account remove <account> [--yes]` | — | `UploadQueue.UnsentCount`, and with any unsent change asks first; then `Accounts.Remove`, and says what was deleted and what was kept |
 | `account mode [read-only\|read-write] [--force]` | chosen | shows the mode, or `Account.SetMode`: read-write opens the browser and waits, six minutes at most, until `Mode` is `read-write` or `LastError` says why not |
-| `set-client-id <id>` | — | `Accounts.SetClientId` |
+| `account app-registration [--client-id <id> [--tenant <tenant>] \| --konedrive]` | chosen | shows the app registration, or `Account.SetAppRegistration`: opens the browser and waits, six minutes at most, until `ClientId` and `Tenant` are the new ones or `LastError` says why not |
 | `settings on-metered [pause\|sync]`, `settings on-battery [sync\|power-saver\|pause]` | — | shows or changes the hold's settings |
 | `login`, `logout` | chosen | `Account.BeginSignIn` and waits; `Account.SignOut`. With no account at all `login` is refused and names `account add` |
-| `status` | chosen, or all | the sign-in state, the mode, and an `Overall:` line in words by its reason; every account under its label when several and none is named |
+| `status` | chosen, or all | the sign-in state, the mode, an `Overall:` line in words by its reason, and an account's own app registration; every account under its label when several and none is named |
 | `sync register <path>` | chosen | `Folder.Register` |
 | `sync forget [--yes]` | chosen | `UploadQueue.UnsentCount`, and with any unsent change asks first; then `Folder.Unregister` |
 | `sync status` | chosen, or all | the folder, its `Overall:` line, its state and counts, live changes, the mode, what waits each way, the pause or the hold, the space on disk, pins, conflicts, the last start-up check (`Local scan:`), and OneDrive's wait with the first file refused |
@@ -351,7 +351,7 @@ which is the whole app's. With no account at all the window is one page, "Add yo
 |---|---|
 | **Status** | in its header "Sync Now", "Pause" (2, 8 or 24 hours, or until resumed) or "Resume", and "Open Folder" with the folder's path in its tooltip. The state: the headline and the line under it by `Overall`, the mode ("Read-only", or "Read-only for now" while the folder of a read-write account is not writable), the trouble, the last start-up check, "Sign In Again" or "Sync Anyway" when they apply, and one line of what Issues lists, which opens it. The space: one bar as long as the OneDrive's storage (`QuotaTotal`), bright for what is on this device (`LocalBytes`), pale for the rest of what is used in OneDrive (`QuotaUsed`), with "N items always kept (size)" (`PinnedCount`, `PinnedBytes`); "Free Up Space…", and "Unpin All…" while anything is pinned. Two cards, "Downloading" and "Uploading": the title with the speed beside it, the files moving with what is done, what is left with its size and time ("0 files left" too), and a chart of the last two minutes (KQuickCharts) that takes most of the card; under Downloading the thumbnails being downloaded, under Uploading what waits and why. The transfer pool once below them. Then "Files moving now", folded into one line of how many download and upload ("Nothing moving" with none), folded again whenever the window starts; opened, "Downloading now" and "Uploading now", each a card as tall with no file as with many: three rows with progress bars for the first files seen, as long as they move, and "and N more" under them; with none, "Nothing downloading now" or "Nothing uploading now". Folded or opened, what is below stays where it is as files start and end. **History**, folded until opened: the events the daemon keeps, newest first, with a search by name or folder. With no folder yet, the head says so, with "Choose Folder…"; a folder that stopped has only why, with "Try Again" and "Use Another Folder…" (below) |
 | **Issues** | one list in three sections, with a count badge while anything needs the user: **Can't Upload**, `NotUploadedSummary()` by what can be done about it, a reason one action fixes as one line with its button, and the files of a reason when it is opened (`NotUploadedFiles(reason, 20)`); **Kept Both Versions**, each conflict copy with "Show Both" and "Dismiss"; **Can't Be Shown in the Folder**, `Skipped()` and why, in the words `sync skipped` uses. The last two show their first 200 rows and count the rest |
-| **OneDrive Settings** | the name with "Rename…"; the Microsoft account's name and email; **Two-way sync** (below); the folder with "Use Another Folder…"; "Previews without downloading" (§8) and the free space to keep for pinned files, changed after "Edit", which turns into "Save"; the ignore list ("Never uploaded"); "Sign Out"; "Disconnect This OneDrive…". With no folder yet, only the account's part, "Sign Out" and "Disconnect This OneDrive…" |
+| **OneDrive Settings** | the name with "Rename…"; the Microsoft account's name and email; the app registration, with "Change…" (below); **Two-way sync** (below); the folder with "Use Another Folder…"; "Previews without downloading" (§8) and the free space to keep for pinned files, changed after "Edit", which turns into "Save"; the ignore list ("Never uploaded"); "Sign Out"; "Disconnect This OneDrive…". With no folder yet, only the account's part, "Sign Out" and "Disconnect This OneDrive…" |
 | **Settings** | "Start at login", "Show download and upload progress", "Show in Places", "Show a tray icon for each account", "Check for new versions once a day"; for every account, "Pause on metered connections" and "On battery"; "Quit KOneDrive" |
 
 The long lists are `ListView`s, which build only the rows in sight, with a fixed height.
@@ -360,7 +360,7 @@ Nothing on a page turns with the mouse wheel, so that scrolling a page changes n
 number's box takes input only after "Edit", and a choice's combo box does not take the wheel.
 
 **The switcher** shows the chosen account and opens a menu of every account, each with its state's
-icon (§5), then "Add Another OneDrive…". When another account than the chosen one is in `warning`, a sign on
+icon (§5), then "Add Another OneDrive…" and "Add OneDrive with Own Application…". When another account than the chosen one is in `warning`, a sign on
 the switcher says so. The choice is remembered (`CurrentAccount=<id>` in `konedriverc`). With more
 than one account each page's title names the account.
 
@@ -404,6 +404,22 @@ shows its Status and opens the dialog that picks its folder. A cancel shows noth
 account already there leads back to its Status; `already-added` names the account it is, a failure
 says the daemon's reason, with "Sign In…" to try again, and a daemon that leaves the bus ends the
 adding with a message that says so.
+
+**An own app registration** ([accounts.md](accounts.md) §8.1) is entered in one dialog,
+`AppRegistrationDialog`: the Application (client) ID and the Directory (tenant) ID, checked as they
+are typed by the daemon's rules (`AccountsModel::clientIdProblem`, `tenantProblem`). "Add OneDrive
+with Own Application…" in the switcher's menu, and "Sign In with Own Application…" under "Sign
+In…", open it for an add; its "Sign In…" goes on as "Add Another OneDrive…" does, and the wait says
+what to do if Microsoft shows an error instead of its sign-in. While an add waits, "Add OneDrive
+with Own Application…" shows that add's page instead of the dialog. What was typed stays while the
+window runs. "Change…" on OneDrive Settings opens it for the account, with what the account has, or
+with what its last change asked for until a change goes through; an empty client ID goes back to
+konedrive's own. The change is `Account.SetAppRegistration`: its sign-in opens as Sign In's does,
+the line under the registration says it waits, with the link to copy and "Cancel", and the line
+shows the new registration once `ClientId` and `Tenant` change; otherwise the page's error says why.
+A sign-out gives the change up. One sign-in of an account at a time: "Change…" is off while another
+is asked for or waits for its browser, and Two-way sync with its buttons while a change is asked
+for or waits.
 
 **The folder** is picked in a dialog, "Choose an Empty Folder for OneDrive", which nothing fills in:
 after a sign-in, by "Choose Folder…" on Status, and by "Use Another Folder…" of a folder that
@@ -630,20 +646,60 @@ Otherwise `user.konedrive.state` and the pin decide:
 | `hydrating` | either | White circular arrows in a solid blue circle |
 | `hydrated` | no | Green check in an outlined circle |
 | `hydrated` | yes | White check in a solid green circle |
-| a folder | yes | White check in a solid green circle |
-| a folder | no | none |
 | outside a folder, or a state the plugin does not know | — | none |
 
-All five emblems are SVGs bundled into the overlay plugin.
+A folder's two attributes say what is below it, at any depth, so that a folder that is not kept
+on this device shows it too. The mount answers them (`mount/item_lookup.rs`,
+`decide_directory_state` and `decide_directory_sync_mark`):
+
+- `user.konedrive.sync`: `blocked` when the folder or an item below it is blocked; else the
+  folder's own `uploading` or `pending`; else `pending` while an item below it is unsent;
+- `user.konedrive.state`: `hydrating` while a file below it is being downloaded; else
+  `online-only` while a file below it is not on disk; else `hydrated`. An empty folder, with no
+  file of OneDrive below it, keeps nothing on this device: `online-only`, but `hydrated` where a
+  pin holds for it, which keeps whatever comes. None for a folder OneDrive does not have yet;
+- `user.konedrive.pin`: `1` where a pin holds for the folder and everything below it, `partial`
+  where a pin holds for it and an item below it is excepted from the pin
+  ([pinning.md](pinning.md) §2.2).
+
+A folder's emblem answers two things of the folder itself: whether everything below it is on
+disk — a check — or not — a cloud —, and whether a pin holds for it — the green fill: whole, or
+half where something below is excepted from the pin. A folder that a whole pin holds for and that
+has a file below not on disk is being filled by the pin's downloads: the arrows.
+
+| A folder's state | Pin | Emblem |
+|---|---|---|
+| `hydrating` | any | White circular arrows in a solid blue circle |
+| `online-only` | none | Blue cloud |
+| `online-only` | `partial` | Blue cloud, its left half filled green |
+| `online-only` | `1` (its downloads are queued) | White circular arrows in a solid blue circle |
+| `hydrated` | none | Green check in an outlined circle |
+| `hydrated` | `partial` | Check in a circle filled green on its left half |
+| `hydrated` | `1` | White check in a solid green circle |
+| none | none | none |
+| none | `partial`, `1` | the check of `hydrated` |
+
+What a folder's attributes are answered from is read without a walk of what it holds: how many
+files, how many online-only files and how many unsent items are below each directory is kept on
+the directory's row of the store by triggers (`item_store/counts_below.rs`), an exception below it
+is found from the few exceptions up (`ItemReader::has_exception_below`), a download below it is the mount's
+count (`mount/directories_with_downloads.rs`), and a blocked item below it the plan's last answers
+(`PublishedPlan::is_blocked_below`). The folder of an account itself has no emblem: Dolphin asks
+the plugin about an item by its parent, which is in no folder.
+
+All seven emblems are SVGs bundled into the overlay plugin.
 
 "Pinned" is `user.konedrive.pin` on the item itself, read fresh at every call: the mount answers
 it on every item a pin holds for, and not on an item excepted from a directory's pin
-([pinning.md](pinning.md) §2.2), so nothing above the item is read. A file is inside a folder when a directory above it carries
+([pinning.md](pinning.md) §2.2), so nothing above or below the item is read. A file is inside a folder when a directory above it carries
 `user.konedrive.root`; ancestors are resolved with `lstat` and `readlink` per component, so a
 symbolic link out of the folder does not count as inside. The root answer is cached per directory
 while an inotify watch on that directory stays in place, for the 256 most recently shown
 directories. `IN_ATTRIB` on a watched directory reports a change of a child's attributes, which the
-mount's announcements make ([mount.md](mount.md) §9), so the emblems update live. Emblems need no
+mount's announcements make ([mount.md](mount.md) §9), so the emblems update live; a folder's is
+announced when what is below it turns: a count to or from 0, the first download below it begun or
+the last ended, an item below it blocked or no longer, a pin or an exception set or taken off below
+it. Emblems need no
 call to the daemon. With the daemon stopped the folder is the backing directory, whose downloaded
 copies carry the marks the mount's steps leave on them ([mount.md](mount.md) §3.5): they show as
 downloaded, and the user's own files show none.

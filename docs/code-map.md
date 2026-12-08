@@ -123,13 +123,17 @@ The directories below are in layer order: a directory uses only the directories 
 - `mod.rs` — what the module gives the rest of the daemon. `[tests]`
 - `paths.rs` — where the daemon's files are, and each account's.
 - `ids.rs` — `AccountId`, and how `config.toml` holds a `DriveId` (the store's type).
-- `model.rs` — what `config.toml` holds (version 2), and the rules of labels, client ids and
+- `model.rs` — what `config.toml` holds (version 2), and the rules of labels, client IDs and
   held accounts.
+- `app_registration.rs` — `AppRegistration`, the app registration in Microsoft Entra an account
+  signs in with, and `Tenant`, the directory of its sign-in address; what `SignIn` and
+  `SetAppRegistration` take. `[tests]`
 - `store.rs` — `ConfigStore`, the one owner of the file.
 - `config_trouble.rs` — `AccountHold`, why an account is held back, and `ConfigTrouble`, what
   `Accounts.LastError` says: cases with their data.
 - `atomic.rs` — one file replaced in one step.
-- `migrate.rs` — version 1 of `config.toml` and its migration to version 2. `[tests]`
+- `migrate.rs` — version 1 of `config.toml` and its migration to version 2; the top-level
+  `client_id` of before moved to the accounts. `[tests]`
 
 ### `crates/konedrived/src/account/`
 
@@ -138,15 +142,21 @@ One account: its sign-in, mode, state, quota, cached profile, stored secret.
 - `mod.rs` — `AccountService`: the sign-in state machine of one Microsoft account; the order of
   its locks.
 - `sign_in.rs` — starting, finishing and cancelling a sign-in; sign-out; the account's drive.
+  `[tests]`
 - `attempt.rs` — one browser sign-in, up to "these tokens, this drive, this email": an
   account's own, and a new account's.
 - `mode.rs` — `Account.SetMode`: the switch between read-only and read-write; the wish for
   read-only that waits until everything is sent, is forced or is taken back. `[tests]`
+- `app_registration_change.rs` — `Account.SetAppRegistration`: a sign-in with another app
+  registration, taken only once it reached the account's own drive. `config.toml` is written
+  first, then the wallet; a wallet that refuses has `config.toml` written back, a write that can
+  fail too (`accounts.md` §8.1). `[tests]`
 - `state.rs` — the observable account state (`AccountSnapshot`), with the wish for read-only
   and the mode's note in `LastError` (`ModeNote`, also why the account may not write). `[tests]`
 - `account_trouble.rs` — what went wrong for an account, as cases with their data: a sign-in
   in the browser (`SignInFailure`), a sign-in refused (`Refused`), a switch to read-write
-  (`ReadWriteFailure`), and what `LastError` says (`AccountTrouble`).
+  (`ReadWriteFailure`), a change of app registration (`AppRegistrationFailure`), and what
+  `LastError` says (`AccountTrouble`).
 - `quota.rs` — the quota of the account's drive, one copy whoever reads it. `[tests]`
 - `cache.rs` — the cached profile and quota (`account.json`), shown offline. `[tests]`
 - `secret.rs` — the refresh token's storage in the Secret Service, an item per account.
@@ -366,6 +376,8 @@ A file that is not on disk:
   item and the content. `[tests]`
 - `item_download_landing.rs` — the landing: the last step of every download, the file given
   its name and then the row saying on disk. `[tests]`
+- `directories_with_downloads.rs` — `DirectoriesWithDownloads`: which directories have a file
+  being downloaded below them, for a folder's state. `[tests]`
 - `item_free_up.rs` — free up space: the row first, then the downloaded copy goes. `[tests]`
 
 Who else asks, and the mount's end:
@@ -586,11 +598,13 @@ The D-Bus interfaces: thin zbus wrappers, one file each, named like the XML in `
 Integration tests: the daemon over a private bus, Microsoft as wiremock.
 
 - `common/mod.rs` — what they share: the fake Microsoft, the started daemon.
-- `account_flow.rs` — the sign-in, from the client id to signed in.
+- `account_flow.rs` — an account's sign-in, from its app registration to signed in.
 - `sign_in.rs` — `Accounts.SignIn`: nothing made before it succeeds, its outcomes, its label.
 - `accounts.rs` — several accounts.
 - `dbus_api.rs` — `org.konedrive.Account`, and the introspection against the XML.
 - `mode.rs` — the account's mode.
+- `app_registration.rs` — `Account.SetAppRegistration`; accounts on different registrations side
+  by side; the top-level `client_id` of before moved at start.
 
 ## `crates/konedrivectl`: the command line
 
@@ -608,7 +622,8 @@ what is decided and what is said, with nothing read from the daemon.
 - `cli.rs` — the commands as `clap` describes them; `sync` is `status`, `FolderCmd` and `PathCmd`.
 - `daemon.rs` — the daemon on the bus, the account a command chose, and every account's folder.
 - `read.rs` — what is read of the daemon into the types `text/` prints.
-- `wait.rs` — the waits for a sign-in to end.
+- `wait.rs` — the waits for a sign-in to end: `login`'s, `account mode read-write`'s and `account
+  app-registration`'s.
 - `lib.rs` — the library: its modules by name, the environment variables, whether a browser opens. `[tests]`
 - `choice.rs` — the choice of an account. `[tests]`
 - `secret_file.rs` — a secret written to a file, atomically and privately. `[tests]`
@@ -616,8 +631,9 @@ what is decided and what is said, with nothing read from the daemon.
 ### `crates/konedrivectl/src/commands/`
 
 - `mod.rs` — the list of the command groups.
-- `account.rs` — `account`: list, remove, rename, mode.
-- `add.rs` — `account add`: a new account, by signing in.
+- `account.rs` — `account`: list, remove, rename, mode, app-registration.
+- `add.rs` — `account add`: a new account, by signing in, with an app registration of the user's
+  own or not.
 - `login.rs` — `login`: an account there already signs in again.
 - `browser.rs` — opening the sign-in page.
 - `status.rs` — `status`.
@@ -635,7 +651,8 @@ what is decided and what is said, with nothing read from the daemon.
 What is printed, by topic. Pure: each function is given what was read and returns the text.
 
 - `mod.rs` — the list of the topics.
-- `status.rs` — `status` and `sync status`: what was read, and its lines. `[tests]`
+- `status.rs` — `status` and `sync status`: what was read, and its lines; an account's own app
+  registration. `[tests]`
 - `folder.rs` — what the commands on a folder say when they are done; the warning of unsent
   changes before a Forget; `sync activity`. `[tests]`
 - `settings.rs` — `settings`.
@@ -656,9 +673,11 @@ What is printed, by topic. Pure: each function is given what was read and return
 Integration tests: the compiled binary against a daemon on a private bus.
 
 - `common/mod.rs` — what they share: the daemon, started as `konedrived` starts it.
-- `accounts_cli.rs` — several accounts.
+- `accounts_cli.rs` — several accounts; an account added with its own app registration, and its
+  change.
 - `login.rs` — `login` when the sign-in is cancelled elsewhere.
-- `status.rs` — `status`.
+- `status.rs` — `status`, and an own app registration in `status`, `account list` and `account
+  app-registration`.
 - `mode_cli.rs` — `account mode`, and the token export's `--read-write`.
 - `version_cli.rs` — `--version`.
 - `sync_cli/main.rs` — the test binary `sync_cli`: its harness.
@@ -755,6 +774,9 @@ The rows:
   its presence on disk with a change, the content before a write. `[tests]`
 - `item_store/content_presence.rs` — whether a file's whole content is on disk, as its row
   says it. `[tests]`
+- `item_store/counts_below.rs` — how many files, online-only files and unsent items each
+  directory has below it, kept by triggers, and who is told when a count turns to or from 0.
+  `[tests]`
 - `item_store/local_and_synced_version.rs` — an item of OneDrive the folder ceases to show
   without it being removed here. `[tests]`
 - `item_store/onedrive_versions.rs` — what a listing says of an item, written into its row:
@@ -962,15 +984,16 @@ Each has its file in `crates/konedrived/src/dbus/`.
   newer one is out) and names a daemon of another build.
 - `qmlregistration.h` — what the QML finds in `org.konedrive.app`.
 - `daemoncontroller.h`, `daemoncontroller.cpp` — the manager object, `org.konedrive.Accounts`.
-- `accountsmodel.h`, `accountsmodel.cpp` — the accounts, each with its controllers; Sign In and
-  its link.
+- `accountsmodel.h`, `accountsmodel.cpp` — the accounts, each with its controllers; Sign In, with
+  an app registration of the user's own or not, and its link.
 - `currentaccount.h`, `currentaccount.cpp` — the account the window shows.
 - `folderchoice.h`, `folderchoice.cpp` — what a folder picked for an account is, as its folder
   (`checkFolder`), and `FolderChoice`: a free one registered, a folder that stopped forgotten
   first; why one that is not free is refused.
 - `foldertext.h` — a folder's path as the window writes it, from `~`.
 - `timetext.h` — a moment as the window writes it: the time of day today, else the date too.
-- `accountcontroller.h`, `accountcontroller.cpp` — one account's `org.konedrive.Account`.
+- `accountcontroller.h`, `accountcontroller.cpp` — one account's `org.konedrive.Account`, with
+  the switch of its mode and the change of its app registration.
 - `synccontroller.h`, `synccontroller.cpp` — one account's folder, for QML, with the speeds and
   transfers of the last two minutes for the charts.
 - `synctypes.h` — the structured types of the folder's interfaces.
@@ -1012,9 +1035,11 @@ Each has its file in `crates/konedrived/src/dbus/`.
 
 ### `app/qml/`
 
-- `AccountSwitcher.qml` — the top of the sidebar: the OneDrive the pages show.
-- `SignInPage.qml` — adding a OneDrive: Sign In for the first one, the wait for Microsoft's sign-in
-  in the browser, its link, Cancel.
+- `AccountSwitcher.qml` — the top of the sidebar: the OneDrive the pages show, and adding one.
+- `SignInPage.qml` — adding a OneDrive: Sign In for the first one, with an app registration of
+  the user's own or not, the wait for Microsoft's sign-in in the browser, its link, Cancel.
+- `AppRegistrationDialog.qml` — an app registration of the user's own, entered for adding a
+  OneDrive or for changing one's.
 - `StatusPage.qml` — the start page: Sync Now, Pause and Open Folder; what the folder is doing or
   what stops it, with the one thing to do, and a line of what Issues lists; the space, with Free Up
   Space and Unpin All; each way's card, the pool and the files moving now; History, folded, with
@@ -1035,8 +1060,8 @@ Each has its file in `crates/konedrived/src/dbus/`.
 - `FormCardRow.qml` — a row of that list, on a card-coloured band.
 - `IssuesPage.qml` — what needs the user, in one list: the changes that can't upload, the files
   whose both versions were kept, what can't be shown in the folder.
-- `OneDriveSettingsPage.qml` — one OneDrive's settings: its account, two-way sync, folder,
-  previews and the free space its downloads leave.
+- `OneDriveSettingsPage.qml` — one OneDrive's settings: its account and app registration, two-way
+  sync, folder, previews and the free space its downloads leave.
 - `SettingsPage.qml` — the whole app's settings, and Quit.
 - `ServiceCard.qml` — the KOneDrive service is not running: start it, or read its log.
 
@@ -1094,6 +1119,10 @@ Each has its file in `crates/konedrived/src/dbus/`.
 - `online-only.svg` — a blue cloud for a file available from OneDrive.
 - `locally-available.svg` — a green check in an outlined circle for a downloaded file.
 - `kept-on-device.svg` — a white check in a solid green circle for a pinned file or folder.
+- `partly-kept.svg` — a check in a circle filled green on its left half, for a folder pinned with
+  an exception below it, all on disk.
+- `partly-kept-online-only.svg` — a blue cloud filled green on its left half, for a folder pinned
+  with an exception below it, not all on disk.
 - `syncing.svg` — white circular arrows in a solid blue circle for an item waiting to sync or transferring.
 - `upload-blocked.svg` — a white × in a solid red circle for an item whose upload is blocked.
 

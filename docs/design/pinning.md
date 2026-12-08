@@ -59,9 +59,13 @@ made here and not yet sent has no binding, and is refused (`NotManaged`).
 
 The mount answers the extended attribute `user.konedrive.pin` with `1` on every item a pin holds
 for, its own or a directory's above, and has no such attribute on anything else
-(`mount/item_lookup.rs`, `decide_xattr_value`). Nothing is written on disk. A change of a pin is
-announced to whoever watches the folder (`ItemAnnouncement::MarksChanged`), so that a file
-manager reads the emblem again ([mount.md](mount.md) §9).
+(`mount/item_lookup.rs`, `decide_xattr_value`). On a directory a pin holds for, with an item below
+it that has an exception, it answers `partial` instead: the pin holds with a gap, which the
+directory's emblem shows ([desktop.md](desktop.md) §11.1). The exceptions below are found from
+the exceptions up, which are few (`ItemReader::has_exception_below`). Nothing is written on disk.
+A change of a pin is announced to whoever watches the folder (`ItemAnnouncement::MarksChanged`),
+on the item and on each directory above it, so that a file manager reads the emblems again
+([mount.md](mount.md) §9).
 
 ## 3. What a pin downloads
 
@@ -215,21 +219,22 @@ A refused `dehydrate` of a pinned file names the path and says to unpin it first
 
 ## 6. The Dolphin plugin
 
-**Emblems** (`dolphin/src/filestate.cpp`): the plugin reads the item's state and pin attributes,
-and the pin attribute of the directories above it up to the folder's root, with `lgetxattr`, and
-never opens a file.
+**Emblems** (`dolphin/src/filestate.cpp`): the plugin reads the item's own state, upload and pin
+attributes with `lgetxattr`, and never opens a file.
 
 | State | Emblem |
 |---|---|
-| not on disk, not pinned | the cloud |
-| not on disk, pinned | the syncing emblem: it is to be downloaded |
-| downloaded, not pinned | an outline check |
-| downloaded and pinned | a filled check |
-| a directory a pin holds for | a filled check |
-| a directory, not pinned | none |
+| a file not on disk, not pinned | the cloud |
+| a file not on disk, pinned | the syncing emblem: it is to be downloaded |
+| a file downloaded, not pinned | an outline check |
+| a file downloaded and pinned | a filled check |
+| a directory, not pinned | by what is below it: the cloud while a file below is not on disk or there is no file below, an outline check when every file below is on disk |
+| a directory a pin holds for whole | the syncing emblem while a file below is not on disk, which the pin downloads; a filled check when every file below is on disk |
+| a directory a pin holds for with an exception below it | the cloud filled green on its left half while a file below is not on disk; a check in a circle half filled green when every file below is on disk |
 
-A file being downloaded shows the syncing emblem. A change waiting to be uploaded, or one that
-cannot be, comes before all of these, for a file and a directory ([writes.md](writes.md) §7).
+A file being downloaded shows the syncing emblem, and so does every directory above it. A change
+waiting to be uploaded, or one that cannot be, comes before all of these, for a file and for every
+directory above it ([writes.md](writes.md) §7, [desktop.md](desktop.md) §11.1).
 
 **The menu** (`dolphin/src/actionplugin.cpp`) reads nothing of a pin itself: it asks the daemon
 once per menu (`Files.Menu`), shows the entries disabled until the answer comes, and drops them

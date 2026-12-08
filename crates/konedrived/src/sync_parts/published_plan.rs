@@ -2,7 +2,8 @@
 //! mount read of the plan without asking the task.
 //!
 //! **State owned:** the last plan's answer per item, with how many unsent items that plan
-//! answered will not be sent by themselves, and nothing else: which steps run is
+//! answered will not be sent by themselves, and the directories with an item below them
+//! that is shown as blocked by those answers, and nothing else: which steps run is
 //! `RunningSteps`', what holds all sending is `SendingHolds`'. Written by the plan's task
 //! alone ([`PublishedPlan::publish`]); read by the queue's answers
 //! (`upload_queue`) and by the mount's `user.konedrive.sync`. It is here,
@@ -16,8 +17,9 @@
 // test: what_was_published_is_read_back_per_item
 // test: a_new_plan_replaces_the_answers_of_the_one_before
 // test: only_a_refusal_for_good_and_a_wait_for_the_user_that_needs_the_user_are_shown_blocked
+// test: the_directories_with_a_blocked_item_below_are_replaced_and_those_that_turned_are_answered
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use konedrive_tree::{ExclusionReason, Group, LocalItemId, PlanFault, Reason, WaitReason};
 
@@ -101,13 +103,17 @@ pub(crate) struct PublishedPlan {
     /// How many unsent items the last plan answered will not be sent by themselves
     /// (`plan_input::count_unsent_not_to_send`); 0 before the first plan.
     unsent_not_to_send_count: std::sync::atomic::AtomicU64,
+    /// The directories above an item the folder shows, unsent and shown as blocked by the
+    /// last answers ([`decide_is_shown_blocked`]): what a folder's sync mark says
+    /// `blocked` by.
+    blocked_below: std::sync::RwLock<BTreeSet<LocalItemId>>,
 }
 
 impl PublishedPlan {
     /// Nothing published: before the first plan. Made by the folder's start and given to
     /// the mount's setup and to the plan's task.
     pub fn new() -> Self {
-        PublishedPlan { answers: std::sync::RwLock::default(), unsent_not_to_send_count: std::sync::atomic::AtomicU64::new(0) }
+        PublishedPlan { answers: std::sync::RwLock::default(), unsent_not_to_send_count: std::sync::atomic::AtomicU64::new(0), blocked_below: std::sync::RwLock::default() }
     }
 
     /// The answers of the plan made now replace those of the one before. Called by the
@@ -139,6 +145,21 @@ impl PublishedPlan {
     /// Every answer, by item.
     pub(crate) fn list_answers(&self) -> BTreeMap<LocalItemId, ItemAnswer> {
         crate::panic::read(&self.answers).clone()
+    }
+
+    /// The directories with an item below them shown as blocked, as the plan's task found
+    /// them for the answers it published, replace those before; answers the directories
+    /// that were in one of the two and not in the other. Called by the plan's task after
+    /// each plan.
+    pub(crate) fn publish_blocked_below(&self, directories: BTreeSet<LocalItemId>) -> Vec<LocalItemId> {
+        let before = std::mem::replace(&mut *crate::panic::write(&self.blocked_below), directories.clone());
+        before.symmetric_difference(&directories).copied().collect()
+    }
+
+    /// Whether an item below `directory` is shown as blocked. Called by the mount for the
+    /// sync mark of a directory.
+    pub(crate) fn is_blocked_below(&self, directory: LocalItemId) -> bool {
+        crate::panic::read(&self.blocked_below).contains(&directory)
     }
 }
 

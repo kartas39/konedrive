@@ -310,7 +310,8 @@ private Q_SLOTS:
         // What the mount answers: a pin on the directory holds for every file below it but
         // the excepted one, which carries no mark of its own on disk here.
         auto answered = [sub, excepted](const QString &path) {
-            return hasPinMark(path) || (path.startsWith(sub + QLatin1Char('/')) && path != excepted && hasPinMark(sub));
+            const bool holds = readPin(path) != Pin::None || (path.startsWith(sub + QLatin1Char('/')) && path != excepted && readPin(sub) != Pin::None);
+            return holds ? Pin::Whole : Pin::None;
         };
         OverlayEngine engine(nullptr, OverlayEngine::DefaultDirectoryLimit, hasRootMark, answered);
         QCOMPARE(engine.overlays(url(a)), CheckOutline);

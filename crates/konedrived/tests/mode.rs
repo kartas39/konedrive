@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::*;
-use konedrive_dbus::accounts::{AccountProxy, AccountsProxy, TokenExportProxy};
+use konedrive_dbus::accounts::{AccountProxy, TokenExportProxy};
 use konedrive_dbus::error_name;
 use konedrive_dbus::testing::TestBus;
 use konedrived::account::state::{ModeNote, ReadOnlyWish, SignInState};
@@ -38,7 +38,7 @@ const READ_WRITE: &str = "Files.ReadWrite User.Read offline_access";
 async fn mock_read_write(server: &MockServer, wide: bool) {
     let code = |code: &str, body: serde_json::Value| {
         Mock::given(method("POST"))
-            .and(path("/token"))
+            .and(path(TOKEN_PATH))
             .and(body_string_contains("grant_type=authorization_code"))
             .and(body_string_contains(format!("code={code}")))
             .respond_with(ResponseTemplate::new(200).set_body_json(body))
@@ -73,7 +73,7 @@ async fn mock_read_write(server: &MockServer, wide: bool) {
     }
     let refresh = |scope: &str, body: serde_json::Value| {
         Mock::given(method("POST"))
-            .and(path("/token"))
+            .and(path(TOKEN_PATH))
             .and(body_string_contains("grant_type=refresh_token"))
             .and(body_string_contains(format!("scope={scope}+User.Read")))
             .respond_with(ResponseTemplate::new(200).set_body_json(body))
@@ -95,7 +95,7 @@ async fn refreshes(server: &MockServer) -> Vec<String> {
     let requests = server.received_requests().await.unwrap();
     requests
         .iter()
-        .filter(|r| r.url.path() == "/token")
+        .filter(|r| r.url.path() == TOKEN_PATH)
         .map(|r| String::from_utf8_lossy(&r.body).into_owned())
         .filter(|body| body.contains("grant_type=refresh_token"))
         .map(|body| url::form_urlencoded::parse(body.as_bytes()).find(|(k, _)| k == "scope").map(|(_, v)| v.into_owned()).unwrap_or_default())
@@ -156,8 +156,6 @@ async fn signed_in_with(allowed: &[&str], code: &str, wide: bool) -> Setup {
         })
         .unwrap();
     let client = bus.connect().await;
-    let manager = AccountsProxy::new(&client).await.unwrap();
-    manager.set_client_id(CLIENT_ID).await.unwrap();
     let path = daemon.manager.add("Test", &daemon.connection).await.unwrap().path.clone();
     let id = path.as_str().rsplit('/').next().unwrap().to_owned();
     let account = AccountProxy::builder(&client)
@@ -626,7 +624,7 @@ async fn a_read_write_account_runs_read_write_only_with_the_grant_for_its_own_dr
     for (granted, seen, listed, mode, error, asked) in cases {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
-            .and(path("/token"))
+            .and(path(TOKEN_PATH))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"access_token": "AT", "expires_in": 3600})))
             .mount(&server)
             .await;
@@ -641,7 +639,6 @@ async fn a_read_write_account_runs_read_write_only_with_the_grant_for_its_own_dr
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::in_dir(dir.path());
         let config = ConfigStore::open(&paths, async { false }).await;
-        config.set_client_id(CLIENT_ID).unwrap();
         let id = config.add_account("Test").unwrap().id;
         config.record_drive(&id, &DriveId::new("D1").unwrap()).unwrap();
         config

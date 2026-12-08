@@ -29,7 +29,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use super::item_memory::MismatchedItem;
 use super::memory_row::mismatched_item_from;
-use crate::item_store::{confirm_onedrive_version_of_item, find_item_bound_to, ConfirmedOneDriveVersion};
+use crate::item_store::{confirm_onedrive_version_of_item, find_item_bound_to, left_here, ConfirmedOneDriveVersion};
 use crate::model::{LocalItemId, OneDriveItemReference};
 use crate::TreeError;
 
@@ -68,8 +68,8 @@ pub(super) fn schema() -> String {
               WHERE local_item_id = NEW.local_item_id AND mismatched_item_id IS NOT NULL;
          END;",
         leave = leave_statement("NEW"),
-        new_left_here = is_left_here("NEW"),
-        old_left_here = is_left_here("OLD"),
+        new_left_here = left_here("NEW."),
+        old_left_here = left_here("OLD."),
     )
 }
 
@@ -78,13 +78,6 @@ pub(super) fn schema() -> String {
 /// is kept to be removed, unless the folder has it.
 pub(super) fn item_gone_statements() -> String {
     leave_statement("OLD")
-}
-
-/// SQL of a trigger on `items` for "the item of the row `row` (`OLD` or `NEW`) is left here":
-/// it has no binding, and its name or that of a directory above it is ignored
-/// (`item_store`'s `LEFT_HERE`, of a trigger's row).
-fn is_left_here(row: &str) -> String {
-    format!("({row}.onedrive_item_id IS NULL AND ({row}.is_name_ignored != 0 OR {row}.is_below_ignored_directory != 0))")
 }
 
 /// SQL of a trigger on `items`: the item an upload of the file of the row `row` (`OLD` or

@@ -37,8 +37,12 @@
 // test: a_directory_lists_neither_hidden_names_nor_what_the_folder_does_not_show_and_lists_ignored_names
 // test: the_folders_own_attributes_are_the_roots_alone
 // test: the_pin_attribute_is_the_rows_pin
+// test: the_pin_attribute_of_a_directory_says_an_exception_below_it
 // test: the_sync_mark_per_case
 // test: the_state_attribute_per_case
+// test: the_state_attribute_of_a_directory_per_case
+// test: the_sync_mark_of_a_directory_per_case
+// test: a_directory_is_answered_by_what_is_below_it
 // test: no_attribute_is_named_in_a_list_though_each_is_read_by_its_name
 
 use std::ffi::OsStr;
@@ -50,10 +54,11 @@ use std::time::UNIX_EPOCH;
 
 use fuser::{Errno, FileAttr};
 use konedrive_fs::placeholder::{State, XATTR_DRIVE, XATTR_ITEM_ID, XATTR_PIN, XATTR_ROOT, XATTR_STATE, XATTR_SYNC};
-use konedrive_tree::{ContentPresence, FileSyncState, Item, ItemKind, LocalItemId, TreeError};
+use konedrive_tree::{ContentPresence, CountsBelow, FileSyncState, Item, ItemKind, LocalItemId, TreeError};
 
 use super::access_mode_switch::AccessModeSwitch;
 use super::backing_directory::{BackingDirectory, EntryKind};
+use super::directories_with_downloads::DirectoriesWithDownloads;
 use super::item_attributes::{to_item_attributes, to_open_file_attributes, to_vanishing_attributes, BackingFileFacts, OpenFileFacts, SizeAndTimes};
 use super::item_handles::OpenItemFile;
 use super::place_changes::RowPathStat;
@@ -129,6 +134,9 @@ fn read_open_file_facts(file: &File) -> std::io::Result<OpenFileFacts> {
 pub(super) struct XattrFacts {
     /// A pin holds for it: its own, or that of a directory above it.
     pub(super) is_pinned: bool,
+    /// Of a directory a pin holds for: an item below it has an exception from the pin
+    /// (`ItemReader::has_exception_below`).
+    pub(super) has_exception_below: bool,
     /// It is left here: its name, or that of a directory above it, is ignored.
     pub(super) is_ignored: bool,
     /// Its whole content is being downloaded.
@@ -139,6 +147,14 @@ pub(super) struct XattrFacts {
     pub(super) answer: Option<ItemAnswer>,
     /// The step memory keeps a refusal for good of it as it is (`ItemMemory::refusal`).
     pub(super) has_refusal_for_good: bool,
+    /// Of a directory: what its row counts below it (`ItemReader::find_counts_below`).
+    pub(super) counts_below: CountsBelow,
+    /// Of a directory: a file below it is being downloaded
+    /// (`DirectoriesWithDownloads::is_downloading_below`).
+    pub(super) is_downloading_below: bool,
+    /// Of a directory: an item below it is shown as blocked
+    /// (`PublishedPlan::is_blocked_below`).
+    pub(super) is_blocked_below: bool,
 }
 
 /// The names of the attributes an item may have: each is read by its name, and `listxattr`
@@ -152,15 +168,22 @@ const FOLDER_XATTR_NAMES: [&str; 2] = [XATTR_ROOT, XATTR_DRIVE];
 /// attribute the item has not. Pure.
 ///
 /// - its OneDrive item id: an item with a binding has it;
-/// - its state: a file with a binding has it ([`decide_state_attribute`]);
-/// - its pin: `1` on what a pin holds for, absent on everything else;
-/// - its sync mark: [`decide_sync_mark`].
+/// - its state: a file with a binding has it ([`decide_state_attribute`]), and a
+///   directory with one, by what is below it ([`decide_directory_state`]);
+/// - its pin: on what a pin holds for, `partial` on a directory with an exception below it
+///   and `1` on everything else; absent where no pin holds;
+/// - its sync mark: [`decide_sync_mark`], and a directory's by what is below it too
+///   ([`decide_directory_sync_mark`]).
 pub(super) fn decide_xattr_value(name: &str, item: &Item, facts: &XattrFacts) -> Option<Vec<u8>> {
-    let value: &str = match name {
-        XATTR_ITEM_ID => item.onedrive_item.as_ref()?.item_id.as_str(),
-        XATTR_STATE => decide_state_attribute(item.file_sync_state(), facts.is_downloading)?.as_str(),
-        XATTR_PIN if facts.is_pinned => "1",
-        XATTR_SYNC => decide_sync_mark(item, facts.is_ignored, facts.has_running_step, facts.answer.as_ref(), facts.has_refusal_for_good)?.as_str(),
+    let own_sync_mark = || decide_sync_mark(item, facts.is_ignored, facts.has_running_step, facts.answer.as_ref(), facts.has_refusal_for_good);
+    let value: &str = match (name, item.kind) {
+        (XATTR_ITEM_ID, _) => item.onedrive_item.as_ref()?.item_id.as_str(),
+        (XATTR_STATE, ItemKind::File) => decide_state_attribute(item.file_sync_state(), facts.is_downloading)?.as_str(),
+        (XATTR_STATE, ItemKind::Directory) => decide_directory_state(item.onedrive_item.is_some(), facts.is_pinned, facts.is_downloading_below, facts.counts_below)?.as_str(),
+        (XATTR_PIN, ItemKind::Directory) if facts.is_pinned && facts.has_exception_below => "partial",
+        (XATTR_PIN, _) if facts.is_pinned => "1",
+        (XATTR_SYNC, ItemKind::File) => own_sync_mark()?.as_str(),
+        (XATTR_SYNC, ItemKind::Directory) => decide_directory_sync_mark(own_sync_mark(), facts.is_blocked_below, facts.counts_below.unsent_items)?.as_str(),
         _ => return None,
     };
     Some(value.as_bytes().to_vec())
@@ -179,6 +202,23 @@ pub(super) fn decide_state_attribute(sync_state: Option<FileSyncState>, is_downl
         _ if is_downloading => Some(State::Hydrating),
         FileSyncState::Synced | FileSyncState::ModifiedHere => Some(State::Hydrated),
         FileSyncState::RemoteOnly => Some(State::OnlineOnly),
+    }
+}
+
+/// What `user.konedrive.state` says of a directory the folder shows, by what is below it
+/// at any depth (`docs/design/desktop.md` §11.1): `None` for one with no binding, which
+/// OneDrive has not yet; `hydrating` while a file below it is being downloaded
+/// (`is_downloading_below`); else `online-only` while files below it are not on disk; else
+/// `hydrated`: every file below it is on disk. An empty one, with no file of OneDrive below
+/// it, keeps nothing on this device: `online-only`, but `hydrated` where a pin holds for it
+/// (`is_pinned`), which keeps on disk whatever comes. Pure.
+pub(super) fn decide_directory_state(is_bound: bool, is_pinned: bool, is_downloading_below: bool, below: CountsBelow) -> Option<State> {
+    match below {
+        _ if !is_bound => None,
+        _ if is_downloading_below => Some(State::Hydrating),
+        CountsBelow { online_only_files: 1.., .. } => Some(State::OnlineOnly),
+        CountsBelow { files: 0, .. } if !is_pinned => Some(State::OnlineOnly),
+        _ => Some(State::Hydrated),
     }
 }
 
@@ -202,6 +242,8 @@ pub(super) struct ItemLookup {
     place_changes: Arc<PlaceChanges>,
     item_handles: Arc<ItemHandles>,
     download_states: Arc<ItemDownloadStates>,
+    /// Which directories have a download below them: a directory's `hydrating`.
+    directories_with_downloads: Arc<DirectoriesWithDownloads>,
     access_mode_switch: Arc<AccessModeSwitch>,
     /// Which steps run: the sync mark's `uploading`.
     running_steps: Arc<RunningSteps>,
@@ -222,13 +264,14 @@ impl ItemLookup {
         place_changes: Arc<PlaceChanges>,
         item_handles: Arc<ItemHandles>,
         download_states: Arc<ItemDownloadStates>,
+        directories_with_downloads: Arc<DirectoriesWithDownloads>,
         access_mode_switch: Arc<AccessModeSwitch>,
         running_steps: Arc<RunningSteps>,
         published_plan: Arc<PublishedPlan>,
         backing_directory: Arc<BackingDirectory>,
         mount_started_at: i64,
     ) -> Self {
-        Self { read_connections, place_changes, item_handles, download_states, access_mode_switch, running_steps, published_plan, backing_directory, mount_started_at }
+        Self { read_connections, place_changes, item_handles, download_states, directories_with_downloads, access_mode_switch, running_steps, published_plan, backing_directory, mount_started_at }
     }
 
     /// The row of `node`, as the folder shows it or not. Calls `ItemReader::find_item` on
@@ -404,20 +447,27 @@ impl ItemLookup {
 
     /// The shown item `node` and what its attributes named `wanted` are decided from (all
     /// of them for `None`), the row's part in one read closure. What a name does not need
-    /// is not read: the pin for the pin alone, and whether the item is left here for the
+    /// is not read: the pin for the pin alone, whether the item is left here for the
     /// sync mark of an item that is unsent and has no binding (an item OneDrive has is
-    /// never left here).
+    /// never left here), and what is below a directory for its state and its sync mark.
     fn read_xattr_facts(&self, node: LocalItemId, wanted: Option<&str>) -> Result<(Item, XattrFacts), Errno> {
         let wants = |name: &str| wanted.is_none_or(|wanted| wanted == name);
-        let (row, is_pinned, is_ignored, has_refusal_for_good) = self
+        let (row, is_pinned, has_exception_below, is_ignored, has_refusal_for_good, counts_below) = self
             .read_connections
             .read(|reader| {
                 let row = to_node_row(reader.find_item(node)?);
-                let NodeRow::Shown(item) = &row else { return Ok((row, false, false, false)) };
-                let is_pinned = wants(XATTR_PIN) && reader.is_pinned(node)?;
+                let NodeRow::Shown(item) = &row else { return Ok((row, false, false, false, false, CountsBelow::default())) };
+                let is_directory = item.kind == ItemKind::Directory;
+                let counts_below = match is_directory && (wants(XATTR_STATE) || wants(XATTR_SYNC)) {
+                    true => reader.find_counts_below(node)?,
+                    false => CountsBelow::default(),
+                };
+                // An empty directory's state is read from its pin too.
+                let is_pinned = (wants(XATTR_PIN) || (is_directory && wants(XATTR_STATE) && counts_below.files == 0)) && reader.is_pinned(node)?;
+                let has_exception_below = is_directory && wants(XATTR_PIN) && is_pinned && reader.has_exception_below(node)?;
                 let is_ignored = wants(XATTR_SYNC) && item.unsent_since.is_some() && item.onedrive_item.is_none() && reader.is_ignored(node)?;
                 let has_refusal_for_good = wants(XATTR_SYNC) && item.unsent_since.is_some() && reader.find_item_memory(node)?.refusal.is_some();
-                Ok((row, is_pinned, is_ignored, has_refusal_for_good))
+                Ok((row, is_pinned, has_exception_below, is_ignored, has_refusal_for_good, counts_below))
             })
             .map_err(to_store_errno)?;
         let item = match row {
@@ -427,20 +477,26 @@ impl ItemLookup {
         let is_unsent = wants(XATTR_SYNC) && item.unsent_since.is_some();
         let facts = XattrFacts {
             is_pinned,
+            has_exception_below,
             is_ignored,
             is_downloading: wants(XATTR_STATE) && self.download_states.is_downloading(node),
             has_running_step: is_unsent && self.running_steps.has_running_step(node),
             answer: if is_unsent { self.published_plan.find_answer(node) } else { None },
             has_refusal_for_good,
+            counts_below,
+            is_downloading_below: item.kind == ItemKind::Directory && wants(XATTR_STATE) && self.directories_with_downloads.is_downloading_below(node),
+            is_blocked_below: item.kind == ItemKind::Directory && wants(XATTR_SYNC) && self.published_plan.is_blocked_below(node),
         };
         Ok((item, facts))
     }
 
     /// Getxattr: the value of the attribute `name` of `node`: the folder's own on the
     /// root; the binding's item id; the state, from `Item::file_sync_state` and
-    /// `ItemDownloadStates::is_downloading`; the pin, from `ItemReader::is_pinned`; the
-    /// sync mark, from [`decide_sync_mark`] with `RunningSteps::has_running_step` and
-    /// `PublishedPlan::find_answer`. `ENODATA` for an attribute the item has not.
+    /// `ItemDownloadStates::is_downloading`, and a directory's from what is below it; the
+    /// pin, from `ItemReader::is_pinned`, and a directory's from
+    /// `ItemReader::has_exception_below` too; the sync mark, from [`decide_sync_mark`] with
+    /// `RunningSteps::has_running_step` and `PublishedPlan::find_answer`, and a
+    /// directory's from what is below it too. `ENODATA` for an attribute the item has not.
     /// `ESTALE` for a node whose row is gone or shows nothing.
     pub(super) fn find_xattr(&self, node: LocalItemId, name: &OsStr) -> Result<Vec<u8>, Errno> {
         let name = name.to_str().ok_or(Errno::ENODATA)?;
@@ -497,7 +553,7 @@ impl SyncMark {
     }
 }
 
-/// The sync mark of `item`, a file or a directory the folder shows: `None` for an item
+/// The sync mark of `item`, a file or a directory the folder shows, by itself alone: `None` for an item
 /// that agrees (`unsent_since` is none) or is left here (`is_ignored`, or the plan's
 /// answer leaves it out by a rule); `Uploading` while a step runs for it; `Blocked` by
 /// the one rule the queue's word goes by too
@@ -524,6 +580,20 @@ pub(super) fn decide_sync_mark(item: &Item, is_ignored: bool, has_running_step: 
         // The one rule the queue's word goes by too.
         _ if decide_is_shown_blocked(answer, has_refusal_for_good) => Some(SyncMark::Blocked),
         Some(ItemAnswer::Planned(_) | ItemAnswer::Waiting(_) | ItemAnswer::Fault(_)) | None => Some(SyncMark::Pending),
+    }
+}
+
+/// The sync mark of a directory the folder shows, by its own (`own`, [`decide_sync_mark`])
+/// and by what is below it at any depth (`docs/design/desktop.md` §11.1): `Blocked` when
+/// it is blocked itself or an item below it is (`is_blocked_below`); else its own
+/// `Uploading` or `Pending`; else `Pending` while `unsent_items_below` items below it
+/// are unsent; else none. Pure.
+pub(super) fn decide_directory_sync_mark(own: Option<SyncMark>, is_blocked_below: bool, unsent_items_below: u64) -> Option<SyncMark> {
+    match (own, is_blocked_below, unsent_items_below) {
+        (Some(SyncMark::Blocked), _, _) | (_, true, _) => Some(SyncMark::Blocked),
+        (Some(own), false, _) => Some(own),
+        (None, false, 0) => None,
+        (None, false, _) => Some(SyncMark::Pending),
     }
 }
 

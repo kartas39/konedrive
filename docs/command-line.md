@@ -13,14 +13,16 @@ and `sync status` show every account when none is named.
 
 The commands that take a path (`sync hydrate`, `dehydrate`, `state`, `pin`, `unpin`, `free`,
 `menu`, `open`) find the account from the path. They, `account list`, `account add`,
-`account rename`, `account remove`, `set-client-id`, `settings` and `sync anyway --all` refuse
-`--account` and do not read `KONEDRIVE_ACCOUNT`.
+`account rename`, `account remove`, `settings` and `sync anyway --all` refuse `--account` and do
+not read `KONEDRIVE_ACCOUNT`.
 
 ## Accounts
 
 ```
 konedrivectl account add                        # sign in, in the browser; named by its email
-konedrivectl account list                       # id, label, email, sign-in state, mode, folder
+konedrivectl account add --client-id <id> [--tenant <tenant>]   # with your own app registration
+konedrivectl account list                       # id, label, email, sign-in state, mode, app registration, folder
+konedrivectl account app-registration --client-id <id> [--tenant <tenant>]   # change it; --konedrive: back to KOneDrive's own
 konedrivectl account rename bob@outlook.com Family
 konedrivectl account remove Family [--yes]      # says what it deleted and what it kept
 konedrivectl status                             # the sign-in state
@@ -29,7 +31,8 @@ konedrivectl login                              # sign in again
 ```
 
 - `status` prints, for an account: its label, the sign-in state, the state of the account as a
-  whole, the client ID, the mode, the Microsoft account's name and email, the storage used, and
+  whole, for an account added with its own app registration its client ID and tenant, the mode,
+  the Microsoft account's name and email, the storage used, and
   the last error when there is one. While a switch to read-only waits, the mode line reads
   `read-write, switching to read-only: 3 changes still to send`.
 - `account remove` forgets the account's folder, signs the account out and deletes its token, its
@@ -39,9 +42,10 @@ konedrivectl login                              # sign in again
   skips the question; without a terminal to ask on, the command fails and names `--yes`.
 - Over SSH or without a desktop: `KONEDRIVE_NO_BROWSER=1 konedrivectl account add` (or `login`)
   opens no browser and prints the address to open elsewhere.
-- KOneDrive signs in with its own application registration. To use your own Microsoft Entra
-  registration instead: `konedrivectl set-client-id <id>`. It is refused while any account is
-  signed in or signing in.
+- A OneDrive signs in with KOneDrive's own app registration. To add one with your own Microsoft
+  Entra registration: `konedrivectl account add --client-id <id> [--tenant <tenant>]`; it keeps it
+  until `konedrivectl account app-registration` changes it (user-guide.md, "Your own app
+  registration").
 
 ## The folder
 

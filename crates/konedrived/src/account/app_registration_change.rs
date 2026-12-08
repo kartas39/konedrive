@@ -1,0 +1,214 @@
+//! `Account.SetAppRegistration` (`docs/design/accounts.md` §8.1): the account signs in again
+//! with another app registration, and takes it only once that sign-in reached the account's
+//! own drive. Its folder, its files, its pins and what is not uploaded stay as they are.
+
+use super::*;
+
+/// What a change of registration is refused with, before any sign-in, for an account with no
+/// drive recorded whose drive cannot be learned now: the sign-in is taken only for the
+/// account's own drive, and there would be none to compare with.
+const DRIVE_NOT_KNOWN_FOR_CHANGE: &str = "This account's OneDrive drive is not known yet, so its app registration \
+     cannot be changed now; try again once konedrive has reached OneDrive";
+
+/// What the browser reads when a change of registration went through.
+const CHANGED: &str = "Signed in with the new app registration.";
+
+impl AccountService {
+    /// `Account.SetAppRegistration`: the account signs in with `client_id` at `tenant` from
+    /// now on — two empty strings for konedrive's own registration — once a sign-in with it
+    /// has reached the drive `config.toml` records for the account. Answers that sign-in's URL,
+    /// which the caller opens, as for `BeginSignIn`. For the registration the account has
+    /// already it answers an empty URL, and only gives up the sign-in waiting for its browser.
+    ///
+    /// Refused `InvalidAppRegistration` for arguments [`AppRegistration::parse`] refuses, and
+    /// `Failed` for an account being removed, when the listener cannot be bound, and when no
+    /// drive is recorded and none can be learned now. A refused call changes nothing.
+    ///
+    /// The sign-in asks for the scope of the account's mode, pinned to its email when that is
+    /// read-write, as `BeginSignIn`'s does. While it waits the account is as it was: a
+    /// signed-in account goes on with its registration, a signed-out one stays signed out. It
+    /// gives up a sign-in still waiting for its browser, and a newer `BeginSignIn` or
+    /// `SetAppRegistration`, a `SetMode` that starts a sign-in or makes a signed-in account
+    /// read-only, or `CancelSignIn` gives it up: then it ends saying nothing.
+    pub async fn set_app_registration(self: &Arc<Self>, client_id: &str, tenant: &str) -> Result<String, AccountError> {
+        let registration =
+            AppRegistration::parse(client_id, tenant).map_err(|why| AccountError::InvalidAppRegistration(why.into()))?;
+        if self.is_retired() {
+            return Err(AccountError::Failed(RETIRED.into()));
+        }
+        if self.state.get().registration == registration {
+            // Asked last, it is what the account keeps: a change to another one that waits
+            // for its browser is given up. One that was being taken meanwhile went through
+            // first, so the registration is asked again: then this is a change like any other.
+            self.cancel_sign_in().await;
+            if self.state.get().registration == registration {
+                return Ok(String::new());
+            }
+        }
+        // The sign-in is taken only for the account's recorded drive: with none recorded it
+        // could only fail, after the trip through the browser. So the drive is asked for now.
+        if self.config.account(&self.id).is_some_and(|mine| mine.drive_id.is_none()) {
+            if let Err(e) = self.learn_drive().await {
+                return Err(AccountError::Failed(format!("{DRIVE_NOT_KNOWN_FOR_CHANGE} ({e})")));
+            }
+        }
+        let browser = Attempt::bind(self.oauth_client(&registration, self.sign_in_mode()))
+            .await
+            .map_err(|failure| AccountError::Failed(failure.to_string()))?;
+        let url = self.authorize_url(&browser);
+        let (cancel_tx, cancel_rx) = oneshot::channel();
+        let generation = {
+            let mut session = self.session.lock().await;
+            if self.is_retired() {
+                return Err(AccountError::Failed(RETIRED.into()));
+            }
+            // One sign-in at a time: the one waiting for its browser gives way to this one,
+            // and a sign-in of a signed-out account leaves it signed out, as a cancel does.
+            session.generation += 1;
+            if let Some(previous) = session.cancel.replace(cancel_tx) {
+                let _ = previous.send(());
+            }
+            self.state.update(|s| {
+                if s.state == SignInState::SigningIn {
+                    s.state = SignInState::SignedOut;
+                }
+                s.clear_error();
+            });
+            session.generation
+        };
+        let oauth = browser.oauth.clone();
+        let attempt = SignInAttempt { browser, cancel: cancel_rx, generation };
+        let this = Arc::clone(self);
+        tokio::spawn(async move { this.finish_app_registration_change(attempt, registration, oauth).await });
+        Ok(url)
+    }
+
+    /// The browser's answer to a change of registration, and what it leads to. `oauth` is the
+    /// client the sign-in was made with: the one every refresh uses once the change is made.
+    async fn finish_app_registration_change(&self, attempt: SignInAttempt, registration: AppRegistration, oauth: OAuthClient) {
+        let generation = attempt.generation;
+        match self.complete_sign_in(attempt).await {
+            Ok((tokens, browser)) => self.commit_app_registration(generation, registration, oauth, tokens, browser).await,
+            Err(failure) => self.abort_app_registration_change(generation, AppRegistrationFailure::Failed(failure), None).await,
+        }
+    }
+
+    /// The change of registration, once its token response is in: taken only for the drive
+    /// `config.toml` records for the account (`GET /me/drive` with the new token). Then, in one
+    /// step under the token manager's refresh lock (`TokenManager::replace_client`), so that
+    /// no refresh runs with a refresh token of one registration and the client of the other:
+    /// `client_id`, `tenant` and `login_hint` written to `config.toml`; the new refresh token
+    /// stored, or `config.toml` written back when the wallet does not take it; the new client
+    /// and token in use. Then the account takes the registration, is signed in, and what the
+    /// sign-in granted decides its mode. Anything else changes nothing but `LastError`.
+    /// `browser` is told which it was; a change that is dropped says nothing.
+    async fn commit_app_registration(
+        &self,
+        generation: u64,
+        registration: AppRegistration,
+        oauth: OAuthClient,
+        tokens: TokenResponse,
+        browser: Answer,
+    ) {
+        let asked = oauth.scope();
+        let SignedIn { tokens, refresh_token, identity } = match attempt::confirm(tokens, self.graph()).await {
+            Ok(signed_in) => signed_in,
+            Err(failure) => {
+                return self.abort_app_registration_change(generation, AppRegistrationFailure::Failed(failure), Some(browser)).await
+            }
+        };
+        let session = self.session.lock().await;
+        if session.generation != generation || self.is_retired() {
+            return;
+        }
+        let who = self.who();
+        let refusal = match self.config.current() {
+            Some(config) => registration_change_refusal(&config, &self.id, &identity.drive, &who),
+            None => Some(AppRegistrationFailure::ConfigUnreadable),
+        };
+        if let Some(why) = refusal {
+            drop(session);
+            return self.abort_app_registration_change(generation, why, Some(browser)).await;
+        }
+        if let Some(email) = &identity.email {
+            self.secrets.describe(email);
+        }
+        let email = identity.email.clone().unwrap_or_default();
+        let write = || {
+            // The check again, and the write it allows, in one step. A top-level client ID
+            // not moved yet is moved first, so that a later start's move cannot undo this.
+            self.config.update(|config| {
+                config.take_old_client_id();
+                if let Some(why) = registration_change_refusal(config, &self.id, &identity.drive, &who) {
+                    return Err(why);
+                }
+                let mine = config.account_mut(&self.id).expect("checked above");
+                let before = (mine.app_registration(), mine.login_hint.clone());
+                mine.set_app_registration(&registration);
+                if !email.is_empty() {
+                    mine.login_hint = email.clone();
+                }
+                Ok(before)
+            })
+        };
+        let undo = |(before, login_hint): &(AppRegistration, String)| {
+            let written_back = self.config.update_account(&self.id, |mine| {
+                mine.set_app_registration(before);
+                mine.login_hint = login_hint.clone();
+                Ok::<_, ConfigError>(())
+            });
+            if let Err(e) = written_back {
+                tracing::error!(
+                    "the account {:?} keeps its app registration, but config.toml cannot be written back to it: {e}",
+                    self.id
+                );
+            }
+        };
+        if let Err(why) = self.tokens.replace_client(oauth, &refresh_token, &tokens, write, undo).await {
+            drop(session);
+            return self.abort_app_registration_change(generation, why, Some(browser)).await;
+        }
+        self.state.update(|s| {
+            s.registration = registration;
+            s.state = SignInState::SignedIn;
+            s.clear_error();
+        });
+        // What the sign-in granted, and the drive it reached, decide the mode (§10).
+        self.record_live_drive(identity.drive.as_str());
+        self.note_granted(asked, &tokens.granted(asked));
+        drop(session);
+        browser.say(CHANGED);
+        tracing::info!("the account {:?} signs in with another app registration now", self.id);
+        self.refresh_account_info().await;
+    }
+
+    /// A change of registration that did not go through: `LastError` says why, and nothing
+    /// else changes. Only for the current attempt; a cancel says nothing. `browser`, when it
+    /// still waits for its answer, is told the same.
+    async fn abort_app_registration_change(&self, generation: u64, failure: AppRegistrationFailure, browser: Option<Answer>) {
+        let session = self.session.lock().await;
+        if session.generation != generation || failure == AppRegistrationFailure::Failed(SignInFailure::Cancelled) {
+            return;
+        }
+        let trouble = AccountTrouble::AppRegistration(failure);
+        if let Some(browser) = browser {
+            browser.say(&trouble.to_string());
+        }
+        self.state.update(|s| s.set_error(trouble));
+    }
+}
+
+/// Why a change of registration whose sign-in reached `drive` is refused, if it is: the
+/// drive must be the one recorded for the account. Another organization or another Microsoft
+/// account is another OneDrive, which a change never makes of an account.
+fn registration_change_refusal(config: &Config, id: &AccountId, drive: &DriveId, who: &str) -> Option<AppRegistrationFailure> {
+    let Some(mine) = config.account(id) else { return Some(AppRegistrationFailure::Removed) };
+    match &mine.drive_id {
+        None => Some(AppRegistrationFailure::DriveNotKnown),
+        Some(recorded) if recorded != drive => Some(AppRegistrationFailure::OtherOneDrive { who: who.to_owned() }),
+        Some(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests;

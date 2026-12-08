@@ -1,5 +1,6 @@
 use super::*;
 use crate::account::account_trouble::AccountTrouble;
+use crate::config::Tenant;
 
 #[test]
 fn state_strings_match_the_dbus_api() {
@@ -17,10 +18,10 @@ fn try_transition_requires_the_expected_state() {
 }
 
 #[test]
-fn clear_account_keeps_state_and_client_id() {
+fn clear_account_keeps_state_and_registration() {
     let mut s = AccountSnapshot {
         state: SignInState::SignedIn,
-        client_id: "cid".into(),
+        registration: AppRegistration::Own { client_id: "cid".into(), tenant: Tenant::Common },
         display_name: "n".into(),
         email: "e".into(),
         quota: QuotaFigures { used: 1, total: 2, ..QuotaFigures::default() },
@@ -28,7 +29,7 @@ fn clear_account_keeps_state_and_client_id() {
     };
     s.clear_account();
     assert_eq!(s.state, SignInState::SignedIn);
-    assert_eq!(s.client_id, "cid");
+    assert_eq!(s.registration.own_client_id(), "cid");
     assert_eq!((s.display_name.as_str(), s.email.as_str(), s.quota), ("", "", QuotaFigures::default()));
 }
 

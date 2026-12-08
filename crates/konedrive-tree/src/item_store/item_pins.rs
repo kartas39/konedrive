@@ -22,8 +22,9 @@
 //! folder still shows goes with OneDrive's version of it, before the plan takes the item
 //! off the folder: there is nothing left in OneDrive that the pin could keep here.
 //!
-//! **Answers for:** `Files.Pin` / `Unpin` / `FreeUp`; and that no mark outlives what it
-//! was of: a pinned file removed here whose removal was confirmed, an item a listing says
+//! **Answers for:** `Files.Pin` / `Unpin` / `FreeUp`; whether a directory a pin holds for
+//! has a gap below it, which its emblem shows ([`ItemReader::has_exception_below`]); and
+//! that no mark outlives what it was of: a pinned file removed here whose removal was confirmed, an item a listing says
 //! is gone and what a full listing's sweep takes, lose their mark with no caller's care.
 //! An item that is not in OneDrive any more by its row, and is
 //! bound still, can be given a pin; it goes with the row.
@@ -40,6 +41,7 @@
 // test: an_item_below_a_pin_is_excepted_and_a_pin_below_the_exception_holds
 // test: pinning_an_excepted_item_takes_the_exception_off
 // test: what_is_asked_of_a_directory_takes_the_marks_below_it_off
+// test: an_exception_is_below_every_directory_above_it_and_no_other
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::item_row::{find_is_pinned_above, find_item, sum_pinned_file_sizes};
@@ -166,6 +168,24 @@ impl ItemStore<'_> {
 }
 
 impl ItemReader<'_> {
+    /// Whether an item the folder shows below `directory`, at any depth, has an exception
+    /// of its own. Found from the exceptions up — there are few — and not from the
+    /// directory down. For the pin of a directory a pin holds for: one with an exception
+    /// below it is held with a gap (`docs/design/desktop.md` §11.1).
+    pub fn has_exception_below(&self, directory: LocalItemId) -> Result<bool, TreeError> {
+        let sql = format!(
+            "WITH RECURSIVE above(id, depth) AS (
+                 SELECT items.local_parent_id, 1 FROM pins JOIN items ON items.onedrive_item_id = pins.id
+                     WHERE pins.is_kept = 0 AND items.local_parent_id IS NOT NULL
+                 UNION ALL
+                 SELECT items.local_parent_id, above.depth + 1 FROM above JOIN items ON items.local_item_id = above.id
+                     WHERE items.local_parent_id IS NOT NULL AND above.depth <= {})
+             SELECT EXISTS (SELECT 1 FROM above WHERE id = ?1)",
+            crate::MAX_CHAIN
+        );
+        Ok(self.conn().prepare_cached(&sql)?.query_row(params![directory.as_i64()], |row| row.get(0))?)
+    }
+
     /// How many pins there are, the exceptions not among them: `Folder.PinnedCount`.
     pub fn count_pins(&self) -> Result<u64, TreeError> {
         let count: i64 = self.conn().prepare_cached("SELECT COUNT(*) FROM pins JOIN items ON items.onedrive_item_id = pins.id WHERE pins.is_kept = 1")?.query_row([], |row| row.get(0))?;

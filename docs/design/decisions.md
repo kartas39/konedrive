@@ -38,7 +38,7 @@ security](#5-account-and-security), [the desktop](#6-the-desktop), [testing](#7-
   ([accounts.md](accounts.md) §3).
 - **Why.** The window, `konedrivectl` and the Dolphin plugins talk to one name on the bus, and a
   path is enough to find its account (below). One user service is started, stopped and upgraded;
-  the settings every account shares (the client id, the automatic hold) have one owner.
+  the settings every account shares (the automatic hold) have one owner.
 - **Trade-off.** A daemon that dies takes every account's folder down with it, until the unit's
   tidy step or the next start takes the dead mounts off (F296).
 
@@ -375,8 +375,9 @@ security](#5-account-and-security), [the desktop](#6-the-desktop), [testing](#7-
 
 ### 3.10 A store of another version is rebuilt, not migrated
 
-- **Decision.** A store of the version just before this build's is brought up in place where the
-  change between the two only adds or makes an index anew; a store of any other version, a newer
+- **Decision.** A store of the version just before this build's, or of a development build between
+  the two that had part of the change, is brought up in place where the change only adds or makes
+  an index anew; a store of any other version, a newer
   daemon's, or a file that is no store, is rebuilt as a lost one is, after what the rebuild loses
   is counted and told (`konedrive-tree/src/schema/old_store.rs`).
 - **Why.** The store can be made again from OneDrive and the disk. A migration step for every
@@ -525,14 +526,18 @@ answer a user already knows, it is followed.
 
 ### 5.2 konedrive ships its own client ID, like any desktop client
 
-- **Decision.** konedrive signs in with its own Microsoft Entra application registration, built
-  into the daemon (`DEFAULT_CLIENT_ID`). `config.toml`'s `client_id`, set with
-  `konedrivectl set-client-id` or `Accounts.SetClientId` while no account is signed in, overrides
-  it.
+- **Decision.** konedrive signs in with its own Microsoft Entra app registration, built into the
+  daemon (`DEFAULT_CLIENT_ID`). An account may be added with an app registration of the user's or
+  the organization's own instead, which it keeps in its `config.toml` entry until it is changed
+  (`Accounts.SignIn`'s arguments, `Account.SetAppRegistration`, [accounts.md](accounts.md) §8.1);
+  the other accounts are not affected.
 - **Why.** A public client's id is not a secret: it is sent in every sign-in URL. Registering an app
-  would be a step with no security purpose between installing konedrive and signing in.
+  would be a step with no security purpose between installing konedrive and signing in. Some
+  organizations let their people use only apps their administrator approved, or only their own: a
+  registration for each account lets one OneDrive of such an organization sit beside the others.
 - **Trade-off.** Every install shares one Entra application's rate limits and "unverified
-  publisher" consent screen. An override is taken back only by editing `config.toml`.
+  publisher" consent screen. A refresh token is bound to its registration, so a change signs in
+  again; a daemon of 0.2.4 or before drops an account's own registration at its first write.
 
 ### 5.3 The daemon owns the token; the refresh token lives only in the Secret Service
 
@@ -651,10 +656,13 @@ answer a user already knows, it is followed.
 
 ### 5.13 Personal and work or school accounts through one authority
 
-- **Decision.** Every account signs in through the `common` authority, with konedrive's own
-  registration, which allows personal accounts and the accounts of any organization.
+- **Decision.** An account on konedrive's own registration signs in through the `common`
+  authority, which allows personal accounts and the accounts of any organization. An account on its
+  own registration signs in at that registration's tenant: a tenant ID or domain, `organizations`,
+  `consumers`, or `common` when none is given ([accounts.md](accounts.md) §8.1).
 - **Why.** Microsoft's page finds the account's directory as it signs in: adding a work or school
-  account is adding a personal one, with nothing to type.
+  account is adding a personal one, with nothing to type. A registration made for one organization,
+  or for personal accounts only, is refused at `common`, so its tenant goes with it.
 - **Trade-off.** An organization may let konedrive in only once its administrator approves it.
   "Open in OneDrive" opens under whichever personal account the browser is signed in to (F295).
 
