@@ -2,7 +2,7 @@
 //! what a folder's state attribute says `hydrating` by (`docs/design/desktop.md` §11.1).
 //!
 //! **State owned:** per directory, how many downloads run below it. Changed by the
-//! downloader alone, through the guard one download holds ([`DownloadBelow`]): its
+//! downloader alone, through the guard one download holds ([`DownloadGuard`]): its
 //! directories are counted when it begins and taken off when it is dropped — the
 //! download's end, or the abort of its task. A directory whose count turned to or from 0
 //! is announced (`ItemAnnouncement::MarksChanged`), so that whoever watches the folder
@@ -51,7 +51,7 @@ impl DirectoriesWithDownloads {
 
     /// One more download runs below each of `directories`, until the guard it answers is
     /// dropped. Called by the download, once it knows the place of its file.
-    pub(super) fn begin(self: &Arc<Self>, directories: Vec<DirectoryAbove>) -> DownloadBelow {
+    pub(super) fn begin(self: &Arc<Self>, directories: Vec<DirectoryAbove>) -> DownloadGuard {
         let turned: Vec<&DirectoryAbove> = {
             let mut counts = crate::panic::lock(&self.counts);
             directories
@@ -64,7 +64,7 @@ impl DirectoriesWithDownloads {
                 .collect()
         };
         self.announce(turned);
-        DownloadBelow { owner: Arc::clone(self), directories }
+        DownloadGuard { owner: Arc::clone(self), directories }
     }
 
     /// Each of `turned` that has a place is announced as a change of its own.
@@ -78,12 +78,12 @@ impl DirectoriesWithDownloads {
 }
 
 /// One download, counted below its directories while it is held.
-pub(super) struct DownloadBelow {
+pub(super) struct DownloadGuard {
     owner: Arc<DirectoriesWithDownloads>,
     directories: Vec<DirectoryAbove>,
 }
 
-impl Drop for DownloadBelow {
+impl Drop for DownloadGuard {
     fn drop(&mut self) {
         let turned: Vec<&DirectoryAbove> = {
             let mut counts = crate::panic::lock(&self.owner.counts);

@@ -649,7 +649,7 @@ Otherwise `user.konedrive.state` and the pin decide:
 | outside a folder, or a state the plugin does not know | — | none |
 
 A folder's two attributes say what is below it, at any depth, so that a folder that is not kept
-on this device shows it too (#333). The mount answers them (`mount/item_lookup.rs`,
+on this device shows it too. The mount answers them (`mount/item_lookup.rs`,
 `decide_directory_state` and `decide_directory_sync_mark`):
 
 - `user.konedrive.sync`: `blocked` when the folder or an item below it is blocked; else the
