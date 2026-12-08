@@ -8,7 +8,7 @@ use std::path::Path;
 use rusqlite::Connection;
 
 use crate::step_memory::schema as step_memory_schema;
-use crate::item_store::{own_upload_contents_schema, place_change_records_schema, thumbnail_marks_schema, unsent, unsent_columns, BINDING_ALONE, CHANGED_IN_ONEDRIVE, HAS_THUMBNAIL_TYPE, LEFT_HERE, NOT_PLACED, SHOWN_AGAINST_PLACEMENT};
+use crate::item_store::{counts_below_schema, own_upload_contents_schema, place_change_records_schema, thumbnail_marks_schema, left_here, COUNTS_BELOW_COLUMNS, unsent, unsent_columns, BINDING_ALONE, CHANGED_IN_ONEDRIVE, HAS_THUMBNAIL_TYPE, NOT_PLACED, SHOWN_AGAINST_PLACEMENT};
 use crate::model::{ItemKind, LocalItemId, NOT_ON_DISK, ON_DISK, PLACED};
 use crate::{meta, TreeError, TreeStore};
 
@@ -26,15 +26,7 @@ pub use old_store::{decide_old_store, find_stored_version, list_old_store_upload
 /// A change of what a table holds, a column, an index, a trigger or a
 /// stored word is a new version and a new step: nothing is added to a store
 /// outside one.
-pub const SCHEMA_VERSION: &str = "31";
-
-/// The index of the files a thumbnail is made for, which version 31 made in place of
-/// `items_image_or_video`, as the schema of a new store makes it and as the step from
-/// version 30 makes it ([`old_store`]): one text, so that a store brought from 30 and a
-/// store made at 31 have the same index.
-fn thumbnail_type_index() -> String {
-    format!("CREATE INDEX items_thumbnail_type ON items(local_item_id) WHERE {HAS_THUMBNAIL_TYPE};")
-}
+pub const SCHEMA_VERSION: &str = "33";
 
 /// Every table and index of a store at [`SCHEMA_VERSION`]: what a new store
 /// is created with.
@@ -100,7 +92,13 @@ fn thumbnail_type_index() -> String {
 ///   by the writers of a local place, of `is_name_ignored` and of a binding
 ///   ([`crate::item_store`]'s `item_row`), so that the index of what is unsent can leave out
 ///   what is left here without a walk up from each row. `is_executable` is the owner's
-///   executable bit of a file, this computer's alone. A row is made with, and moved to, only a local, an OneDrive and a synced parent that is
+///   executable bit of a file, this computer's alone. `files_below`, `online_only_below`
+///   and `unsent_below` say, on a directory's row, how many files OneDrive has, how many
+///   online-only files and how many unsent items that are not left here the folder shows
+///   below it at any depth (0 on a file's): three triggers keep them (`items_counts_below_insert`,
+///   `items_counts_below_update`, `items_counts_below_delete`), run after a row is made,
+///   after a statement writes what it counts for or its local place, and after it goes, so
+///   that a folder's emblem is read from one row ([`crate::item_store`]'s `counts_below`). A row is made with, and moved to, only a local, an OneDrive and a synced parent that is
 ///   the row of a directory (the triggers `items_parent_directory_insert` and
 ///   `items_parent_directory_update`, asked per row, at one read by the key for each side:
 ///   a directory's row is written before what is in it). A row is not deleted while another
@@ -161,6 +159,7 @@ fn schema() -> String {
              seen_in_full_listing INTEGER NOT NULL DEFAULT 0,
              unsent_since INTEGER,
              is_executable INTEGER NOT NULL DEFAULT 0,
+             {counts_below_columns},
              CHECK (kind IN ('{file}', '{directory}')),
              CHECK ((onedrive_drive_id IS NULL) = (onedrive_item_id IS NULL)),
              CHECK (onedrive_drive_id != '' AND onedrive_item_id != ''),
@@ -191,7 +190,7 @@ fn schema() -> String {
          CREATE INDEX items_seen_in_full_listing ON items(seen_in_full_listing) WHERE onedrive_parent_id IS NOT NULL;
          CREATE INDEX items_unsent ON items(unsent_since) WHERE unsent_since IS NOT NULL AND NOT {left_here};
          CREATE INDEX items_not_placed ON items(local_item_id) WHERE {not_placed};
-         {thumbnail_type_index}
+         CREATE INDEX items_thumbnail_type ON items(local_item_id) WHERE {has_thumbnail_type};
          CREATE TRIGGER items_parent_kept BEFORE DELETE ON items
              WHEN OLD.local_item_id = {root}
                OR EXISTS (SELECT 1 FROM items WHERE local_parent_id = OLD.local_item_id)
@@ -204,6 +203,7 @@ fn schema() -> String {
          CREATE TRIGGER items_parent_directory_update BEFORE UPDATE OF local_parent_id, onedrive_parent_id, synced_parent_id ON items
              WHEN {no_local_parent_directory} OR {no_onedrive_parent_directory} OR {no_synced_parent_directory}
              BEGIN SELECT RAISE(ABORT, 'items: a row''s parent is the row of a directory'); END;
+         {counts_below}
          INSERT INTO items (local_item_id, kind) VALUES ({root}, '{directory}');
          {step_memory}
          {place_change_records}
@@ -224,12 +224,14 @@ fn schema() -> String {
          CREATE TABLE activity (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL,
                                 path TEXT NOT NULL, detail TEXT NOT NULL);
          CREATE TABLE conflicts (kept_copy TEXT PRIMARY KEY, at INTEGER NOT NULL, original TEXT NOT NULL);",
+        counts_below_columns = COUNTS_BELOW_COLUMNS.map(|(_, column)| column).join(", "),
+        counts_below = counts_below_schema(),
         step_memory = step_memory_schema(),
         place_change_records = place_change_records_schema(),
         own_upload_contents = own_upload_contents_schema(),
         thumbnail_marks = thumbnail_marks_schema(),
         not_placed = NOT_PLACED,
-        thumbnail_type_index = thumbnail_type_index(),
+        has_thumbnail_type = HAS_THUMBNAIL_TYPE,
         no_local_parent_directory = no_parent_directory("local"),
         no_onedrive_parent_directory = no_parent_directory("onedrive"),
         no_synced_parent_directory = no_parent_directory("synced"),
@@ -239,7 +241,7 @@ fn schema() -> String {
         changed_in_onedrive = CHANGED_IN_ONEDRIVE,
         binding_alone = BINDING_ALONE,
         shown_against_placement = SHOWN_AGAINST_PLACEMENT,
-        left_here = LEFT_HERE,
+        left_here = left_here(""),
         last_unsent_since = meta::LAST_UNSENT_SINCE,
         new_unsent = unsent("NEW."),
         unsent_columns = unsent_columns(),
@@ -304,7 +306,7 @@ impl TreeStore {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.set_prepared_statement_cache_capacity(64);
-        Ok(Self { conn, path: None })
+        Ok(Self { conn, path: None, counts_below_watcher: None })
     }
 
     /// A number that changes whenever another connection commits to the store: what a
@@ -333,7 +335,7 @@ impl TreeStore {
         }
         // The point queries run thousands of times.
         conn.set_prepared_statement_cache_capacity(64);
-        Ok(Self { conn, path: None })
+        Ok(Self { conn, path: None, counts_below_watcher: None })
     }
 }
 

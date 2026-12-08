@@ -375,8 +375,9 @@ security](#5-account-and-security), [the desktop](#6-the-desktop), [testing](#7-
 
 ### 3.10 A store of another version is rebuilt, not migrated
 
-- **Decision.** A store of the version just before this build's is brought up in place where the
-  change between the two only adds or makes an index anew; a store of any other version, a newer
+- **Decision.** A store of the version just before this build's, or of a development build between
+  the two that had part of the change, is brought up in place where the change only adds or makes
+  an index anew; a store of any other version, a newer
   daemon's, or a file that is no store, is rebuilt as a lost one is, after what the rebuild loses
   is counted and told (`konedrive-tree/src/schema/old_store.rs`).
 - **Why.** The store can be made again from OneDrive and the disk. A migration step for every

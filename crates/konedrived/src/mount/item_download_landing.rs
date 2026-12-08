@@ -60,6 +60,7 @@ use std::sync::Arc;
 
 use konedrive_tree::{ContentPresence, ContentVersion, Item, ItemKind, ItemPlace, ItemVersions, LocalItemId, OneDriveItemId, PlaceChangeRecord, PlaceChangeRecordId, StepCommitOutcome, Store, TreeError};
 
+use super::directories_with_downloads::DirectoryAbove;
 use super::item_content_files::{to_content_time, write_whole_copy_marks};
 use super::mount_take_down::{MountTakeDown, TakeDownCause};
 use super::place_changes::{DirectoryMarks, PlaceChange, PlaceChanges, PlaceRefusal, PlaceUndo};
@@ -315,6 +316,21 @@ impl ItemDownloadLanding {
         read.await.unwrap_or_else(|error| {
             tracing::warn!("the place of item {item} could not be read: {error}");
             None
+        })
+    }
+
+    /// The directories above `item`, its own first and the root last, each with the place
+    /// the folder shows it at (`ItemReader::list_directories_above`), on the store's
+    /// reading connection; none when the rows cannot be read. Called by the downloader,
+    /// which holds no store, for the directories a download runs below.
+    pub(super) async fn list_directories_above(&self, item: LocalItemId) -> Vec<DirectoryAbove> {
+        let read = self.store.read_items(move |reader| {
+            let directories = reader.list_directories_above(item)?;
+            Ok(directories.into_iter().map(|directory| (directory.local_item_id, directory.local.and_then(|local| local.place))).collect())
+        });
+        read.await.unwrap_or_else(|error| {
+            tracing::warn!("the directories above item {item} could not be read: {error}");
+            Vec::new()
         })
     }
 

@@ -26,7 +26,8 @@
 //! - A file that is not on disk: [`item_read_origin`] says where its bytes are read from,
 //!   [`item_range_fetcher`] fetches ranges ([`range_readers`] holds the files being read so),
 //!   [`item_downloader`] downloads a file whole, by [`item_download_states`], and
-//!   [`item_download_landing`] lands it; [`item_free_up`] removes a downloaded copy.
+//!   [`item_download_landing`] lands it; [`directories_with_downloads`] says which
+//!   directories have a download below them; [`item_free_up`] removes a downloaded copy.
 //! - Who else asks: [`item_files_interface`] answers the bus interface `Files`;
 //!   [`item_content_files`] gives a step towards OneDrive the local content;
 //!   `crate::folder_steps` runs the sync plan's steps towards the folder, made of the parts
@@ -40,6 +41,7 @@
 mod access_mode_switch;
 mod backing_directory;
 mod backing_directory_check;
+mod directories_with_downloads;
 mod errno;
 mod range_readers;
 mod stale_mount;

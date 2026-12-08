@@ -220,7 +220,7 @@ The calls on one file or on chosen paths, each routed by path to the account who
 |---|---|
 | `Hydrate(s path)` | downloads one file now ([mount.md](mount.md) §5) |
 | `Dehydrate(s path)` | frees up one file ([mount.md](mount.md) §6): `NotUploaded` for one with an unsent change, `NotAllowed` for one a pin holds for, `NotHydrated` for one that is being downloaded, `InUse` for one that could not be freed after all; one that is not on disk is answered at once, as freed |
-| `ItemState(s path) → s` | `online-only`, `hydrating`, `hydrated`, or `not-managed` (a directory, a file of the user's own, a path in no folder): the folder's `user.konedrive.state`, read by name through the mount, never by opening the file |
+| `ItemState(s path) → s` | `online-only`, `hydrating`, `hydrated`, or `not-managed` (a file or a folder OneDrive has not yet, a path in no folder): the folder's `user.konedrive.state`, read by name through the mount, never by opening the file; a folder's says what is below it (§11.1) |
 | `Pin(as) → u`, `Unpin(as) → u`, `FreeUp(as) → (u files, t bytes, u skipped_pinned)` | "Always keep on this device", unpinning, and "Free up space" for chosen paths ([pinning.md](pinning.md) §4, §4.1) |
 | `WebUrl(s path) → s url` | "Open in OneDrive": the address of the item's page in OneDrive's web interface, asked of Graph each time; an account's folder itself answers the drive's root. `NotUploaded` for an item OneDrive does not have yet, `NotSignedIn`, `Unreachable` when OneDrive does not answer, `NotManaged` for a file of the user's own, `Failed` otherwise. The caller opens the address (F295) |
 | `Menu(as) → a{sv}` | what a file manager's context menu may offer for a selection ([pinning.md](pinning.md) §4.2): the keys `paths`, `always-keep` (`hidden`, `off`, `on`), `free-up` (`hidden`, `enabled`, `disabled`), `free-up-why` (`not-uploaded`), `open-online` (`hidden`, `enabled`, `disabled`) and `open-online-path` |
@@ -646,20 +646,60 @@ Otherwise `user.konedrive.state` and the pin decide:
 | `hydrating` | either | White circular arrows in a solid blue circle |
 | `hydrated` | no | Green check in an outlined circle |
 | `hydrated` | yes | White check in a solid green circle |
-| a folder | yes | White check in a solid green circle |
-| a folder | no | none |
 | outside a folder, or a state the plugin does not know | — | none |
 
-All five emblems are SVGs bundled into the overlay plugin.
+A folder's two attributes say what is below it, at any depth, so that a folder that is not kept
+on this device shows it too. The mount answers them (`mount/item_lookup.rs`,
+`decide_directory_state` and `decide_directory_sync_mark`):
+
+- `user.konedrive.sync`: `blocked` when the folder or an item below it is blocked; else the
+  folder's own `uploading` or `pending`; else `pending` while an item below it is unsent;
+- `user.konedrive.state`: `hydrating` while a file below it is being downloaded; else
+  `online-only` while a file below it is not on disk; else `hydrated`. An empty folder, with no
+  file of OneDrive below it, keeps nothing on this device: `online-only`, but `hydrated` where a
+  pin holds for it, which keeps whatever comes. None for a folder OneDrive does not have yet;
+- `user.konedrive.pin`: `1` where a pin holds for the folder and everything below it, `partial`
+  where a pin holds for it and an item below it is excepted from the pin
+  ([pinning.md](pinning.md) §2.2).
+
+A folder's emblem answers two things of the folder itself: whether everything below it is on
+disk — a check — or not — a cloud —, and whether a pin holds for it — the green fill: whole, or
+half where something below is excepted from the pin. A folder that a whole pin holds for and that
+has a file below not on disk is being filled by the pin's downloads: the arrows.
+
+| A folder's state | Pin | Emblem |
+|---|---|---|
+| `hydrating` | any | White circular arrows in a solid blue circle |
+| `online-only` | none | Blue cloud |
+| `online-only` | `partial` | Blue cloud, its left half filled green |
+| `online-only` | `1` (its downloads are queued) | White circular arrows in a solid blue circle |
+| `hydrated` | none | Green check in an outlined circle |
+| `hydrated` | `partial` | Check in a circle filled green on its left half |
+| `hydrated` | `1` | White check in a solid green circle |
+| none | none | none |
+| none | `partial`, `1` | the check of `hydrated` |
+
+What a folder's attributes are answered from is read without a walk of what it holds: how many
+files, how many online-only files and how many unsent items are below each directory is kept on
+the directory's row of the store by triggers (`item_store/counts_below.rs`), an exception below it
+is found from the few exceptions up (`ItemReader::has_exception_below`), a download below it is the mount's
+count (`mount/directories_with_downloads.rs`), and a blocked item below it the plan's last answers
+(`PublishedPlan::is_blocked_below`). The folder of an account itself has no emblem: Dolphin asks
+the plugin about an item by its parent, which is in no folder.
+
+All seven emblems are SVGs bundled into the overlay plugin.
 
 "Pinned" is `user.konedrive.pin` on the item itself, read fresh at every call: the mount answers
 it on every item a pin holds for, and not on an item excepted from a directory's pin
-([pinning.md](pinning.md) §2.2), so nothing above the item is read. A file is inside a folder when a directory above it carries
+([pinning.md](pinning.md) §2.2), so nothing above or below the item is read. A file is inside a folder when a directory above it carries
 `user.konedrive.root`; ancestors are resolved with `lstat` and `readlink` per component, so a
 symbolic link out of the folder does not count as inside. The root answer is cached per directory
 while an inotify watch on that directory stays in place, for the 256 most recently shown
 directories. `IN_ATTRIB` on a watched directory reports a change of a child's attributes, which the
-mount's announcements make ([mount.md](mount.md) §9), so the emblems update live. Emblems need no
+mount's announcements make ([mount.md](mount.md) §9), so the emblems update live; a folder's is
+announced when what is below it turns: a count to or from 0, the first download below it begun or
+the last ended, an item below it blocked or no longer, a pin or an exception set or taken off below
+it. Emblems need no
 call to the daemon. With the daemon stopped the folder is the backing directory, whose downloaded
 copies carry the marks the mount's steps leave on them ([mount.md](mount.md) §3.5): they show as
 downloaded, and the user's own files show none.

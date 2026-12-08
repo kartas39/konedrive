@@ -213,6 +213,26 @@ fn an_item_below_a_pin_is_excepted_and_a_pin_below_the_exception_holds() {
 }
 
 #[test]
+fn an_exception_is_below_every_directory_above_it_and_no_other() {
+    let (mut store, [directory, file, sub, in_sub, _]) = store_with_shown_directory();
+    let deeper = show_listed_directory(&mut store, "E", "S", "deeper");
+    let has_exception_below = |store: &mut TreeStore| [ROOT, directory, sub, deeper].map(|item| store.item_store().reader().has_exception_below(item).unwrap());
+    pin(&mut store, directory);
+    assert_eq!(has_exception_below(&mut store), [false; 4], "a pin is no exception");
+
+    assert_eq!(store.item_store().set_item_pin(deeper, false).unwrap(), PinChange::Written);
+    assert_eq!(has_exception_below(&mut store), [true, true, true, false], "not below itself");
+    assert_eq!(store.item_store().set_item_pin(file, false).unwrap(), PinChange::Written);
+    pin(&mut store, deeper);
+    assert_eq!(has_exception_below(&mut store), [true, true, false, false], "the file's is beside the directory below");
+
+    pin(&mut store, directory);
+    assert_eq!(has_exception_below(&mut store), [false; 4], "pinned whole");
+    assert_eq!(store.item_store().set_item_pin(in_sub, false).unwrap(), PinChange::Written);
+    assert_eq!(has_exception_below(&mut store), [true, true, true, false]);
+}
+
+#[test]
 fn pinning_an_excepted_item_takes_the_exception_off() {
     let (mut store, [directory, file, ..]) = store_with_shown_directory();
     pin(&mut store, directory);

@@ -60,11 +60,14 @@ pub(crate) fn unsent_columns() -> String {
     [of("local"), of("synced")].concat().join(", ")
 }
 
-/// SQL for "the row's item is left here, and so never sent": it has no binding, and the
-/// upload rules ignore its own name or that of a directory above it that has no binding
-/// (`is_below_ignored_directory`). The index `items_unsent` leaves these rows out, and a
-/// query finds the others by it when it asks in these words.
-pub(crate) const LEFT_HERE: &str = "(onedrive_item_id IS NULL AND (is_name_ignored != 0 OR is_below_ignored_directory != 0))";
+/// SQL for "the item of `row` is left here, and so never sent", `row` being the empty text
+/// for the row a statement is about, or `NEW.` or `OLD.` in a trigger: it has no binding,
+/// and the upload rules ignore its own name or that of a directory above it that has no
+/// binding (`is_below_ignored_directory`). The index `items_unsent` leaves these rows out,
+/// and a query finds the others by it when it asks in these words.
+pub(crate) fn left_here(row: &str) -> String {
+    format!("({row}onedrive_item_id IS NULL AND ({row}is_name_ignored != 0 OR {row}is_below_ignored_directory != 0))")
+}
 
 /// SQL for "what is in the row `parent` is below an ignored directory": the row is below
 /// one itself, or is one — its own name is ignored and it has no binding.
@@ -93,9 +96,9 @@ fn write_is_below_ignored_directory(conn: &Connection, item: LocalItemId) -> Res
     Ok(())
 }
 
-/// Whether `item` is left here ([`LEFT_HERE`]); `None` for an id with no row.
+/// Whether `item` is left here ([`left_here`]); `None` for an id with no row.
 pub(super) fn find_is_left_here(conn: &Connection, item: LocalItemId) -> Result<Option<bool>, TreeError> {
-    Ok(conn.prepare_cached(&format!("SELECT {LEFT_HERE} FROM items WHERE local_item_id = ?1"))?.query_row([item.as_i64()], |row| row.get(0)).optional()?)
+    Ok(conn.prepare_cached(&format!("SELECT {} FROM items WHERE local_item_id = ?1", left_here("")))?.query_row([item.as_i64()], |row| row.get(0)).optional()?)
 }
 
 /// SQL for "the row's OneDrive place or content is not the synced one": what OneDrive
@@ -489,12 +492,12 @@ pub(super) fn list_changed_in_onedrive(conn: &Connection, after: Option<LocalIte
     Ok(items)
 }
 
-/// The unsent items that are not left here ([`LEFT_HERE`]), in the order in which each
+/// The unsent items that are not left here ([`left_here`]), in the order in which each
 /// came to be unsent: at most `limit` of them, after the stamp `after` when one is given.
 /// Found by the index of their stamps, which holds no row that is left here: none of those
 /// is read to reach the others.
 pub(super) fn list_unsent(conn: &Connection, after: Option<u64>, limit: usize) -> Result<Vec<Item>, TreeError> {
-    let sql = format!("SELECT {ITEM_COLUMNS} FROM items INDEXED BY items_unsent WHERE unsent_since IS NOT NULL AND NOT {LEFT_HERE} AND unsent_since > ?1 ORDER BY unsent_since LIMIT ?2");
+    let sql = format!("SELECT {ITEM_COLUMNS} FROM items INDEXED BY items_unsent WHERE unsent_since IS NOT NULL AND NOT {} AND unsent_since > ?1 ORDER BY unsent_since LIMIT ?2", left_here(""));
     let mut statement = conn.prepare_cached(&sql)?;
     let items = statement.query_map(params![after.map_or(0, |stamp| stamp as i64), limit as i64], item_from)?.collect::<Result<Vec<_>, _>>()?;
     Ok(items)

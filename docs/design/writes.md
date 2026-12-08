@@ -508,7 +508,8 @@ through the store's reading connection, which never waits for a writer.
 item OneDrive has that the folder cannot show what of it still waits to be sent here
 (`uploads:<n>`). `Folder.Writable` is whether the folder takes changes now. The mount answers the
 sync mark Dolphin's emblem reads (`user.konedrive.sync`: `pending`, `uploading`, `blocked`), by the
-same rule as the queue's `blocked` (`mount/item_lookup.rs`, `decide_sync_mark`). The activity kinds
+same rule as the queue's `blocked` (`mount/item_lookup.rs`, `decide_sync_mark`); a directory's
+says what is below it too ([desktop.md](desktop.md) §11.1). The activity kinds
 of uploads are `uploaded`, `cloud-moved`, `cloud-deleted`, `upload-failed` and `conflict`.
 
 The commands: `konedrivectl account mode [read-only|read-write] [--force]`,

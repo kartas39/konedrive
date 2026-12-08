@@ -55,6 +55,7 @@ use super::access_mode_switch::{AccessMode, AccessModeSwitch};
 use super::backing_directory::{restore_write_bits, BackingDirectory};
 use super::item_download_states::ItemDownloadStates;
 use super::item_handles::ItemHandles;
+use super::directories_with_downloads::DirectoriesWithDownloads;
 use super::item_inotify_bridge::ItemInotifyBridge;
 use super::item_kernel_requests::ItemKernelRequests;
 use super::item_mount::{build_order, ItemMount, ItemMountSetup};
@@ -217,6 +218,8 @@ pub(crate) struct ItemFixture {
     pub(crate) download_states: Arc<ItemDownloadStates>,
     /// The bridge's queue; its thread is not started.
     pub(crate) inotify_bridge: Arc<ItemInotifyBridge>,
+    /// Announces to the fixture's bridge.
+    pub(crate) directories_with_downloads: Arc<DirectoriesWithDownloads>,
     pub(crate) range_fetcher: Arc<ItemRangeFetcher>,
     pub(crate) item_handles: Arc<ItemHandles>,
     pub(crate) mount_take_down: Arc<MountTakeDown>,
@@ -278,6 +281,7 @@ impl ItemFixture {
         let sync_state = SyncStateHandle::new(SyncSnapshot::default());
         let range_fetcher = Arc::new(ItemRangeFetcher::new(range_readers, Arc::clone(&content_source) as Arc<dyn ContentSource>, ThrottleWait::new(sync_state.clone())));
         let sync_plan_wake = Arc::new(SyncPlanWake::new());
+        let inotify_bridge = Arc::new(ItemInotifyBridge::new(folder));
         ItemFixture {
             store,
             tree_lock,
@@ -289,7 +293,8 @@ impl ItemFixture {
             place_changes,
             read_connections: Arc::new(ReadConnections::new(store_path.clone())),
             download_states: Arc::new(ItemDownloadStates::new(DOWNLOAD_AFTER)),
-            inotify_bridge: Arc::new(ItemInotifyBridge::new(folder)),
+            directories_with_downloads: Arc::new(DirectoriesWithDownloads::new(Arc::clone(&inotify_bridge))),
+            inotify_bridge,
             range_fetcher,
             item_handles: Arc::new(ItemHandles::new()),
             mount_take_down,

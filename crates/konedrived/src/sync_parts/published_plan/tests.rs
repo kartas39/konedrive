@@ -77,3 +77,14 @@ fn only_a_refusal_for_good_and_a_wait_for_the_user_that_needs_the_user_are_shown
         assert!(decide_is_shown_blocked(answer.as_ref(), true), "a refusal for good the memory keeps is blocked whatever the plan answered: {what}");
     }
 }
+
+#[test]
+fn the_directories_with_a_blocked_item_below_are_replaced_and_those_that_turned_are_answered() {
+    let published_plan = PublishedPlan::new();
+    assert!(!published_plan.is_blocked_below(item(2)), "before the first plan");
+    assert_eq!(published_plan.publish_blocked_below(BTreeSet::from([item(1), item(2)])), [item(1), item(2)]);
+    assert!(published_plan.is_blocked_below(item(2)));
+    assert_eq!(published_plan.publish_blocked_below(BTreeSet::from([item(1), item(3)])), [item(2), item(3)], "the root stayed as it was");
+    assert_eq!([1, 2, 3].map(|number| published_plan.is_blocked_below(item(number))), [true, false, true]);
+    assert_eq!(published_plan.publish_blocked_below(BTreeSet::from([item(1), item(3)])), [], "nothing turned");
+}
