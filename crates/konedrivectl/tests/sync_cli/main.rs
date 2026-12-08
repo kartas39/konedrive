@@ -19,7 +19,6 @@ mod settings;
 mod status;
 #[cfg(feature = "dev-tools")]
 mod token_export;
-mod wording;
 
 use std::sync::Arc;
 use std::time::Duration;

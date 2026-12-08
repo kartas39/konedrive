@@ -1,5 +1,5 @@
 # The tests of every pull request (they go into main, the one branch): the
-# daemon's unit tests (on the runner itself) and the window's and the Dolphin
+# daemon's unit tests and the window's (on the runner itself), and the Dolphin
 # plugins' (in a Fedora container, where Qt and KDE Frameworks are new enough).
 # The catalogue of sentences has its own job in structure.yml.
 #
@@ -63,9 +63,61 @@ jobs:
       - name: Check for dead code in the daemon
         run: scripts/check-dead-code.sh
 
-  # The window and the Dolphin plugins, with the libraries the packages are
-  # built with. Their tests use private buses and an offscreen display.
+  # The window (crates/konedrive-window): on the runner itself, as the daemon.
+  # Its tests use private buses and Slint's testing backend: no display.
+  # Skia's build script downloads Skia's prebuilt library.
   window:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install Rust ${{ env.RUST_VERSION }}
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup default "$RUST_VERSION"
+          rustc --version
+
+      # dbus-daemon for the private buses, and what Skia links. Wayland, X11
+      # and xkbcommon are loaded with dlopen when the window runs: the build
+      # needs none of them. Setup only: the tests run without sudo.
+      - name: Set up the runner
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends dbus-daemon libfontconfig-dev libfreetype-dev
+
+      - name: Cache the crates and the test build
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: window-rust-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: window-rust-${{ env.RUST_VERSION }}-
+
+      - name: Test the window
+        run: cargo test --locked -p konedrive-window
+
+      # Nothing in the window that nothing calls: a program's items are all
+      # its own, so the compiler sees every one.
+      - name: Check for dead code in the window
+        run: |
+          deny="-D dead_code -D unused_imports -D private_interfaces -D private_bounds"
+          cargo rustc --locked -p konedrive-window --bin konedrive -- $deny
+          cargo rustc --locked -p konedrive-window --bin konedrive --profile test -- $deny
+
+      # As doc-links in structure.yml, which leaves this crate out: it needs
+      # the libraries above.
+      - name: Check the window's doc comments
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --locked -p konedrive-window --no-deps --document-private-items
+
+  # The Dolphin plugins, with the libraries the packages are built with. Their
+  # tests use private buses and an offscreen display.
+  dolphin:
     runs-on: ubuntu-latest
     container: fedora:45
     timeout-minutes: 60
@@ -76,12 +128,8 @@ jobs:
       - name: Check out
         uses: actions/checkout@v7
 
-      # What the build needs, and what the window loads when it runs: the
-      # packages the spec requires for its QML (packaging/rpm/konedrive.spec).
-      - name: Install the build dependencies and the window's QML modules
-        run: |
-          dnf -y builddep packaging/rpm/konedrive.spec
-          dnf -y install kf6-kirigami kf6-kirigami-addons kf6-kitemmodels kf6-kquickcharts kf6-qqc2-desktop-style qt6-qtdeclarative
+      - name: Install the build dependencies
+        run: dnf -y builddep packaging/rpm/konedrive.spec
 
       # Not as root, which the container's steps run as: a test of a file that
       # cannot be written means nothing to root.
@@ -89,14 +137,6 @@ jobs:
         run: |
           useradd --create-home tester
           chown -R tester: .
-
-      - name: Test the window
-        run: |
-          runuser -u tester -- sh -ec '
-            cmake -S app -B build/app -DBUILD_TESTING=ON
-            cmake --build build/app -j "$(nproc)"
-            ctest --test-dir build/app --output-on-failure
-          '
 
       - name: Test the Dolphin plugins
         run: |

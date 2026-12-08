@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use konedrive_reason::{Reason, WaitsFor};
 
 use super::reasons::{self, REASONS};
+use super::skipped;
 use super::waits::{self, WaitSentence, STILL_HERE, WAITS};
 use super::{fill, pieces, Client, Sentence};
 
@@ -148,4 +149,16 @@ fn the_clients_differ_only_in_their_own_controls() {
     assert_eq!(said("waiting-for-space", Client::Desktop), "OneDrive is full: free up space in OneDrive, then Refresh.");
     assert_eq!(said("waiting-for-space", Client::CommandLine), "Waiting for space: OneDrive is full.");
     assert_eq!(said("too-big", Client::CommandLine), "Too big for the space left in OneDrive: free up space there, then `sync refresh`.");
+}
+
+/// Each reason an item is not shown has a sentence of its own, and a reason this build does
+/// not know the one for anything else (`unsupported`).
+#[test]
+fn each_reason_an_item_is_not_shown_has_its_sentence() {
+    let known = ["name-too-long", "personal-vault", "shared", "onenote", "reserved-name"];
+    let sentences: BTreeSet<&str> = known.iter().map(|reason| skipped::text(reason)).collect();
+    assert_eq!(sentences.len(), known.len(), "two reasons share a sentence");
+    assert!(!sentences.contains(skipped::text("unsupported")));
+    assert_eq!(skipped::text("something-new"), skipped::text("unsupported"));
+    assert!(skipped::text("onenote").starts_with("A OneNote notebook"));
 }

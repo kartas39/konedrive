@@ -1,0 +1,487 @@
+use std::time::{Duration, Instant};
+
+use konedrive_dbus::rows::Conflict;
+use zbus::zvariant::{OwnedObjectPath, Value};
+
+use super::*;
+use crate::account_connection::{AccountCall, AccountEvent};
+use crate::app_registration::AppRegistration;
+use crate::daemon_connection::{DaemonCall, DaemonEvent};
+use crate::properties::testing::of;
+
+const FIRST: &str = "/org/konedrive/Accounts/aaaaaaaaaaaa";
+const SECOND: &str = "/org/konedrive/Accounts/bbbbbbbbbbbb";
+
+fn path(text: &str) -> OwnedObjectPath {
+    OwnedObjectPath::try_from(text).unwrap()
+}
+
+fn listed(paths: &[&str]) -> Message {
+    let list: Vec<OwnedObjectPath> = paths.iter().map(|text| path(text)).collect();
+    Message::Bus(Event::Daemon(DaemonEvent::Fetched(Ok(of([("List", Value::from(list))])))))
+}
+
+/// An app whose accounts answer, each with a folder that syncs.
+fn app(paths: &[&str]) -> App {
+    let mut app = App::new(AccountList::new(String::new(), "1", "c"), DesktopSettings::default(), "/home/u".into());
+    app.message(listed(paths), Instant::now());
+    for path in paths {
+        let record = app.list.record_mut(path).unwrap();
+        record.account_available = true;
+        record.sync_available = true;
+        record.folder.path = format!("/home/u/{}", &path[path.len() - 4..]);
+        record.folder.overall_reason = "up-to-date".into();
+        record.folder.overall_state = "ok".into();
+    }
+    // What the page loads with, loaded: a test sees only what its own step asks for.
+    app.action(Action::Search(String::new()), Instant::now());
+    app
+}
+
+/// An empty folder, there while the first lives, and its path.
+fn empty_folder() -> (tempfile::TempDir, String) {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().to_str().unwrap().to_owned();
+    (folder, path)
+}
+
+fn calls(commands: &[Command]) -> Vec<AccountCall> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Call(Call::Account(_, call)) => Some(call.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn with_no_service_status_shows_and_with_no_account_adding_one() {
+    let mut app = App::new(AccountList::new(String::new(), "1", "c"), DesktopSettings::default(), String::new());
+    assert_eq!(app.page, STATUS);
+    app.message(listed(&[]), Instant::now());
+    assert_eq!(app.page, SIGN_IN);
+    app.action(Action::ShowPage("issues".into()), Instant::now());
+    assert_eq!(app.page, SIGN_IN);
+    app.action(Action::ShowPage("settings".into()), Instant::now());
+    assert_eq!(app.page, "settings");
+}
+
+#[test]
+fn an_account_added_is_shown_with_the_dialog_that_picks_its_folder() {
+    let mut app = app(&[FIRST]);
+    let commands = app.action(Action::AddOneDrive, Instant::now());
+    assert!(commands.contains(&Command::Call(Call::Daemon(DaemonCall::SignIn { attempt: 1, registration: AppRegistration::default() }))));
+    assert_eq!(app.page, SIGN_IN);
+    app.message(Message::Bus(Event::Daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Ok((3, "https://login".into())) })), Instant::now());
+    app.message(
+        Message::Bus(Event::Daemon(DaemonEvent::SignInFinished { number: 3, outcome: "signed-in".into(), message: String::new(), account: SECOND.into() })),
+        Instant::now(),
+    );
+    let commands = app.message(listed(&[FIRST, SECOND]), Instant::now());
+    assert_eq!(app.page, STATUS);
+    assert!(commands.contains(&Command::ChooseFolder(FOLDER_DIALOG_TITLE.into())));
+    assert!(commands.contains(&Command::Remember("bbbbbbbbbbbb".into())));
+}
+
+const OWN: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+fn own(tenant: &str) -> AppRegistration {
+    AppRegistration { client_id: OWN.into(), tenant: tenant.into() }
+}
+
+/// Add OneDrive with Own Application asks for the registration, and its Sign In… adds the
+/// OneDrive with it; while an adding waits for its browser, it shows that adding's page.
+#[test]
+fn a_onedrive_is_added_with_an_app_registration_of_the_users_own() {
+    let mut app = app(&[FIRST]);
+    app.action(Action::AddWithOwnApplication, Instant::now());
+    assert_eq!(app.dialog, Some(Dialog { kind: OWN_APPLICATION.into(), account: None }));
+    assert_eq!(app.page, STATUS);
+    // Nothing typed, or a client ID that is none: no sign-in.
+    assert!(!app.registration_check(&AppRegistration::default()).ready);
+    assert!(app.action(Action::SignInWith(own("contoso/x")), Instant::now()).is_empty());
+    assert!(app.dialog.is_some());
+
+    let commands = app.action(Action::SignInWith(own(" contoso.onmicrosoft.com")), Instant::now());
+    assert_eq!(
+        commands,
+        vec![Command::Call(Call::Daemon(DaemonCall::SignIn { attempt: 1, registration: own("contoso.onmicrosoft.com") }))]
+    );
+    assert_eq!(app.dialog, None);
+    assert_eq!(app.page, SIGN_IN);
+    assert!(app.list.adding.as_ref().is_some_and(|wait| wait.own_application));
+
+    app.action(Action::ShowPage(STATUS.into()), Instant::now());
+    app.action(Action::AddWithOwnApplication, Instant::now());
+    assert_eq!(app.dialog, None);
+    assert_eq!(app.page, SIGN_IN);
+}
+
+/// Change App Registration changes the registration of the account it was opened for, to
+/// another than the one it has.
+#[test]
+fn the_app_registration_of_the_account_shown_is_changed_to_another() {
+    let mut app = app(&[FIRST]);
+    app.list.record_mut(FIRST).unwrap().account.registration = own("");
+    app.action(Action::OpenDialog(APP_REGISTRATION.into()), Instant::now());
+    assert!(!app.registration_check(&own("common")).ready);
+    assert!(app.registration_check(&AppRegistration::default()).ready);
+    let commands = app.action(Action::SignInWith(own("organizations")), Instant::now());
+    assert_eq!(calls(&commands), vec![AccountCall::SetAppRegistration { client_id: OWN.into(), tenant: "organizations".into(), call: 1 }]);
+    assert_eq!(app.dialog, None);
+    // No dialog open: nothing is ready, and nothing is asked.
+    assert!(!app.registration_check(&AppRegistration::default()).ready);
+    assert!(app.action(Action::SignInWith(AppRegistration::default()), Instant::now()).is_empty());
+}
+
+#[test]
+fn a_sign_in_given_up_goes_back_to_status() {
+    let mut app = app(&[FIRST]);
+    app.action(Action::AddOneDrive, Instant::now());
+    app.message(Message::Bus(Event::Daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Ok((3, "https://login".into())) })), Instant::now());
+    app.action(Action::CancelAdd, Instant::now());
+    app.message(Message::Bus(Event::Daemon(DaemonEvent::SignInCancelled { number: 3, answer: Err("gone".into()) })), Instant::now());
+    assert_eq!(app.page, STATUS);
+    // The next question asked on Status stays open: the page was already Status.
+    app.action(Action::AddWithOwnApplication, Instant::now());
+    assert_eq!(app.dialog.as_ref().map(|dialog| dialog.kind.as_str()), Some(OWN_APPLICATION));
+}
+
+#[test]
+fn a_folder_refused_opens_the_dialog_again_and_a_free_one_is_registered() {
+    let mut app = app(&[FIRST, SECOND]);
+    let taken = app.list.record(SECOND).unwrap().folder.path.clone();
+    app.action(Action::ChooseFolder, Instant::now());
+    let commands = app.message(Message::FolderPicked(Some(taken.clone())), Instant::now());
+    let refusal = format!("{} is already the folder of another OneDrive. Choose another folder.", taken.replace("/home/u", "~"));
+    assert_eq!(commands, vec![Command::ChooseFolder(refusal.clone())]);
+    assert_eq!(app.refusal(), refusal);
+    let (_new, new) = empty_folder();
+    let commands = app.message(Message::FolderPicked(Some(new.clone())), Instant::now());
+    assert_eq!(calls(&commands), vec![AccountCall::Register(new)]);
+    assert_eq!(app.refusal(), "");
+}
+
+/// A folder that stopped is forgotten before the new one, and cannot be the new one itself: its
+/// mount point, empty while it is down, would be forgotten and registered again.
+#[test]
+fn a_folder_that_stopped_is_forgotten_before_the_new_one() {
+    let mut app = app(&[FIRST]);
+    let stopped = tempfile::tempdir().unwrap();
+    let stopped_path = stopped.path().to_str().unwrap().to_owned();
+    let record = app.list.record_mut(FIRST).unwrap();
+    record.folder.overall_reason = "stopped".into();
+    record.folder.path = stopped_path.clone();
+    app.action(Action::ChooseFolder, Instant::now());
+    let commands = app.message(Message::FolderPicked(Some(stopped_path.clone())), Instant::now());
+    let refusal = format!("{stopped_path} is already this OneDrive's folder. Choose another empty folder.");
+    assert_eq!(commands, vec![Command::ChooseFolder(refusal)]);
+    let (_new, new) = empty_folder();
+    let commands = app.message(Message::FolderPicked(Some(new.clone())), Instant::now());
+    assert!(calls(&commands).contains(&AccountCall::Unregister { register: new }));
+    assert!(!calls(&commands).iter().any(|call| matches!(call, AccountCall::Register(_))));
+}
+
+/// Use Another Folder: the folder stays until the next one is picked; the dialog closed
+/// changes nothing, and neither the folder left nor one inside it can be the next.
+#[test]
+fn another_folder_takes_the_place_of_the_one_left_only_once_picked() {
+    let mut app = app(&[FIRST]);
+    let own = app.list.record(FIRST).unwrap().folder.path.clone();
+    app.action(Action::OpenDialog("anotherFolder".into()), Instant::now());
+    let commands = app.action(Action::AcceptDialog, Instant::now());
+    assert_eq!(commands, vec![Command::ChooseFolder(FOLDER_DIALOG_TITLE.into())]);
+    assert!(app.message(Message::FolderPicked(None), Instant::now()).is_empty());
+
+    app.action(Action::OpenDialog("anotherFolder".into()), Instant::now());
+    app.action(Action::AcceptDialog, Instant::now());
+    let inside = format!("{own}/a");
+    let commands = app.message(Message::FolderPicked(Some(inside.clone())), Instant::now());
+    let refusal = format!("{} is inside this OneDrive's folder. Choose a folder outside it.", inside.replace("/home/u", "~"));
+    assert_eq!(commands, vec![Command::ChooseFolder(refusal)]);
+    // A folder gone since it was picked: the daemon makes none, so the one left is kept.
+    let commands = app.message(Message::FolderPicked(Some("/nonexistent/new".into())), Instant::now());
+    let refusal = "There is no folder /nonexistent/new. Create it first, or choose another folder.";
+    assert_eq!(commands, vec![Command::ChooseFolder(refusal.into())]);
+    let (_new, new) = empty_folder();
+    let commands = app.message(Message::FolderPicked(Some(new.clone())), Instant::now());
+    assert_eq!(calls(&commands), vec![AccountCall::Unregister { register: new }]);
+}
+
+/// No dialog of the desktop picks a folder: the window's own takes it typed, a full path to a
+/// folder that is there, with the same refusals as one picked, and stays open while one is
+/// refused; `~` is the home folder.
+#[test]
+fn with_no_folder_chooser_the_folder_is_typed() {
+    let mut app = app(&[FIRST, SECOND]);
+    let home = tempfile::tempdir().unwrap();
+    app.home = home.path().to_str().unwrap().to_owned();
+    for name in ["second", "new", "other"] {
+        std::fs::create_dir(home.path().join(name)).unwrap();
+    }
+    app.list.record_mut(SECOND).unwrap().folder.path = format!("{}/second", app.home);
+    let kind = |app: &App| app.dialog.as_ref().map(|dialog| dialog.kind.clone());
+    app.action(Action::ChooseFolder, Instant::now());
+    assert!(app.message(Message::NoFolderChooser, Instant::now()).is_empty());
+    assert_eq!(kind(&app).as_deref(), Some(TYPED_FOLDER));
+
+    assert!(app.action(Action::FolderTyped("OneDrive".into()), Instant::now()).is_empty());
+    assert_eq!(app.refusal(), "Type the folder's full path, from / or ~.");
+    assert!(app.action(Action::FolderTyped("~/missing".into()), Instant::now()).is_empty());
+    assert_eq!(app.refusal(), "There is no folder ~/missing. Create it first, or choose another folder.");
+    assert!(app.action(Action::FolderTyped("~/second".into()), Instant::now()).is_empty());
+    assert_eq!(app.refusal(), "~/second is already the folder of another OneDrive. Choose another folder.");
+    assert_eq!(kind(&app).as_deref(), Some(TYPED_FOLDER));
+    // As written, `missing/..` is not there: the path checked, and registered, is the clean one.
+    let commands = app.action(Action::FolderTyped(" ~/missing/../new/ ".into()), Instant::now());
+    assert_eq!(calls(&commands), vec![AccountCall::Register(format!("{}/new", app.home))]);
+    assert_eq!(kind(&app), None);
+    assert_eq!(app.refusal(), "");
+
+    // Use Another Folder: a folder that is not there is refused before the one it has is
+    // forgotten.
+    app.action(Action::OpenDialog("anotherFolder".into()), Instant::now());
+    app.action(Action::AcceptDialog, Instant::now());
+    app.message(Message::NoFolderChooser, Instant::now());
+    assert_eq!(kind(&app).as_deref(), Some(TYPED_ANOTHER_FOLDER));
+    assert!(app.action(Action::FolderTyped("/nonexistent/other".into()), Instant::now()).is_empty());
+    let other = format!("{}/other", app.home);
+    let commands = app.action(Action::FolderTyped(other.clone()), Instant::now());
+    assert_eq!(calls(&commands), vec![AccountCall::Unregister { register: other }]);
+}
+
+/// The desktop's dialog asked for never shows: Type the Path Instead, under it, opens the
+/// window's own, the smoke goes, and an answer that dialog gives later is not waited for.
+#[test]
+fn the_folder_is_typed_instead_of_a_dialog_that_never_shows() {
+    let mut app = app(&[FIRST]);
+    app.action(Action::ChooseFolder, Instant::now());
+    app.message(Message::FolderDialogOpened { over_window: true }, Instant::now());
+    assert!(app.folder_dialog_over_window());
+    assert_eq!(app.action(Action::TypeFolderInstead, Instant::now()), vec![Command::StopChoosingFolder]);
+    assert!(!app.folder_dialog_over_window());
+    assert_eq!(app.dialog.as_ref().map(|dialog| dialog.kind.as_str()), Some(TYPED_FOLDER));
+}
+
+/// Choose Folder pressed again while the dialog is open, by then for another account: the one
+/// dialog picks the folder of the account asked for last.
+#[test]
+fn one_dialog_picks_a_folder_for_the_account_asked_last() {
+    let mut app = app(&[FIRST, SECOND]);
+    let commands = app.action(Action::ChooseFolder, Instant::now());
+    assert_eq!(commands, vec![Command::ChooseFolder(FOLDER_DIALOG_TITLE.into())]);
+    assert!(app.action(Action::ChooseFolder, Instant::now()).is_empty());
+    app.action(Action::SelectAccount(1), Instant::now());
+    assert!(app.action(Action::ChooseFolder, Instant::now()).is_empty());
+    let (_new, new) = empty_folder();
+    let commands = app.message(Message::FolderPicked(Some(new.clone())), Instant::now());
+    assert!(commands.contains(&Command::Call(Call::Account(path(SECOND), AccountCall::Register(new)))));
+    // Closed, cancelled: the next press opens it again, and a folder picked by none is nobody's.
+    assert!(app.message(Message::FolderPicked(None), Instant::now()).is_empty());
+    assert!(calls(&app.message(Message::FolderPicked(Some("/x".into())), Instant::now())).is_empty());
+    assert_eq!(app.action(Action::ChooseFolder, Instant::now()), vec![Command::ChooseFolder(FOLDER_DIALOG_TITLE.into())]);
+}
+
+/// Pause chosen from the window's menu after the tray paused the folder: the tray's pause stays.
+#[test]
+fn a_folder_paused_meanwhile_keeps_its_pause() {
+    let mut app = app(&[FIRST]);
+    assert_eq!(calls(&app.action(Action::Pause(7200), Instant::now())), vec![AccountCall::Pause(7200)]);
+    app.list.record_mut(FIRST).unwrap().folder.paused = true;
+    assert!(calls(&app.action(Action::Pause(7200), Instant::now())).is_empty());
+}
+
+#[test]
+fn status_reads_what_waits_and_a_stopped_folder_what_stays_in_it() {
+    let mut app = app(&[FIRST]);
+    let commands = app.action(Action::ShowPage("settings".into()), Instant::now());
+    assert!(calls(&commands).is_empty());
+    let commands = app.action(Action::ShowPage("status".into()), Instant::now() + Duration::from_secs(2));
+    assert_eq!(calls(&commands), vec![AccountCall::NotUploadedSummary]);
+    app.list.record_mut(FIRST).unwrap().folder.overall_reason = "stopped".into();
+    let commands = app.action(Action::ToggleTransfers, Instant::now() + Duration::from_secs(4));
+    assert_eq!(calls(&commands), vec![AccountCall::UnsentCount(UnsentPurpose::StoppedFolder)]);
+}
+
+#[test]
+fn issues_reads_the_skipped_list_again_a_second_after_its_count_moves() {
+    let mut app = app(&[FIRST]);
+    let start = Instant::now();
+    let commands = app.action(Action::ShowPage("issues".into()), start);
+    assert!(calls(&commands).contains(&AccountCall::Skipped));
+    app.list.record_mut(FIRST).unwrap().folder.skipped_count = 4;
+    let commands = app.action(Action::Search(String::new()), start);
+    assert!(!calls(&commands).contains(&AccountCall::Skipped));
+    assert!(!calls(&app.tick(start + Duration::from_millis(500))).contains(&AccountCall::Skipped));
+    assert!(calls(&app.tick(start + Duration::from_secs(1))).contains(&AccountCall::Skipped));
+}
+
+#[test]
+fn a_dialog_acts_on_its_account_and_closes_when_another_is_shown() {
+    let mut app = app(&[FIRST, SECOND]);
+    let commands = app.action(Action::OpenDialog("disconnect".into()), Instant::now());
+    assert_eq!(calls(&commands), vec![AccountCall::UnsentCount(UnsentPurpose::Prompt)]);
+    let commands = app.action(Action::AcceptDialog, Instant::now());
+    assert!(commands.contains(&Command::Call(Call::Daemon(DaemonCall::Remove(path(FIRST))))));
+    app.action(Action::OpenDialog("freeUp".into()), Instant::now());
+    app.action(Action::SelectAccount(1), Instant::now());
+    assert!(app.dialog.is_none());
+}
+
+/// Under a dialog, a click in the tray or on a notification keeps the account and the page the
+/// dialog asks about: it only brings the window forward.
+#[test]
+fn a_dialog_keeps_its_account_and_page_against_the_tray_and_notices() {
+    let mut app = app(&[FIRST, SECOND]);
+    app.action(Action::ShowPage("oneDriveSettings".into()), Instant::now());
+    app.action(Action::OpenDialog("disconnect".into()), Instant::now());
+    assert!(app.show_account(Some(&path(SECOND)), "history", Instant::now()).is_empty());
+    assert_eq!((app.page, app.current_path()), ("oneDriveSettings", Some(path(FIRST))));
+    assert!(app.dialog.is_some());
+    app.action(Action::CloseDialog, Instant::now());
+
+    // The desktop's dialog that picks a folder, over the window, as its parent: the same.
+    app.action(Action::ChooseFolder, Instant::now());
+    app.message(Message::FolderDialogOpened { over_window: true }, Instant::now());
+    app.show_account(Some(&path(SECOND)), "history", Instant::now());
+    assert_eq!((app.page, app.current_path()), ("oneDriveSettings", Some(path(FIRST))));
+    app.message(Message::FolderPicked(None), Instant::now());
+    // On its own, with the window hidden as it opened: the window is free.
+    app.action(Action::ChooseFolder, Instant::now());
+    app.message(Message::FolderDialogOpened { over_window: false }, Instant::now());
+    app.show_account(Some(&path(SECOND)), "history", Instant::now());
+    assert_eq!((app.page, app.current_path()), (STATUS, Some(path(SECOND))));
+}
+
+/// A dialog closes by itself only when what it asks about is gone: the service stopped, and
+/// the page with it. A part brought into sight belongs to its showing of the page.
+#[test]
+fn a_page_that_gives_way_closes_its_dialog_and_ends_the_part_brought_into_sight() {
+    let mut app = app(&[FIRST]);
+    app.show_account(None, "history", Instant::now());
+    assert_eq!((app.section.as_str(), app.section_request), ("history", 1));
+    app.action(Action::ShowPage("oneDriveSettings".into()), Instant::now());
+    assert_eq!(app.section, "");
+    app.action(Action::OpenDialog("rename".into()), Instant::now());
+    app.message(Message::Bus(Event::Daemon(DaemonEvent::OwnerChanged(false))), Instant::now());
+    assert_eq!((app.page, app.dialog.as_ref()), (STATUS, None));
+}
+
+#[test]
+fn rename_is_ready_for_another_name_that_breaks_no_rule() {
+    let mut app = app(&[FIRST, SECOND]);
+    app.message(
+        Message::Bus(Event::Account(
+            path(SECOND),
+            AccountEvent::Changed {
+                interface: konedrive_dbus::ACCOUNT_INTERFACE_NAME.into(),
+                properties: of([("Label", Value::from("Home"))]),
+                invalidated: false,
+            },
+        )),
+        Instant::now(),
+    );
+    app.action(Action::OpenDialog("rename".into()), Instant::now());
+    assert!(!app.rename_ready("home"));
+    assert!(!app.rename_ready("  "));
+    assert!(app.rename_ready("Work"));
+    let commands = app.action(Action::Rename(" Work ".into()), Instant::now());
+    assert_eq!(calls(&commands), vec![AccountCall::SetLabel("Work".into())]);
+    assert!(app.dialog.is_none());
+}
+
+#[test]
+fn kept_versions_are_brought_to_the_top_once_listed() {
+    let mut app = app(&[FIRST]);
+    app.show_section("keptBothVersions");
+    app.action(Action::Search(String::new()), Instant::now());
+    assert_eq!(app.page, ISSUES);
+    assert_eq!(app.section_request, 0);
+    app.list.record_mut(FIRST).unwrap().conflicts = vec![Conflict { at: 0, original: "/a".into(), kept: "/b".into(), how: "copy".into() }];
+    app.action(Action::Search(String::new()), Instant::now());
+    assert_eq!((app.section.as_str(), app.section_request), ("keptBothVersions", 1));
+}
+
+#[test]
+fn the_windows_own_settings_are_kept() {
+    let mut app = app(&[FIRST]);
+    let commands = app.action(Action::SetTrayPerAccount(true), Instant::now());
+    assert_eq!(commands, vec![Command::Save(DesktopSettings { tray_per_account: true, ..DesktopSettings::default() })]);
+    assert_eq!(app.action(Action::SetStartAtLogin(true), Instant::now()), vec![Command::SetAutostart(true)]);
+    app.message(Message::Autostart(Err("read-only".into())), Instant::now());
+    assert_eq!(app.desktop.autostart_error, "read-only");
+}
+
+fn jobs(commands: &[Command]) -> Vec<JobCommand> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Job(job) => Some(job.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A download of one of two accounts shows in Plasma under the account's name, while the
+/// setting is on; turned on again, a transfer waits its own two seconds again.
+#[test]
+fn a_long_transfer_shows_in_plasma_while_the_setting_is_on() {
+    use crate::transfer_jobs::PROMOTE_AFTER;
+    let mut app = app(&[FIRST, SECOND]);
+    app.desktop.show_progress = true;
+    let start = Instant::now();
+    app.list.record_mut(FIRST).unwrap().transfers.downloads =
+        vec![konedrive_dbus::rows::Transfer { path: "/home/u/aaaa/a.iso".into(), done: 1, total: 10 }];
+    assert!(jobs(&app.tick(start)).is_empty());
+    let shown = jobs(&app.tick(start + PROMOTE_AFTER));
+    let title = format!("Downloading from OneDrive — {}", app.list.record(FIRST).unwrap().label());
+    assert!(matches!(&shown[0], JobCommand::Start { id: 1, title: shown, .. } if *shown == title), "{shown:?}");
+
+    app.action(Action::SetShowProgress(false), start);
+    assert_eq!(jobs(&app.tick(start + PROMOTE_AFTER)), [JobCommand::Kill { id: 1 }]);
+    assert!(jobs(&app.tick(start + PROMOTE_AFTER * 3)).is_empty());
+    app.action(Action::SetShowProgress(true), start);
+    let again = start + PROMOTE_AFTER * 3;
+    assert!(jobs(&app.tick(again)).is_empty());
+    assert!(matches!(jobs(&app.tick(again + PROMOTE_AFTER))[0], JobCommand::Start { id: 2, .. }));
+
+    // The program leaving ends it, saying nothing.
+    assert_eq!(app.end_jobs(), [JobCommand::Kill { id: 2 }]);
+}
+
+/// The service gone: a job shown ends with an error at once, not as done later.
+#[test]
+fn a_service_that_stops_fails_the_jobs_shown() {
+    use crate::transfer_jobs::PROMOTE_AFTER;
+    let mut app = app(&[FIRST]);
+    app.desktop.show_progress = true;
+    let start = Instant::now();
+    app.list.record_mut(FIRST).unwrap().transfers.uploads =
+        vec![konedrive_dbus::rows::Transfer { path: "/home/u/aaaa/a.odt".into(), done: 1, total: 10 }];
+    app.tick(start);
+    assert!(matches!(&jobs(&app.tick(start + PROMOTE_AFTER))[0], JobCommand::Start { title, .. } if title == "Uploading to OneDrive"));
+    app.list.record_mut(FIRST).unwrap().sync_available = false;
+    assert_eq!(
+        jobs(&app.tick(start + PROMOTE_AFTER)),
+        [JobCommand::Finish { id: 1, error: Some("the KOneDrive service stopped".into()) }]
+    );
+}
+
+/// A notice of the other account opens the window on that account, at the notice's place.
+#[test]
+fn a_notice_opens_its_account_at_its_section() {
+    let mut app = app(&[FIRST, SECOND]);
+    let now = Instant::now();
+    app.show_account(Some(&path(SECOND)), "cantUpload", now);
+    assert_eq!((app.page, app.current_path()), (ISSUES, Some(path(SECOND))));
+    assert_eq!(app.section, "cantUpload");
+
+    app.show_account(Some(&path(FIRST)), "history", now);
+    assert_eq!((app.page, app.current_path()), (STATUS, Some(path(FIRST))));
+    assert!(app.history_shown);
+
+    // An account gone in the meantime: the one shown stays, at the notice's place.
+    app.show_account(Some(&path("/org/konedrive/Accounts/cccccccccccc")), "status", now);
+    assert_eq!((app.page, app.current_path()), (STATUS, Some(path(FIRST))));
+}

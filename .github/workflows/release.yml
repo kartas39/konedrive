@@ -138,13 +138,14 @@ jobs:
           name: konedrive-${{ needs.build.outputs.version }}-fc${{ matrix.fedora }}
           path: dist
 
-      # The daemon's package alone first, as a machine without Plasma has it;
-      # dbus-daemon for the private bus below. It brings in nothing of Qt.
-      - name: Install the daemon's package
+      # The generic package alone first, as a machine without Plasma has it;
+      # dbus-daemon for the private bus below, and Xvfb for the window. It
+      # brings in nothing of Qt.
+      - name: Install the generic package
         run: |
           rm -f dist/*.src.rpm
           ls -l dist
-          dnf -y install dbus-daemon dist/konedrive-[0-9]*.rpm
+          dnf -y install dbus-daemon xorg-x11-server-Xvfb dist/konedrive-[0-9]*.rpm
           if rpm -q qt6-qtbase; then
             echo "::error::the konedrive package brought in Qt"
             exit 1
@@ -155,36 +156,23 @@ jobs:
           konedrived --version
           dbus-run-session -- konedrivectl --version
 
-      # Then the window and the Dolphin plugins, as "sudo dnf install
-      # ./konedrive-*.rpm" has them too.
-      - name: Install the KDE package
-        run: dnf -y install dist/konedrive-kde-*.rpm
-
-      - name: The programs find their libraries
-        run: |
-          missing=0
-          for file in /usr/bin/konedrived /usr/bin/konedrivectl \
-                      $(rpm -ql konedrive-kde | grep -e '^/usr/bin/' -e '\.so$'); do
-            echo "== $file"
-            if ldd "$file" | grep 'not found'; then
-              missing=1
-            fi
-          done
-          exit "$missing"
-
-      # The window, with no display, on a bus of its own: it must load its
-      # QML and come up hidden, and is then stopped. "ready" is its last line
-      # of a start (app/main.cpp).
+      # The window, on a display of its own and a bus of its own: it must come
+      # up hidden, which needs every library it loads with dlopen, and is then
+      # stopped. "ready" is its last line of a start
+      # (crates/konedrive-window/src/program.rs).
       - name: The window starts
         env:
-          QT_QPA_PLATFORM: offscreen
-          QT_LOGGING_RULES: konedrive.app.debug=true
-          QT_FORCE_STDERR_LOGGING: "1"
           HOME: /tmp/home
           XDG_RUNTIME_DIR: /tmp/runtime
         run: |
           mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
           chmod 700 "$XDG_RUNTIME_DIR"
+          Xvfb :99 -nolisten tcp &
+          for _ in $(seq 50); do
+            [ -S /tmp/.X11-unix/X99 ] && break
+            sleep 0.1
+          done
+          export DISPLAY=:99
           set +e
           dbus-run-session -- timeout 30 konedrive --background >window.log 2>&1
           rc=$?
@@ -194,6 +182,23 @@ jobs:
             echo "::error::the window did not come up (exit $rc)"
             exit 1
           fi
+
+      # Then the Dolphin plugins, as "sudo dnf install ./konedrive-*.rpm" has
+      # them too.
+      - name: Install the KDE package
+        run: dnf -y install dist/konedrive-kde-*.rpm
+
+      - name: The programs find their libraries
+        run: |
+          missing=0
+          for file in /usr/bin/konedrived /usr/bin/konedrivectl /usr/bin/konedrive \
+                      $(rpm -ql konedrive-kde | grep '\.so$'); do
+            echo "== $file"
+            if ldd "$file" | grep 'not found'; then
+              missing=1
+            fi
+          done
+          exit "$missing"
 
   # Only a release (the build job's RELEASE).
   publish:

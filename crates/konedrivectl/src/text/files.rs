@@ -3,27 +3,16 @@ use konedrive_dbus::Refusal;
 
 use super::formats::{human_bytes, local_time};
 
-/// What each `Skipped()` reason means to the person whose file it is. The
-/// same sentences, word for word, as `skipReasonText` in `app/skipreasons.cpp`
-/// (each wrapped there in `i18n(...)`);
-/// `skip_reason_text_matches_every_branch_of_the_windows_skip_reason_text` (in
-/// `tests/sync_cli/wording.rs`) compares them with the C++ source, so the two cannot
-/// drift apart unnoticed.
+/// What each `Skipped()` reason means to the person whose file it is: the
+/// catalogue's sentence (`konedrive-text`), which the window shows too.
 pub fn skip_reason_text(reason: &str) -> &'static str {
-    match reason {
-        "name-too-long" => "The name is longer than Linux allows (255 bytes; a Cyrillic letter takes two).",
-        "personal-vault" => "The Personal Vault is locked separately and is not synced.",
-        "shared" => "A shared folder added to your OneDrive; shared folders are not synced yet.",
-        "onenote" => "A OneNote notebook, which is not a file.",
-        "reserved-name" => "The name begins with .konedrive-, which konedrive keeps for itself.",
-        _ => "It is neither a file nor a folder konedrive can show.",
-    }
+    konedrive_text::skipped::text(reason)
 }
 
 /// What `Skipped()` says keeps an item on this computer that the folder
 /// cannot hold any more (`waits`, as sent); `None` for an item that is not
-/// here. The catalogue's sentences (`konedrive-text`), which the window's
-/// generated table has too.
+/// here. The catalogue's sentences (`konedrive-text`), which the window
+/// shows too.
 pub fn still_here_text(waits: &str) -> Option<String> {
     konedrive_text::waits::text(waits)
 }

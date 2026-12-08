@@ -1,7 +1,9 @@
 # KOneDrive
 
-A OneDrive client for KDE Plasma on Linux, with Windows' "Files On-Demand": your OneDrive is a
-folder of files at their real sizes, and a file downloads when something reads it.
+A OneDrive client for the Linux desktop, with Windows' "Files On-Demand": your OneDrive is a
+folder of files at their real sizes, and a file downloads when something reads it. The window
+runs on any desktop, KDE Plasma, GNOME or another; in Dolphin, each file also shows its state, and
+its menu keeps it on this device or frees it up.
 
 ## Features
 
@@ -13,14 +15,16 @@ folder of files at their real sizes, and a file downloads when something reads i
   OneDrive's recycle bin; there is no second trash on this computer.
 - **Several accounts**, each with its own folder.
 - **Nothing is lost in a conflict.** A file changed on both sides is kept twice, and listed.
+- **A window and a tray icon** — one icon per account — with the state of each account, what is
+  being transferred, recent activity, conflicts, and what could not be synced and why. It follows
+  the desktop's light or dark scheme and its accent colour.
 - **Dolphin.** An emblem on every file — online-only, downloading, downloaded, kept — and a
   right-click menu: keep, free up, open in OneDrive's web interface. Previews of images, videos, PDFs
   and office documents come from OneDrive without downloading the file.
-- **A window and a tray icon** — one icon per account — with the state of each account, what is
-  being transferred, recent activity, conflicts, and what could not be synced and why.
 - **Pause**, for a few hours or until resumed; and by itself on a metered connection or on battery,
   if you want.
-- **Notifications and progress** in Plasma, and an entry per account in Places.
+- **Notifications** on any desktop, an entry per account in the file manager's places (Dolphin's,
+  Nautilus's and the file dialogs'), and on Plasma the progress of long transfers.
 - **Everything from the command line too**: `konedrivectl` does whatever the window does.
 - **Nothing runs as root.** The folder is a FUSE mount the daemon serves as you.
 
@@ -35,17 +39,17 @@ folder of files at their real sizes, and a file downloads when something reads i
 
 ## Status
 
-Alpha. Built for Fedora 44 and 45 with KDE Plasma 6. Personal Microsoft accounts and work or school
-accounts (Microsoft 365, OneDrive for Business).
+Alpha. Packaged for Fedora 44 and 45; checked on KDE Plasma 6. Personal Microsoft accounts and work
+or school accounts (Microsoft 365, OneDrive for Business).
 
 ## Install
 
-Needs FUSE 3 (`fuse3`, which the package asks for), KDE Plasma 6, Qt 6.8+ and KDE Frameworks
-6.21+.
+Needs FUSE 3 (`fuse3`, which the package asks for). The Dolphin plugins need KDE Frameworks 6.21+.
+On GNOME the tray icon needs the AppIndicator extension.
 
-Download the two RPMs of the latest release for your Fedora (`.fc44` or `.fc45` in the name) from
-the Releases page — `konedrive` (the service and the command line) and `konedrive-kde` (the window
-and the Dolphin plugins), not the `.src.rpm` — and install them:
+Download the RPMs of the latest release for your Fedora (`.fc44` or `.fc45` in the name) from
+the Releases page — `konedrive` (the service, the command line and the window) and, if you use
+Dolphin, `konedrive-kde` (the Dolphin plugins); not the `.src.rpm` — and install them:
 
 ```
 sudo dnf install ./konedrive-*.rpm

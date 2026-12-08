@@ -6,26 +6,32 @@ change is in [CONTRIBUTING.md](../CONTRIBUTING.md); the map of the code is
 
 ## Build dependencies (Fedora)
 
+The daemon, `konedrivectl` and the window:
+
 ```
-sudo dnf install rust cargo cmake extra-cmake-modules gcc-c++ qt6-qtbase-devel \
-  qt6-qtdeclarative-devel kf6-kirigami-devel kf6-kirigami-addons-devel kf6-ki18n-devel \
-  kf6-kcoreaddons-devel kf6-kconfig-devel kf6-knotifications-devel \
-  kf6-kstatusnotifieritem-devel kf6-kdbusaddons-devel kf6-kio-devel kf6-kwindowsystem-devel \
-  kf6-kjobwidgets-devel dbus-daemon desktop-file-utils
+sudo dnf install rust cargo gcc-c++ fontconfig-devel freetype-devel dbus-daemon desktop-file-utils
 ```
 
-These are what `app/CMakeLists.txt` and `dolphin/CMakeLists.txt` look for.
+A stable Rust toolchain (edition 2021) is needed. The window's first build downloads Skia's
+prebuilt library from GitHub (the `skia-bindings` crate's build script).
 
-A stable Rust toolchain (edition 2021), CMake 3.24+ and Extra CMake Modules are needed.
+The Dolphin plugins, what `dolphin/CMakeLists.txt` looks for; CMake 3.24+:
+
+```
+sudo dnf install cmake extra-cmake-modules qt6-qtbase-devel kf6-ki18n-devel kf6-kcoreaddons-devel \
+  kf6-kio-devel
+```
 
 ## What it needs to run
 
 - **FUSE 3**: the daemon serves each sync folder as a FUSE mount, put on and taken off with
   `fusermount3` (the `fuse3` package). Nothing runs as root.
-- **KDE Plasma 6 and Qt 6.8 or later.**
-- **KDE Frameworks 6.21 or later.** The build asks for 6.8, but with KIO before 6.21 "Move to
-  Trash" in a sync folder copies the file into the home trash, which downloads it
-  ([kio-behavior.md](kio-behavior.md), D; limitations log K34).
+- **The window**: a Wayland or X11 desktop. It loads xkbcommon, Wayland's and X11's client
+  libraries when it starts, and draws with EGL where there is one. Its tray icons need a tray that
+  shows StatusNotifierItems (Plasma's; GNOME's with the AppIndicator extension).
+- **The Dolphin plugins**: Qt 6.8 or later and KDE Frameworks 6.21 or later. The build asks for
+  6.21: with KIO before it "Move to Trash" in a sync folder copies the file into the home trash,
+  which downloads it ([kio-behavior.md](kio-behavior.md), D; limitations log K34).
 
 ## Building the RPM packages
 
@@ -79,8 +85,8 @@ sudo dnf install ./target/rpm/RPMS/x86_64/konedrive-*.rpm
 
 `scripts/dev-uninstall.sh` runs as you. It stops the daemon, removes exactly the files
 `scripts/dev-install.sh` installed, and reloads your systemd and D-Bus. It never touches your
-settings (`~/.config/konedrive/config.toml`), the tree stores, the refresh tokens in KWallet or
-the sync folders, so the packaged daemon carries on from where this one stopped. It points
+settings (`~/.config/konedrive/config.toml`), the tree stores, the refresh tokens in the secret
+store or the sync folders, so the packaged daemon carries on from where this one stopped. It points
 "Start at login" at `/usr/bin/konedrive`, and it points out Dolphin plugins you installed for
 your user by hand: remove those, and `~/.config/plasma-workspace/env/konedrive-dolphin.sh`,
 as "The Dolphin plugins" below says, so that Dolphin loads the packaged ones. If the KOneDrive
@@ -143,10 +149,13 @@ by their D-Bus error names (`org.konedrive.Error.ModifiedLocally`,
 
 ```
 cargo test --workspace
-cmake -S app -B build/app -DBUILD_TESTING=ON && cmake --build build/app && ctest --test-dir build/app --output-on-failure
 ```
 
-The Secret Service test touches your real KWallet (under a test-only attribute) and is opt-in:
+The window's tests (`cargo test -p konedrive-window`) need no display: its pages run on Slint's
+testing backend, and its connections on private buses.
+
+The Secret Service test touches your real secret store, KWallet or GNOME Keyring (under a
+test-only attribute), and is opt-in:
 
 ```
 cargo test -p konedrived secret_service_round_trip -- --ignored

@@ -10,11 +10,8 @@ and the tests in full, and
 [`docs/design/`](docs/design/README.md) for how the system works and why. In short:
 
 ```
-sudo dnf install rust cargo cmake extra-cmake-modules gcc-c++ qt6-qtbase-devel \
-  qt6-qtdeclarative-devel kf6-kirigami-devel kf6-kirigami-addons-devel kf6-ki18n-devel \
-  kf6-kcoreaddons-devel kf6-kconfig-devel kf6-knotifications-devel \
-  kf6-kstatusnotifieritem-devel kf6-kdbusaddons-devel kf6-kio-devel kf6-kwindowsystem-devel \
-  kf6-kjobwidgets-devel dbus-daemon desktop-file-utils
+sudo dnf install rust cargo gcc-c++ fontconfig-devel freetype-devel dbus-daemon desktop-file-utils \
+  cmake extra-cmake-modules qt6-qtbase-devel kf6-ki18n-devel kf6-kcoreaddons-devel kf6-kio-devel
 cargo build --workspace
 ```
 
@@ -23,16 +20,15 @@ cargo build --workspace
 There are three layers; run all of them before sending a change that touches the code they
 cover.
 
-**Rust workspace** (daemon, CLI and the crates below them):
+**Rust workspace** (the daemon, the CLI, the window and the crates below them):
 
 ```
 cargo test --workspace
 ```
 
-**Qt/Kirigami app and Dolphin plugins** (CMake + ctest):
+**The Dolphin plugins** (CMake + ctest):
 
 ```
-cmake -S app -B build/app -DBUILD_TESTING=ON && cmake --build build/app && ctest --test-dir build/app --output-on-failure
 cmake -S dolphin -B build/dolphin -DBUILD_TESTING=ON && cmake --build build/dolphin && ctest --test-dir build/dolphin --output-on-failure
 ```
 
@@ -101,7 +97,7 @@ scripts/check-structure.sh
      `#[cfg(test)]` function or constant in a source file is held to the layer order.
    - **Tests in a source file** are found by `#[test]`, `#[tokio::test]` and a
      `#[cfg(test)] mod … {` at the start of a line; a test attribute a macro writes is not.
-   - **Size**: only `.rs`, `.cpp`, `.h`, `.qml`, `.sh`, `.py` and `.md` files are counted.
+   - **Size**: only `.rs`, `.cpp`, `.h`, `.sh`, `.py` and `.md` files are counted.
    - **The code map** is kept by hand: nothing checks that every file has its line there.
 
 7. **Locks.** A lock of `std::sync` is taken through `crate::panic::lock`, `read` or `write`,
@@ -171,14 +167,15 @@ and `konedrivectl` all take it from there. For a new code:
    `src/files.rs` of `konedrive-text` — written as the window or the plugin shows it. One
    sentence, unless the clients must name their own controls. The crate's tests fail until
    the code has an entry; an entry may say that the code has no sentence.
-3. **The generated C++**: write it again and commit it with the change:
+3. **The generated C++**, for a refusal (the Dolphin plugin's sentences): write it again and
+   commit it with the change:
 
 ```
 KONEDRIVE_UPDATE_GENERATED=1 cargo test -p konedrive-text
 ```
 
-`app/generated/` and `dolphin/src/generated/` are never edited by hand. `cargo test -p
-konedrive-text` fails when they are not what the catalogue gives, and runs on every pull request
+`dolphin/src/generated/` is never edited by hand. `cargo test -p
+konedrive-text` fails when it is not what the catalogue gives, and runs on every pull request
 and before a release is built.
 
 ## The limitations log

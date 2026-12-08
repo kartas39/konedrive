@@ -2,7 +2,8 @@
 # Builds everything and installs it for the current user under ~/.local: a development
 # build, with the dev-tools feature — the token export (`konedrivectl dev
 # export-access-token`, `org.konedrive.TokenExport`) that the stress tests and the test-account
-# harness need. The released package has neither. The daemon needs `fusermount3` (fuse3).
+# harness need. The released package has neither. The daemon needs `fusermount3` (fuse3); the
+# window builds against fontconfig and freetype (`fontconfig-devel`, `freetype-devel`).
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -17,9 +18,14 @@ install -Dm755 "$root/target/release/konedrivectl" "$prefix/bin/konedrivectl"
 install -Dm644 "$root/packaging/systemd/konedrived.service" "$config_home/systemd/user/konedrived.service"
 install -Dm644 "$root/packaging/dbus/org.konedrive.Daemon.service" "$data_home/dbus-1/services/org.konedrive.Daemon.service"
 
-cmake -S "$root/app" -B "$root/build/app-release" -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=OFF
-cmake --build "$root/build/app-release"
-cmake --install "$root/build/app-release"
+# The window. "Start at login" starts the program installed here.
+KONEDRIVE_INSTALLED_PROGRAM="$prefix/bin/konedrive" \
+    cargo build --release --manifest-path "$root/Cargo.toml" -p konedrive-window
+install -Dm755 "$root/target/release/konedrive" "$prefix/bin/konedrive"
+launcher="$data_home/applications/org.konedrive.KOneDrive.desktop"
+mkdir -p "$(dirname "$launcher")"
+sed "s|^Exec=konedrive\$|Exec=$prefix/bin/konedrive|" "$root/packaging/applications/org.konedrive.KOneDrive.desktop" >"$launcher"
+grep -qxF "Exec=$prefix/bin/konedrive" "$launcher"
 
 systemctl --user daemon-reload
 busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null

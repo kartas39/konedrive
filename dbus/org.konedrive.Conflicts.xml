@@ -12,7 +12,6 @@
          its own. One whose kept file is gone is dropped. -->
     <method name="List">
       <arg name="conflicts" type="a(xsss)" direction="out"/>
-      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="KonedriveConflictList"/>
     </method>
     <!-- Removes a conflict from the list, by the full path of the kept
          version; the file itself is not touched. -->

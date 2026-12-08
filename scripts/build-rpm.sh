@@ -2,7 +2,7 @@
 # Builds the RPM packages from the committed tree (HEAD), as yourself: no root.
 #
 #     scripts/build-rpm.sh                   # both binary packages and the source RPM
-#     scripts/build-rpm.sh --sources-only    # only the two source tarballs
+#     scripts/build-rpm.sh --sources-only    # only the source tarballs
 #     scripts/build-rpm.sh --version X.Y.Z   # a release (the release workflow): X.Y.Z must be
 #                                            # the version in Cargo.toml
 #     scripts/build-rpm.sh --dev-tools       # a local development package: its daemon
@@ -80,7 +80,7 @@ mkdir -p "$top/SOURCES" "$top/SPECS" "$top/tree" "$top/vendor-stage"
 # The committed tree, with the version written into its copies of Cargo.toml,
 # Cargo.lock (every package without a source: the workspace's own) and the
 # spec (Version:, the commit and build_version globals its %build hands to
-# Cargo and CMake, and a changelog entry above the others, dated with HEAD's
+# Cargo, and a changelog entry above the others, dated with HEAD's
 # commit, in the name of the spec's newest entry). The build stops if a line
 # it expects is not there.
 tree="$top/tree/$name"
@@ -137,11 +137,40 @@ mkdir -p "$stage/.cargo"
 # path dependency), which a directory source must not hold.
 (cd "$stage" && cargo vendor --locked --manifest-path "$tree/Cargo.toml" crates-io) >"$stage/.cargo/config.toml"
 tar -czf "$top/SOURCES/$name-vendor.tar.gz" -C "$stage" crates-io .cargo
+
+# Source2: Skia's prebuilt library, which skia-bindings' build script would download when the
+# window is built; the spec hands it the file instead (SKIA_BINARIES_URL), so that the build
+# reaches no network. The archive is named by skia-bindings' key: the first 20 digits of the
+# commit the crate was made from, the target, and the Skia features the build asks of it, sorted,
+# in the key's spelling (its build_support/features.rs). A key this gets wrong names no archive,
+# and the download stops the script.
+skia=$stage/crates-io/skia-bindings
+skia_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$skia/Cargo.toml" | head -n 1)
+skia_commit=$(sed -n 's/^ *"sha1": "\([0-9a-f]\{20\}\)[0-9a-f]*",*$/\1/p' "$skia/.cargo_vcs_info.json")
+target=$(rustc -vV | sed -n 's/^host: //p')
+skia_features=$(cargo tree --locked --manifest-path "$tree/Cargo.toml" -p konedrive-window \
+        -e features -i skia-bindings --target "$target" --prefix none |
+    sed -n 's/^skia-bindings feature "\([^"]*\)".*$/\1/p' | LC_ALL=C sort -u | awk '
+        BEGIN {
+            n = split("pdf gl egl x11 wayland vulkan metal d3d ganesh graphite textlayout svg skottie", ids, " ")
+            for (i = 1; i <= n; i++) key[ids[i]] = ids[i]
+            key["webp-encode"] = "webpe"; key["webp-decode"] = "webpd"
+            key["embed-freetype"] = "ftembed"; key["freetype-woff2"] = "ftwoff2"
+            key["jpeg-encode"] = "jpege"; key["jpeg-decode"] = "jpegd"
+        }
+        $0 in key { print key[$0] }' | LC_ALL=C sort | paste -sd- -)
+for part in "$skia_version" "$skia_commit" "$target" "$skia_features"; do
+    [ -n "$part" ] || { echo "could not name Skia's prebuilt archive (skia-bindings $skia_version)" >&2; exit 1; }
+done
+skia_key=$skia_commit-$target-$skia_features
+echo "Skia: skia-binaries-$skia_key ($skia_version)"
+curl --fail --location --silent --show-error --output "$top/SOURCES/$name-skia.tar.gz" \
+    "https://github.com/rust-skia/skia-binaries/releases/download/$skia_version/skia-binaries-$skia_key.tar.gz"
 rm -rf "$stage" "$top/tree"
 
 if [ "$sources_only" = yes ]; then
     echo "Source tarballs ($version):"
-    ls -1 "$top/SOURCES/$name.tar.gz" "$top/SOURCES/$name-vendor.tar.gz"
+    ls -1 "$top/SOURCES/$name.tar.gz" "$top/SOURCES/$name-vendor.tar.gz" "$top/SOURCES/$name-skia.tar.gz"
     exit 0
 fi
 

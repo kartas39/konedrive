@@ -44,9 +44,9 @@ A change that adds, moves or removes a file changes its line here.
 | `crates/konedrive-fs` | A folder's files on the local filesystem: konedrive's extended attributes and modes, the feature probe |
 | `crates/konedrive-reason` | Why a change is kept back: the reasons, their spellings and groups |
 | `crates/konedrive-dbus` | D-Bus names and client proxies of the daemon, for `konedrivectl` and tests |
-| `crates/konedrive-text` | What the codes mean, in words: the one catalogue of sentences, and the C++ generated from it |
+| `crates/konedrive-text` | What the codes mean, in words: the one catalogue of sentences, and the Dolphin plugins' C++ generated from it |
+| `crates/konedrive-window` | The window and its tray icons (Slint) |
 | `dbus/` | The D-Bus interfaces as XML: the contract between the daemon and its clients |
-| `app/` | The window and the tray icon (Qt 6, Kirigami) |
 | `dolphin/` | The Dolphin plugins: overlay emblems and the context menu |
 | `vendor/fuser` | The `fuser` crate with one change (`vendor/fuser/README.konedrive.md`); not mapped here |
 | `tests/fuse-probe` | The VM suite: a sync folder mounted for real, in a virtme-ng VM |
@@ -57,8 +57,8 @@ A change that adds, moves or removes a file changes its line here.
 Which crate uses which, lowest first: `konedrive-fs` and `konedrive-reason` (which use nothing);
 `konedrive-graph`; `konedrive-tree` (uses `konedrive-fs` and `konedrive-reason`; it does not
 know `konedrive-graph`); `konedrive-dbus`; `konedrive-text` (uses `konedrive-reason` and
-`konedrive-dbus`); then `konedrived` (which uses `konedrive-text` in its tests only) and
-`konedrivectl`.
+`konedrive-dbus`); then `konedrived` (which uses `konedrive-text` in its tests only),
+`konedrivectl` and `konedrive-window` (which uses `konedrive-tree` in its tests only).
 
 ## How a change travels
 
@@ -84,7 +84,7 @@ know `konedrive-graph`); `konedrive-dbus`; `konedrive-text` (uses `konedrive-rea
 | The Rust workspace | `cargo test --workspace` | The unit tests of every crate and the integration tests in `crates/*/tests/`, on private buses, temporary directories and wiremock; nothing is mounted |
 | One crate, or one test binary | `cargo test -p konedrived --lib`, `cargo test -p konedrivectl --test sync_cli` | The same, narrowed while working on one part |
 | The development build's tests | `cargo test -p konedrived -p konedrivectl --features konedrived/dev-tools,konedrivectl/dev-tools` | The token export and the signed-out account (`dbus/token_export.rs`, `dbus/dev_tools.rs`, `konedrivectl dev`) |
-| The window | `cmake -S app -B build/app -DBUILD_TESTING=ON && cmake --build build/app && ctest --test-dir build/app --output-on-failure` | `app/tests/` |
+| The window | `cargo test -p konedrive-window` | Its decisions, its connections against fakes on private buses, and its pages on Slint's testing backend, with no display |
 | The Dolphin plugins | `cmake -S dolphin -B build/dolphin -DBUILD_TESTING=ON && cmake --build build/dolphin && ctest --test-dir build/dolphin --output-on-failure` | `dolphin/tests/` |
 | The VM suite | `tests/fuse-probe/run.sh [<group>…]`; `ONLY="<scenario>"` for one scenario | The daemon's service and `konedrivectl` over a sync folder that is mounted for real, on ext4 in a virtme-ng VM, over the fake OneDrive: nothing is mounted on the host. Groups: `service`, `mounted_folder`, `file_writes`, `file_reads`, `daemon_restarts`, `cli`; by name only, `kio_trash` |
 | The test account | `konedrive-write-test` (`tests/write-account`) | Writes to OneDrive itself, through the guards; rare, never the user's real account |
@@ -968,128 +968,109 @@ Each has its file in `crates/konedrived/src/dbus/`.
 - `src/files.rs` — a file not kept, unpinned, freed up or opened in OneDrive: every name of
   `Refusal`, and the Dolphin plugin's own sentences. `[tests]`
 - `src/menu.rs` — why an entry of Dolphin's menu is disabled: the tooltips. `[tests]`
-- `src/cpp.rs` — the generator of the C++ files, and the window's (`app/generated/`).
+- `src/skipped.rs` — why an item OneDrive has is not shown in the folder: every reason of
+  `Folder.Skipped()`.
+- `src/cpp.rs` — the generator of the C++ files.
 - `src/cpp/plugin.rs` — the Dolphin plugin's (`dolphin/src/generated/`).
 - `tests/generated.rs` — tests: the generated files in git are what the generator writes now;
   with `KONEDRIVE_UPDATE_GENERATED=1` it rewrites them.
 
-## `app/`: the window
+## `crates/konedrive-window`: the window
 
-### `app/`
+### `crates/konedrive-window/`
 
-- `CMakeLists.txt` — the build; reads the version from `Cargo.toml`.
-- `main.cpp` — the program: single instance, the window, the tray.
-- `Main.qml` — the window: pages chosen from a sidebar, each shown only while there is something
-  on it to see or do; the sidebar's foot names the version, links to the releases (saying when a
-  newer one is out) and names a daemon of another build.
-- `qmlregistration.h` — what the QML finds in `org.konedrive.app`.
-- `daemoncontroller.h`, `daemoncontroller.cpp` — the manager object, `org.konedrive.Accounts`.
-- `accountsmodel.h`, `accountsmodel.cpp` — the accounts, each with its controllers; Sign In, with
-  an app registration of the user's own or not, and its link.
-- `currentaccount.h`, `currentaccount.cpp` — the account the window shows.
-- `folderchoice.h`, `folderchoice.cpp` — what a folder picked for an account is, as its folder
-  (`checkFolder`), and `FolderChoice`: a free one registered, a folder that stopped forgotten
-  first; why one that is not free is refused.
-- `foldertext.h` — a folder's path as the window writes it, from `~`.
-- `timetext.h` — a moment as the window writes it: the time of day today, else the date too.
-- `accountcontroller.h`, `accountcontroller.cpp` — one account's `org.konedrive.Account`, with
-  the switch of its mode and the change of its app registration.
-- `synccontroller.h`, `synccontroller.cpp` — one account's folder, for QML, with the speeds and
-  transfers of the last two minutes for the charts.
-- `synctypes.h` — the structured types of the folder's interfaces.
-- `skippeditem.h` — one entry of `Skipped()` and of `NotUploaded()`.
-- `accountstatus.h`, `accountstatus.cpp` — one summary of an account and its folder: the state
-  the daemon decided (`Folder.Overall`), in words by its reason.
-- `appstatus.h`, `appstatus.cpp` — the whole app's state, for the tray: the worst of the accounts'.
-- `activitymodel.h`, `activitymodel.cpp` — the activity list: as many events as the daemon keeps.
-- `conflictmodel.h`, `conflictmodel.cpp` — the "Kept Both Versions" list.
-- `transfermodel.h`, `transfermodel.cpp` — the downloads under way.
-- `uploadreasons.h`, `uploadreasons.cpp` — why a change is not uploaded, in words: the entry
-  functions; the sentences are generated.
-- `skipreasons.h`, `skipreasons.cpp` — why the folder cannot show an item, in words: the same
-  sentences as `konedrivectl`'s, compared by its test.
-- `generated/reasontexts.h`, `generated/reasontexts.cpp` — generated from `konedrive-text`, not
-  edited: the window's sentence for every reason, and how a reason is cut into its parts.
-- `notifier.h`, `notifier.cpp` — the notifications.
-- `windowsection.h` — where a click on a notification opens the window: Status, Status with its
-  History unfolded, or a section of Issues.
-- `konedrive.notifyrc` — the notification events.
-- `trayicon.h`, `trayicon.cpp` — the app in the tray: one icon for every account, or one each.
-- `trayitem.h`, `trayitem.cpp` — one tray icon and its menu.
-- `traysettings.h`, `traysettings.cpp` — the setting for an icon per account.
-- `downloadprogresscontroller.h`, `downloadprogresscontroller.cpp` — long downloads reported
-  to Plasma as jobs.
-- `downloadjob.h`, `downloadjob.cpp` — one such job.
-- `downloadjobtracker.h`, `downloadjobtracker.cpp` — where a job is registered.
-- `downloadprogresssettings.h`, `downloadprogresssettings.cpp` — the setting for it.
-- `placescontroller.h`, `placescontroller.cpp` — one entry per folder in KDE's Places.
-- `placessettings.h`, `placessettings.cpp` — the setting for it.
-- `autostart.h`, `autostart.cpp` — start at login.
-- `selfrestart.h`, `selfrestart.cpp` — the window restarts as the installed program after an update.
-- `serviceunit.h`, `serviceunit.cpp` — the daemon's systemd unit: starting it, and its log.
-- `buildversion.h`, `buildversion.cpp` — a build's version (`X.Y.Z`, `X.Y.Z-dev.N`, a tag
-  `vX.Y.Z`), read and ordered as RPM orders the packages.
-- `releasecheck.h`, `releasecheck.cpp` — the newer release on GitHub: asked once a day while the
-  setting is on, said in the sidebar's foot and notified once.
-- `org.konedrive.KOneDrive.desktop.in` — the desktop entry.
+- `Cargo.toml` — the program `konedrive`: Slint, pinned, with the Fluent style, the Skia renderer
+  and the winit backend; zbus on tokio. No Qt and no KDE library.
+- `build.rs` — compiles the `.slint` files into the program; a debug build keeps the elements'
+  names, which the page tests find them by.
 
-### `app/qml/`
+### `crates/konedrive-window/src/`
 
-- `AccountSwitcher.qml` — the top of the sidebar: the OneDrive the pages show, and adding one.
-- `SignInPage.qml` — adding a OneDrive: Sign In for the first one, with an app registration of
-  the user's own or not, the wait for Microsoft's sign-in in the browser, its link, Cancel.
-- `AppRegistrationDialog.qml` — an app registration of the user's own, entered for adding a
-  OneDrive or for changing one's.
-- `StatusPage.qml` — the start page: Sync Now, Pause and Open Folder; what the folder is doing or
-  what stops it, with the one thing to do, and a line of what Issues lists; the space, with Free Up
-  Space and Unpin All; each way's card, the pool and the files moving now; History, folded, with
-  its search. With no working folder, choosing one.
-- `StorageBar.qml` — the space in one bar: what is on this device and the rest of what is used in
-  OneDrive, of its storage, with what is always kept.
-- `TransferCard.qml` — one way's card: the speed, the files moving, what is left, and the chart
-  of the last two minutes.
-- `StoppedFolderCard.qml` — a folder that stopped, on Status: why, Try Again, what is not uploaded,
-  and Use Another Folder….
-- `FolderPicker.qml` — the dialog that picks an account's folder, opened again with why while the
-  folder picked cannot be it.
-- `UnsentChangesPrompt.qml` — a question whose answer leaves the folder behind: it says first how
-  many changes made here are not uploaded.
-- `DisconnectDialog.qml` — that question before an account is disconnected.
-- `AnotherFolderDialog.qml` — that question before another folder is used.
-- `ListPage.qml` — a page that is one long list, drawn as a page of FormCards.
-- `FormCardRow.qml` — a row of that list, on a card-coloured band.
-- `IssuesPage.qml` — what needs the user, in one list: the changes that can't upload, the files
-  whose both versions were kept, what can't be shown in the folder.
-- `OneDriveSettingsPage.qml` — one OneDrive's settings: its account and app registration, two-way
-  sync, folder, previews and the free space its downloads leave.
-- `SettingsPage.qml` — the whole app's settings, and Quit.
-- `ServiceCard.qml` — the KOneDrive service is not running: start it, or read its log.
+The program's state and its decisions are plain Rust, tested without a bus or a window; the
+parts that speak to the desktop are each tested against a fake of the service on a private bus.
 
-### `app/tests/`
+- `main.rs` — the program: `--background`, `--version`, `--help`; logging; then `program.rs`.
+- `program.rs` — the running program: the window, the `App` it shows, and what the App's commands
+  do outside it, on the event loop's thread; the daemon's calls on the tokio worker.
+- `app.rs` — the window's state as a whole: what the service says and what the user does change
+  it and give the commands to carry out. `[tests]`
+- `callbacks.rs` — each callback of the pages, as the action it is; the page tests, on Slint's
+  testing backend, click and read the window through it. `[tests]`
+- `view.rs` — everything the window shows, decided from the `App` and the clock, and set into the
+  pages, the lists row by row. `[tests]`
+- `window_view.rs` — the window around the pages: which page shows, its title, the switcher, the
+  dialogs' texts. `[tests]`
+- `status_view.rs` — what Status shows: the state, the space, the charts, the files moving,
+  History. `[tests]`
+- `issues_view.rs` — what Issues shows: Can't Upload, Kept Both Versions, Can't Be Shown in the
+  Folder. `[tests]`
+- `settings_view.rs` — what OneDrive Settings, Settings and the page that adds a OneDrive show.
+  `[tests]`
+- `daemon_connection.rs` — the two connections to the daemon, the signals listened to, and the
+  calls to `org.konedrive.Accounts`. `[tests]`
+- `account_connection.rs` — one account's objects: the calls made to them and what comes back.
+  `[tests]`
+- `properties.rs` — an interface's properties as `GetAll` and `PropertiesChanged` give them.
+  `[tests]`
+- `properties/testing.rs` — maps of properties written in tests.
+- `account_list.rs` — the accounts in the daemon's order, the one shown, the adding and the
+  removal under way. `[tests]`
+- `account_record.rs` — what the daemon last said of one account, and the window's calls to it
+  under way: the switch of the mode and the change of the app registration. `[tests]`
+- `sign_in_wait.rs` — adding a OneDrive while its sign-in waits in the browser. `[tests]`
+- `app_registration.rs` — an app registration of the user's own: checked as it is typed, and
+  its line on OneDrive Settings. `[tests]`
+- `account_status.rs` — what the window and the tray say of one account, from `Folder.Overall`.
+  `[tests]`
+- `app_status.rs` — the one tray icon's state: the most serious of the accounts'. `[tests]`
+- `speed_history.rs` — two minutes of transfers, a sample a second, for the charts. `[tests]`
+- `skip_reason.rs` — why an item OneDrive has is not shown in the folder, and where it still is.
+  `[tests]`
+- `folder_choice.rs` — whether a folder picked can be an account's folder, and why not. `[tests]`
+- `folder_dialog.rs` — the dialog that picks the folder: the desktop's own, through the
+  FileChooser portal. With no portal, or one that fails or does not answer, the window's own
+  dialog takes the folder typed.
+- `folder_text.rs` — a folder's path as the window writes it, from `~`. `[tests]`
+- `time_text.rs` — a moment as the window writes it: the time of day today, else the date too.
+  `[tests]`
+- `data_size.rs` — a number of bytes in IEC units. `[tests]`
+- `tray_icons.rs` — the tray: one StatusNotifierItem for every account, or one per account.
+  `[tests]`
+- `notifier.rs` — what KOneDrive tells in notifications, from each account's events. `[tests]`
+- `desktop_notifications.rs` — notifications through `org.freedesktop.Notifications`, and their
+  clicks. `[tests]`
+- `transfer_jobs.rs` — long downloads and uploads as jobs in Plasma's progress. `[tests]`
+- `plasma_job_view.rs` — Plasma's job view, spoken as KJobWidgets speaks it. `[tests]`
+- `places_entries.rs` — each account's folder in KDE's places file and GTK's bookmarks file.
+  `[tests]`
+- `opener.rs` — a web page or a folder opened, and files shown selected in the file manager.
+  `[tests]`
+- `single_instance.rs` — one KOneDrive at a time; a second start shows the first one's window.
+  `[tests]`
+- `autostart.rs` — "Start at login": the XDG autostart entry. `[tests]`
+- `konedriverc.rs` — the window's own settings, `konedriverc`'s `[General]` group. `[tests]`
+- `service_unit.rs` — the KOneDrive service's unit: started from the window, its journal read.
+  `[tests]`
+- `release_check.rs` — the check for a newer release on GitHub, once a day. `[tests]`
+- `build_version.rs` — a version as builds and releases name it, and which comes first.
+  `[tests]`
+- `self_restart.rs` — a newer package installed: the window starts the installed program in its
+  place. `[tests]`
+- `icons.rs` — the Fluent icons, built into the program and found by name.
 
-- `fakedaemon.h` — a stand-in for `konedrived` on the tests' private bus.
-- `session-bus.conf` — that bus.
-- `accountcontrollertest.cpp` — `AccountController`.
-- `accountsmodeltest.cpp` — `DaemonController`, `AccountsModel`, `CurrentAccount`.
-- `appstatustest.cpp` — `AccountStatus`, `AppStatus`.
-- `folderchoicetest.cpp` — what a folder picked is, a case each, how a folder is written,
-  `FolderChoice`.
-- `synccontrollertest.cpp` — `SyncController`.
-- `reasontextstest.cpp` — every reason reads as it did before its sentence was generated.
-- `modelstest.cpp` — the transfer, activity and conflict models.
-- `notifiertest.cpp` — `Notifier`.
-- `dialogstest.cpp` — the window's pages and confirmations, against the fake daemon.
-- `serviceunittest.cpp` — `ServiceUnit`.
-- `releasechecktest.cpp` — `BuildVersion`, what a latest release is to a build, a case each, and
-  `ReleaseCheck`.
-- `downloadprogresscontrollertest.cpp` — `DownloadProgressController`.
-- `downloadprogresssettingstest.cpp` — `DownloadProgressSettings`.
-- `placescontrollertest.cpp` — `PlacesController`.
-- `autostarttest.cpp` — `Autostart`.
-- `singleinstancetest.cpp` — a second launch shows the first one's window.
-- `selfrestarttest.cpp` — the window restarts once its program file is replaced and the daemon is back.
-- `qmlcachetest.cpp` — the QML runs from the binary, never from Qt's disk cache.
-- `CacheProbe.qml` — a file of that test.
+### `crates/konedrive-window/ui/`
+
+- `main.slint` — the window: the sidebar, folded into a drawer when narrow, the pages and the
+  dialogs.
+- `store.slint` — what the pages show and what their buttons ask for; the program sets it.
+- `sidebar.slint` — the account switcher, the pages, Settings, and the version at the foot.
+- `status.slint` — Status.
+- `issues.slint` — Issues.
+- `settings.slint` — OneDrive Settings, Settings, and the page that adds a OneDrive.
+- `dialogs.slint` — the dialogs, drawn over the window.
+- `controls.slint` — the window's own pieces: icons, labels, cards and their rows.
+- `theme.slint` — the Fluent style's palette, spacing, type sizes and status colours.
+- `icons/` — the Fluent icons, as SVG (MIT).
 
 ## `dolphin/`: the Dolphin plugins
 
@@ -1228,6 +1209,7 @@ What `docs/kio-behavior.md` was measured with.
 ### `packaging/`
 
 - `rpm/konedrive.spec` — the two packages.
+- `applications/org.konedrive.KOneDrive.desktop` — the window's launcher entry.
 - `systemd/konedrived.service` — the daemon's user unit.
 - `dbus/org.konedrive.Daemon.service` — the daemon started by the bus.
 

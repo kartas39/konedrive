@@ -9,19 +9,23 @@ fixed: [limitations/](limitations/README.md).
 
 KOneDrive is two packages, for Fedora 44 and 45 (x86_64):
 
-- `konedrive` — the service and `konedrivectl`;
-- `konedrive-kde` — the window, with its tray icon, and the Dolphin plugins, for KDE Plasma.
+- `konedrive` — the service, `konedrivectl` and the window, with its tray icon, on any desktop:
+  KDE Plasma, GNOME or another;
+- `konedrive-kde` — the Dolphin plugins, for KDE's file manager.
 
-It needs KDE Plasma 6 with KDE Frameworks 6.21 or later, and FUSE 3 (`fuse3`, which the package
-asks for).
+It needs FUSE 3 (`fuse3`, which the package asks for). The Dolphin plugins need KDE Frameworks
+6.21 or later. On GNOME the tray icon shows only with the AppIndicator extension
+(`gnome-shell-extension-appindicator`); without it, open KOneDrive from the launcher.
 
-Download both for your Fedora from the Releases page of the repository on GitHub
+Download them for your Fedora from the Releases page of the repository on GitHub
 (`kartas39/konedrive`): the files with `.fc45` in the name for Fedora 45, `.fc44` for Fedora 44 —
 not the other Fedora's, and not the `.src.rpm`. Then, in the directory they are in:
 
 ```
 sudo dnf install ./konedrive-*.rpm
 ```
+
+Without Dolphin, `konedrive` alone is enough: `sudo dnf install ./konedrive-[0-9]*.rpm`.
 
 There is no package repository yet, and the packages are not signed; `SHA256SUMS` on the same page
 lists their checksums (`sha256sum -c --ignore-missing SHA256SUMS`).
@@ -103,8 +107,10 @@ that OneDrive.
 **Settings** is for the whole app:
 
 - **Start at login** — on after the first run.
-- **Show download and upload progress** — a long transfer shows in Plasma's notifications.
-- **Show in Places** — each account's folder is in Dolphin's Places panel and in file dialogs.
+- **Show download and upload progress** — a long transfer shows in Plasma's notifications; other
+  desktops have no such place, and show nothing.
+- **Show in Places** — each account's folder is in the file manager's places and in file dialogs:
+  Dolphin's and KDE's, and Nautilus's and the other GTK ones.
 - **Show a tray icon for each account**.
 - **Check for new versions once a day** — KOneDrive asks GitHub for its latest release; nothing is
   downloaded or installed.
@@ -120,7 +126,8 @@ runs without the window at all. The foot of the sidebar names the version, for a
 
 The tray icon shows an account's state: synced, syncing, paused, signed out, or needing your
 attention. With several accounts each has its own icon, named in its tooltip; with that setting
-off, one icon shows the most serious state of them all.
+off, one icon shows the most serious state of them all. Without a tray (GNOME without the
+AppIndicator extension), closing the window quits it; the service goes on syncing.
 
 A click shows the window on that account, or hides it. The menu opens the folder or the window,
 refreshes, pauses for 2, 8 or 24 hours or until resumed, resumes, and quits.
@@ -336,8 +343,8 @@ To move or remove something in OneDrive, do it while the service runs.
   this computer, and a program reading a file in it gets an error: close programs that have files
   of the folder open first.
 - **Removing**: first **Disconnect This OneDrive…** for every account, then
-  `sudo dnf remove konedrive konedrive-kde`. A folder still registered when the package goes
-  stays locked, and shows only the files that are on this computer.
+  `sudo dnf remove konedrive`, which takes `konedrive-kde` with it. A folder still registered when
+  the package goes stays locked, and shows only the files that are on this computer.
 
 ## Troubleshooting
 
@@ -356,4 +363,5 @@ To move or remove something in OneDrive, do it while the service runs.
   and quota) and `fuse.sqlite` (the items of the drive, the pins, the activity log and the
   conflicts). That file can be lost without losing a file: it is made again from OneDrive and
   the folder, but the pins and the activity log start empty. Each account's refresh token is in
-  KWallet, under `KOneDrive: <email>`, and never leaves it (see SECURITY.md).
+  the secret store (KWallet on Plasma, GNOME Keyring on GNOME), under `KOneDrive: <email>`, and
+  never leaves it (see SECURITY.md).

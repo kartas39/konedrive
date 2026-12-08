@@ -12,14 +12,10 @@
          bytes done), until the file is on this computer or the try failed.
          One that waits for a slot is not listed. Coalesced to a few changes a
          second. -->
-    <property name="Downloads" type="a(stt)" access="read">
-      <annotation name="org.qtproject.QtDBus.QtTypeName" value="KonedriveTransferList"/>
-    </property>
+    <property name="Downloads" type="a(stt)" access="read"/>
     <!-- Uploads under way: (full path, bytes sent, bytes total). Coalesced
          to a few changes a second. -->
-    <property name="Uploads" type="a(stt)" access="read">
-      <annotation name="org.qtproject.QtDBus.QtTypeName" value="KonedriveTransferList"/>
-    </property>
+    <property name="Uploads" type="a(stt)" access="read"/>
     <!-- The account's transfers, published once a second while anything
          moves or OneDrive's Retry-After runs: bytes a second downloaded and
          uploaded (the average of the last 3 s); the files downloading and

@@ -1,7 +1,7 @@
 # KOneDrive for Fedora: two binary packages from one source.
-#   konedrive      the daemon and the command line
-#   konedrive-kde  the window and the Dolphin plugins, for KDE Plasma
-# Built offline from vendored crates by scripts/build-rpm.sh, which makes both
+#   konedrive      the daemon, the command line and the window
+#   konedrive-kde  the Dolphin plugins, for KDE Plasma
+# Built offline from vendored crates by scripts/build-rpm.sh, which makes the
 # source tarballs from the committed tree. What goes where, and why:
 # docs/design/packaging.md.
 
@@ -27,7 +27,7 @@ Name:           konedrive
 # (docs/releasing.md).
 Version:        0.0.0
 Release:        1%{?dist}
-Summary:        OneDrive client with files on demand: the daemon and the command line
+Summary:        OneDrive client with files on demand: the daemon, the command line and the window
 
 # Only the project's own license. The binaries also link the vendored crates,
 # each under its own license (MIT, Apache-2.0 and others). A public build
@@ -39,11 +39,14 @@ Source0:        %{name}-%{version}.tar.gz
 # The crates of Cargo.lock (cargo vendor), and the .cargo/config.toml that
 # points cargo at them.
 Source1:        %{name}-%{version}-vendor.tar.gz
+# Skia's prebuilt library, which the window draws with: the archive
+# skia-bindings' build script would download, fetched beside the crates.
+Source2:        %{name}-%{version}-skia.tar.gz
 
 ExclusiveArch:  %{rust_arches}
 
-# The least KDE Frameworks: KF_MIN_VERSION of app/CMakeLists.txt and
-# dolphin/CMakeLists.txt (docs/limitations/K34.md).
+# The least KDE Frameworks: KF_MIN_VERSION of dolphin/CMakeLists.txt
+# (docs/limitations/K34.md).
 %global kf6_min 6.21
 
 BuildRequires:  cargo
@@ -55,60 +58,59 @@ BuildRequires:  cmake
 BuildRequires:  extra-cmake-modules >= %{kf6_min}
 BuildRequires:  kf6-rpm-macros
 BuildRequires:  qt6-qtbase-devel
-BuildRequires:  qt6-qtdeclarative-devel
-BuildRequires:  kf6-kirigami-devel >= %{kf6_min}
-BuildRequires:  kf6-kirigami-addons-devel
 BuildRequires:  kf6-ki18n-devel >= %{kf6_min}
 BuildRequires:  kf6-kcoreaddons-devel >= %{kf6_min}
-BuildRequires:  kf6-kconfig-devel >= %{kf6_min}
-BuildRequires:  kf6-knotifications-devel >= %{kf6_min}
-BuildRequires:  kf6-kstatusnotifieritem-devel >= %{kf6_min}
-BuildRequires:  kf6-kdbusaddons-devel >= %{kf6_min}
 BuildRequires:  kf6-kio-devel >= %{kf6_min}
-BuildRequires:  kf6-kwindowsystem-devel >= %{kf6_min}
-BuildRequires:  kf6-kjobwidgets-devel >= %{kf6_min}
+# What the window links: Skia's fonts. Wayland, X11 and xkbcommon are loaded
+# with dlopen when it runs, so the build needs none of them.
+BuildRequires:  fontconfig-devel
+BuildRequires:  freetype-devel
 BuildRequires:  desktop-file-utils
 BuildRequires:  systemd-rpm-macros
 
 # The daemon mounts each OneDrive folder with fusermount3. Nothing of KDE or
 # Qt: that is all konedrive-kde's.
 Requires:       fuse3
-# A konedrive-kde before 0.2.1 holds only the Dolphin plugins and requires no
-# konedrive: upgrading konedrive alone would take the window away.
+# What the window loads with dlopen, which no library dependency names: it
+# stops at its start without them (docs/design/packaging.md).
+Requires:       libxkbcommon%{?_isa}
+Requires:       libxkbcommon-x11%{?_isa}
+Requires:       libwayland-client%{?_isa}
+Requires:       libX11%{?_isa}
+Requires:       libX11-xcb%{?_isa}
+Requires:       libXcursor%{?_isa}
+Requires:       libXi%{?_isa}
+# Without EGL the window is drawn by the processor instead of the graphics card.
+Recommends:     libglvnd-egl%{?_isa}
+# An older konedrive-kde has the window (/usr/bin/konedrive and its launcher
+# entry), which is this package's now; and one before 0.2.1 requires no
+# konedrive. Both are upgraded together.
 Conflicts:      %{name}-kde < %{version}-%{release}
 
 %description
 KOneDrive shows your OneDrive as a folder of files at their real sizes; a file
 takes no space until something reads it, and reading it downloads it. This
 package is its daemon, which runs as your user and serves the folder as a
-FUSE mount, and the konedrivectl command line. The window and the Dolphin
-plugins for KDE Plasma are konedrive-kde. An account is read-only until you
-switch it to upload the changes made on this computer.
+FUSE mount; the konedrivectl command line; and the window, with its tray icon
+and notifications, where OneDrive accounts are added and each one's folder,
+space, transfers and history are shown. The Dolphin plugins for KDE Plasma
+are konedrive-kde. An account is read-only until you switch it to upload the
+changes made on this computer.
 
 %package        kde
-Summary:        KOneDrive for KDE Plasma: the window, the tray icon and the Dolphin plugins
-# The window and the plugins speak the D-Bus interfaces of the daemon's own
-# build, which carry no version (docs/design/desktop.md §2).
+Summary:        KOneDrive for KDE Plasma: the Dolphin plugins
+# The plugins speak the D-Bus interfaces of the daemon's own build, which
+# carry no version (docs/design/desktop.md §2).
 Requires:       %{name}%{?_isa} = %{version}-%{release}
-# The window's QML modules, which no library dependency pulls in.
-Requires:       kf6-kirigami%{?_isa}
-Requires:       kf6-kirigami-addons%{?_isa}
-Requires:       kf6-kitemmodels%{?_isa}
-Requires:       kf6-kquickcharts%{?_isa}
-# The window's Qt Quick Controls style (org.kde.desktop).
-Requires:       kf6-qqc2-desktop-style%{?_isa}
-Requires:       qt6-qtdeclarative%{?_isa}
 # Below this KIO's "Move to Trash" copies a file of the folder into the home
 # trash, which downloads it (docs/limitations/K34.md).
 Requires:       kf6-kio-core%{?_isa} >= %{kf6_min}
 Requires:       dolphin
-# Installed with the daemon on a Plasma desktop, from a repository.
-Supplements:    (%{name} and plasma-workspace)
+# Installed with the daemon where Dolphin is, from a repository.
+Supplements:    (%{name} and dolphin)
 
 %description    kde
-The KOneDrive window, with its tray icon and notifications, where OneDrive
-accounts are added and each one's folder, space, transfers and history are
-shown; and two Dolphin plugins for the folder: an emblem on each file that
+Two Dolphin plugins for the KOneDrive folder: an emblem on each file that
 shows whether it is online-only, downloading, downloaded or kept on this
 device, or has a change waiting to be uploaded, and "Always Keep on This
 Device", "Free Up Space" and "Open in OneDrive" in its context menu. Neither
@@ -151,13 +153,13 @@ if ! grep -aq org.konedrive.TokenExport %{cargo_target}/release/konedrived; then
 fi
 %endif
 
-# The window, then the Dolphin plugins, each with Fedora's KF6 settings:
-# installed under /usr, tests off.
-pushd app
-%cmake_kf6 -DBUILD_TESTING=OFF \
-    -DKONEDRIVE_BUILD_VERSION="%{build_version}" -DKONEDRIVE_COMMIT="%{commit}"
-%cmake_build
-popd
+# The window, offline too: skia-bindings takes Skia from Source2 instead of
+# downloading it. "Start at login" starts the program installed here.
+SKIA_BINARIES_URL="file://%{SOURCE2}" \
+KONEDRIVE_INSTALLED_PROGRAM="%{_bindir}/konedrive" \
+cargo build --release --offline --locked -p konedrive-window
+
+# The Dolphin plugins, with Fedora's KF6 settings: installed under /usr, tests off.
 pushd dolphin
 %cmake_kf6 -DBUILD_TESTING=OFF
 %cmake_build
@@ -166,17 +168,15 @@ popd
 %install
 install -Dpm 0755 %{cargo_target}/release/konedrived %{buildroot}%{_bindir}/konedrived
 install -Dpm 0755 %{cargo_target}/release/konedrivectl %{buildroot}%{_bindir}/konedrivectl
+install -Dpm 0755 %{cargo_target}/release/konedrive %{buildroot}%{_bindir}/konedrive
 
-pushd app
-%cmake_install
-popd
 pushd dolphin
 %cmake_install
 popd
 
-# The unit and activation files in packaging/ are the developer install's, which
-# runs the daemon from ~/.local/bin. Each path is rewritten, and the build stops
-# if a line it expects has changed.
+# The unit, activation and launcher files in packaging/ are the developer
+# install's, which runs the programs from ~/.local/bin. Each path is rewritten,
+# and the build stops if a line it expects has changed.
 sed -e 's|^ExecStart=%%h/\.local/bin/konedrived$|ExecStart=%{_bindir}/konedrived|' \
     -e 's|^ExecStopPost=%%h/\.local/bin/konedrived --tidy$|ExecStopPost=%{_bindir}/konedrived --tidy|' \
     packaging/systemd/konedrived.service > konedrived.service
@@ -185,10 +185,15 @@ grep -qx 'ExecStopPost=%{_bindir}/konedrived --tidy' konedrived.service
 sed 's|^Exec=/bin/false$|Exec=%{_bindir}/konedrived|' \
     packaging/dbus/org.konedrive.Daemon.service > org.konedrive.Daemon.service
 grep -qx 'Exec=%{_bindir}/konedrived' org.konedrive.Daemon.service
+sed 's|^Exec=konedrive$|Exec=%{_bindir}/konedrive|' \
+    packaging/applications/org.konedrive.KOneDrive.desktop > org.konedrive.KOneDrive.desktop
+grep -qx 'Exec=%{_bindir}/konedrive' org.konedrive.KOneDrive.desktop
 
 install -Dpm 0644 konedrived.service %{buildroot}%{_userunitdir}/konedrived.service
 install -Dpm 0644 org.konedrive.Daemon.service \
     %{buildroot}%{_datadir}/dbus-1/services/org.konedrive.Daemon.service
+install -Dpm 0644 org.konedrive.KOneDrive.desktop \
+    %{buildroot}%{_datadir}/applications/org.konedrive.KOneDrive.desktop
 
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/org.konedrive.KOneDrive.desktop
@@ -210,14 +215,13 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.konedrive.KOneDri
 %doc README.md SECURITY.md docs
 %{_bindir}/konedrived
 %{_bindir}/konedrivectl
+%{_bindir}/konedrive
 %{_userunitdir}/konedrived.service
 %{_datadir}/dbus-1/services/org.konedrive.Daemon.service
+%{_datadir}/applications/org.konedrive.KOneDrive.desktop
 
 %files kde
 %license LICENSE
-%{_bindir}/konedrive
-%{_datadir}/applications/org.konedrive.KOneDrive.desktop
-%{_datadir}/knotifications6/konedrive.notifyrc
 %dir %{_qt6_plugindir}/kf6/overlayicon
 %dir %{_qt6_plugindir}/kf6/kfileitemaction
 %{_qt6_plugindir}/kf6/overlayicon/konedriveoverlay.so

@@ -36,10 +36,10 @@ Actions. It checks the tag, builds and publishes; it runs no test of the code:
    in the file names tells the two apart (`.fc44`, `.fc45`).
 2. It keeps each Fedora's RPMs as the run's artifacts.
 3. In a clean container of that Fedora it installs `konedrive` alone, and checks that it brings
-   in no Qt and that `konedrived --version` and `konedrivectl --version` run; then `konedrive-kde`,
-   as a person on Plasma would, and checks that every program finds its libraries and that the
-   window loads its interface and comes up hidden, with no display, on a bus of its own. A missing
-   dependency of either package shows here.
+   in no Qt, that `konedrived --version` and `konedrivectl --version` run, and that the window
+   comes up hidden under Xvfb, on a bus of its own, which needs every library it loads with
+   `dlopen`; then `konedrive-kde`, as a person with Dolphin would, and checks that every program
+   and plugin finds its libraries. A missing dependency of either package shows here.
 4. It publishes a GitHub Release for the tag, "KOneDrive X.Y.Z", with the six RPMs and one
    `SHA256SUMS` for them all. The release notes are `docs/release-notes/X.Y.Z.md` of the tagged
    commit, written by hand and merged before the tag; without that file they list the pull
@@ -88,8 +88,10 @@ Not in the release: on the pull requests (`.github/workflows/tests.yml`).
   (`cargo test -p konedrived -p konedrive-graph -p konedrive-reason -p konedrive-tree --lib --features konedrived/dev-tools`),
   directly on GitHub's runner, as its unprivileged user. `sudo` only sets the runner up
   (`dbus-daemon` for the private buses);
-- the window's and the Dolphin plugins' tests (`ctest`), in a `fedora:45` container, where Qt and
-  KDE Frameworks are the ones the packages are built with;
+- the window's tests, its dead code and its doc comments, on the runner too (`fontconfig` and
+  `freetype` set it up); its first build downloads Skia's prebuilt library;
+- the Dolphin plugins' tests (`ctest`), in a `fedora:45` container, where Qt and KDE Frameworks
+  are the ones the packages are built with;
 - the catalogue of sentences and the generated files, with the structure rules
   (`.github/workflows/structure.yml`).
 
@@ -104,7 +106,7 @@ packages are not tied to it: each is built with its Fedora's own `rust`, as a pa
 
 **One file holds it**: `version` in `[workspace.package]` of the root `Cargo.toml`. It is the
 **next** release's version, `X.Y.Z`. Nothing else holds it: the spec's `Version:` is a placeholder
-that `scripts/build-rpm.sh` fills in, and the window's CMake reads the file. Only the bump right
+that `scripts/build-rpm.sh` fills in. Only the bump right
 after a release (above) changes it, so feature pull requests never touch it and can merge in any
 order. `scripts/version.sh` reads it, for the workflow and for `scripts/build-rpm.sh` alike:
 
@@ -136,15 +138,14 @@ build's).
 **What is shown**, as `Version 0.1.1-dev.57 · commit 5254595`: `konedrivectl --version` (its own
 build, then the running daemon's, and a line asking to restart the daemon when the two differ),
 `konedrived --version`, the daemon's `Version` and `Commit` properties on `org.konedrive.Accounts`,
-and the window (`konedrive --version`, from `KAboutData`; the foot of its sidebar shows the version
-alone, with a link to the releases that says when a newer one is out, and a line while the running
-daemon is another build: `docs/design/desktop.md` §4). The rule is one for Rust
-(`crates/konedrive-dbus/build.rs`) and for CMake (`app/CMakeLists.txt`):
+and the window (`konedrive --version`; the foot of its sidebar shows the version alone, with a
+link to the releases that says when a newer one is out, and a line while the running daemon is
+another build: `docs/design/desktop.md` §4). One rule makes them all
+(`crates/konedrive-dbus/build.rs`):
 
 - the version: `KONEDRIVE_BUILD_VERSION` when `scripts/build-rpm.sh` sets it (the spec's `%build`
-  exports it for Cargo and passes `-DKONEDRIVE_BUILD_VERSION=` to CMake); otherwise, a plain
-  `cargo build` or CMake build, the file's version with `-dev`, so that it never looks like a
-  release;
+  exports it for Cargo); otherwise, a plain `cargo build`, the file's version with `-dev`, so that
+  it never looks like a release;
 - the commit: `KONEDRIVE_COMMIT` when set (the same way), else `git rev-parse HEAD` at build time,
   else `unknown`.
 
