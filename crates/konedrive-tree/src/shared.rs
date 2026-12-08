@@ -45,6 +45,10 @@ impl Owner {
                     if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&mut store))).is_err() {
                         tracing::error!("a job of the tree store panicked; the store goes on");
                     }
+                    // What the job changed of a folder's emblem is told once it is committed.
+                    if let Err(error) = store.report_counts_below_turned() {
+                        tracing::warn!("the folders whose emblem may have changed could not be told: {error}");
+                    }
                 }
                 // The connection is closed before anyone is told so.
                 drop(store);

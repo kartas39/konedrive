@@ -39,7 +39,7 @@ pub use step_memory::{
 };
 pub use item_store::{OwnUploadContent, PinChange};
 pub use item_store::{MadeEntryOwner, PlaceChangeRecord, PlaceChangeRecordId, PlaceChangeRowWrite};
-pub use item_store::{FullListingCause, ItemCounts, ItemNotShown, ItemReader, ItemsNeverShown, PinnedDownloadTotal, PinnedTotal, ThumbnailCandidate, ThumbnailMark, UnsentTotal};
+pub use item_store::{CountsBelow, CountsBelowWatcher, FullListingCause, ItemCounts, ItemNotShown, ItemReader, ItemsNeverShown, PinnedDownloadTotal, PinnedTotal, ThumbnailCandidate, ThumbnailMark, UnsentTotal};
 pub use model::{
     usable_id, Change, ContentPresence, ContentVersion, DriveId, FileSyncState, FolderVisibility, Item, ItemKind, ItemPlace, ItemVersion, Kind, LocalItemId,
     LocalVersionChange, OneDriveItemId, OneDriveItemReference, Placement, Row, SkipReason,
@@ -127,6 +127,9 @@ pub struct TreeStore {
     conn: Connection,
     /// Where it is on disk; `None` in memory.
     path: Option<PathBuf>,
+    /// Who is told of the directories whose count below turned to or from 0
+    /// ([`TreeStore::watch_counts_below`]); `None` until one is given.
+    counts_below_watcher: Option<CountsBelowWatcher>,
 }
 
 impl TreeStore {

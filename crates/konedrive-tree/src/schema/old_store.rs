@@ -28,10 +28,9 @@
 //! (`sync_tasks::start_order::cancel_upload_sessions_of_old_store`), so that their empty
 //! files do not hold names in OneDrive. Here they are only counted.
 //!
-//! **The migration step**: version 31 makes the index of the files a thumbnail is made for
-//! anew, `items_thumbnail_type` in place of `items_image_or_video`, and adds the column
-//! `is_written` of `thumbnail_marks`, to a store of version 30; a store of any older
-//! version is rebuilt.
+//! **The migration step**: version 32 adds the columns `online_only_below` and
+//! `unsent_below` of `items`, counted from the rows, and the triggers that keep them, to a
+//! store of version 31; a store of any older version is rebuilt.
 //!
 //! **Tested without the rest:**
 // test: a_store_of_todays_version_is_used
@@ -51,12 +50,12 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension};
 
-use super::{at_version, thumbnail_type_index, SCHEMA_VERSION};
-use crate::item_store::IS_WRITTEN_COLUMN;
+use super::{at_version, SCHEMA_VERSION};
+use crate::item_store::{count_below_anew, counts_below_schema, COUNTS_BELOW_COLUMNS};
 use crate::{meta, TreeError};
 
 /// The version before this build's: the one a store is brought from in place ([`migrate`]).
-const MIGRATED_VERSION: &str = "30";
+const MIGRATED_VERSION: &str = "31";
 
 /// What the file at the store's path says of itself, before anything is changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,13 +127,12 @@ pub fn decide_old_store(stored: &StoredVersion) -> OldStoreDecision {
 }
 
 /// Brings the store behind `conn`, which is of [`MIGRATED_VERSION`], to this build's version:
-/// the index of the files a thumbnail is made for holds the documents too
-/// (`items_thumbnail_type`, made from the rows, in place of `items_image_or_video`), and the
-/// column `is_written` of `thumbnail_marks`, every mark taken for one of a thumbnail
-/// written. One transaction with the version's number: a crash or an error leaves the
-/// store at the version it had.
+/// the columns of what each directory counts below it, counted from the rows, and then the
+/// triggers that keep them. One transaction with the version's number: a crash or an error
+/// leaves the store at the version it had.
 fn migrate(conn: &Connection) -> Result<(), TreeError> {
-    let step = format!("DROP INDEX items_image_or_video; {} ALTER TABLE thumbnail_marks ADD COLUMN {IS_WRITTEN_COLUMN};", thumbnail_type_index());
+    let columns: String = COUNTS_BELOW_COLUMNS.iter().map(|column| format!("ALTER TABLE items ADD COLUMN {column};")).collect();
+    let step = format!("{columns} {}; {}", count_below_anew(), counts_below_schema());
     at_version(conn, SCHEMA_VERSION, |tx| Ok(tx.execute_batch(&step)?))
 }
 
