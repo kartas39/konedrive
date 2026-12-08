@@ -1,13 +1,16 @@
-# KOneDrive for Fedora: two binary packages from one source.
+# KOneDrive's RPMs: two binary packages from one source.
 #   konedrive      the daemon, the command line and the window
 #   konedrive-kde  the Dolphin plugins, for KDE Plasma
-# Built offline from vendored crates by scripts/build-rpm.sh, which makes the
-# source tarballs from the committed tree. What goes where, and why:
-# docs/design/packaging.md.
+# Made by scripts/build-rpm.sh from the committed tree, in one of two ways:
+#   - from source, offline from vendored crates: a local build on Fedora;
+#   - `--with prebuilt` (build-rpm.sh --prebuilt): from the programs and plugins built once for
+#     every distribution on Debian (scripts/build-deb.sh). The release's RPMs are made so, and are
+#     the same for Fedora and openSUSE.
+# What goes where, and why: docs/design/packaging.md.
 
-# Built locally, and installed with a glob over the output directory
-# (README, "Install from RPM"): debuginfo and debugsource packages would match
-# that glob too, and the debugsource one would carry every vendored crate.
+# Installed with a glob over the output directory (docs/developing.md, "Building
+# the RPM packages"): debuginfo and debugsource packages would match that glob
+# too, and the debugsource one would carry every vendored crate.
 %global debug_package %{nil}
 
 # `rpmbuild --with dev_tools` (scripts/build-rpm.sh --dev-tools): a local
@@ -15,11 +18,18 @@
 # A release is never built with it.
 %bcond dev_tools 0
 
+# `rpmbuild --with prebuilt` (scripts/build-rpm.sh --prebuilt): the programs and plugins come
+# from Source3 instead of being built here.
+%bcond prebuilt 0
+
 # What the window, the daemon and konedrivectl show: the commit built, and the
 # version in Cargo's form (X.Y.Z, or X.Y.Z-dev.N for a build that is not a
 # release). Placeholders: scripts/build-rpm.sh writes both.
 %global commit unknown
 %global build_version 0.0.0-dev
+
+# Qt's plugin directory on Fedora and openSUSE alike (Fedora's %%{_qt6_plugindir}).
+%global qt6_plugins %{_libdir}/qt6/plugins
 
 Name:           konedrive
 # A placeholder: scripts/build-rpm.sh writes the build's version here (from
@@ -36,19 +46,26 @@ Summary:        OneDrive client with files on demand: the daemon, the command li
 License:        GPL-3.0-or-later
 URL:            https://github.com/kartas39/konedrive
 Source0:        %{name}-%{version}.tar.gz
+%if %{with prebuilt}
+# The programs (bin/) and the plugins (plugins/, under Qt's plugin directory) that
+# scripts/build-deb.sh built.
+Source3:        %{name}-%{version}-prebuilt.tar.gz
+%else
 # The crates of Cargo.lock (cargo vendor), and the .cargo/config.toml that
 # points cargo at them.
 Source1:        %{name}-%{version}-vendor.tar.gz
 # Skia's prebuilt library, which the window draws with: the archive
 # skia-bindings' build script would download, fetched beside the crates.
 Source2:        %{name}-%{version}-skia.tar.gz
+%endif
 
-ExclusiveArch:  %{rust_arches}
+# The one architecture the packages are built for, the Debian ones too.
+ExclusiveArch:  x86_64
 
-# The least KDE Frameworks: KF_MIN_VERSION of dolphin/CMakeLists.txt
-# (docs/limitations/K34.md).
-%global kf6_min 6.21
+# The least KDE Frameworks: KF_MIN_VERSION of dolphin/CMakeLists.txt.
+%global kf6_min 6.13
 
+%if %{without prebuilt}
 BuildRequires:  cargo
 BuildRequires:  rust
 BuildRequires:  gcc
@@ -65,23 +82,28 @@ BuildRequires:  kf6-kio-devel >= %{kf6_min}
 # with dlopen when it runs, so the build needs none of them.
 BuildRequires:  fontconfig-devel
 BuildRequires:  freetype-devel
+%endif
 BuildRequires:  desktop-file-utils
 BuildRequires:  systemd-rpm-macros
 
+# Every Requires: below that is not one of ours names a library or a package that Fedora and
+# openSUSE both have, since the release's RPMs serve both (docs/design/packaging.md).
 # The daemon mounts each OneDrive folder with fusermount3. Nothing of KDE or
 # Qt: that is all konedrive-kde's.
 Requires:       fuse3
+# The daemon checks the server's certificate against the system's roots.
+Requires:       ca-certificates
 # What the window loads with dlopen, which no library dependency names: it
 # stops at its start without them (docs/design/packaging.md).
-Requires:       libxkbcommon%{?_isa}
-Requires:       libxkbcommon-x11%{?_isa}
-Requires:       libwayland-client%{?_isa}
-Requires:       libX11%{?_isa}
-Requires:       libX11-xcb%{?_isa}
-Requires:       libXcursor%{?_isa}
-Requires:       libXi%{?_isa}
+Requires:       libxkbcommon.so.0()(64bit)
+Requires:       libxkbcommon-x11.so.0()(64bit)
+Requires:       libwayland-client.so.0()(64bit)
+Requires:       libX11.so.6()(64bit)
+Requires:       libX11-xcb.so.1()(64bit)
+Requires:       libXcursor.so.1()(64bit)
+Requires:       libXi.so.6()(64bit)
 # Without EGL the window is drawn by the processor instead of the graphics card.
-Recommends:     libglvnd-egl%{?_isa}
+Recommends:     libEGL.so.1()(64bit)
 # An older konedrive-kde has the window (/usr/bin/konedrive and its launcher
 # entry), which is this package's now; and one before 0.2.1 requires no
 # konedrive. Both are upgraded together.
@@ -102,10 +124,10 @@ Summary:        KOneDrive for KDE Plasma: the Dolphin plugins
 # The plugins speak the D-Bus interfaces of the daemon's own build, which
 # carry no version (docs/design/desktop.md §2).
 Requires:       %{name}%{?_isa} = %{version}-%{release}
-# Below this KIO's "Move to Trash" copies a file of the folder into the home
-# trash, which downloads it (docs/limitations/K34.md).
-Requires:       kf6-kio-core%{?_isa} >= %{kf6_min}
 Requires:       dolphin
+# The emblems are SVG: Qt's SVG library, whose package holds its icon engine
+# on Fedora and openSUSE.
+Requires:       libQt6Svg.so.6()(64bit)
 # Installed with the daemon where Dolphin is, from a repository.
 Supplements:    (%{name} and dolphin)
 
@@ -121,9 +143,14 @@ plugin opens a file in the folder.
 %{!?cargo_target: %global cargo_target target}
 
 %prep
+%if %{with prebuilt}
+%autosetup -a 3
+%else
 %autosetup -a 1
+%endif
 
 %build
+%if %{without prebuilt}
 # The Rust workspace, offline. The vendored .cargo/config.toml replaces
 # crates.io with crates-io/. Cargo's home and output stay in the build directory.
 # RUSTFLAGS come from Fedora's build flags. fault-injection is the tests'
@@ -139,19 +166,6 @@ export KONEDRIVE_COMMIT="%{commit}"
 cargo build --release --offline --locked \
     -p konedrived -p konedrivectl \
     %{?with_dev_tools:--features dev-tools}
-# A released daemon hands out no access token: only a development build
-# (dev-tools) serves org.konedrive.TokenExport.
-%if %{without dev_tools}
-if grep -aq org.konedrive.TokenExport %{cargo_target}/release/konedrived; then
-    echo "konedrived was built with the dev-tools feature" >&2
-    exit 1
-fi
-%else
-if ! grep -aq org.konedrive.TokenExport %{cargo_target}/release/konedrived; then
-    echo "konedrived was built without the dev-tools feature" >&2
-    exit 1
-fi
-%endif
 
 # The window, offline too: skia-bindings takes Skia from Source2 instead of
 # downloading it. "Start at login" starts the program installed here.
@@ -164,8 +178,17 @@ pushd dolphin
 %cmake_kf6 -DBUILD_TESTING=OFF
 %cmake_build
 popd
+%endif
 
 %install
+%if %{with prebuilt}
+install -Dpm 0755 -t %{buildroot}%{_bindir} \
+    prebuilt/bin/konedrived prebuilt/bin/konedrivectl prebuilt/bin/konedrive
+install -Dpm 0755 prebuilt/plugins/kf6/overlayicon/konedriveoverlay.so \
+    %{buildroot}%{qt6_plugins}/kf6/overlayicon/konedriveoverlay.so
+install -Dpm 0755 prebuilt/plugins/kf6/kfileitemaction/konedriveactions.so \
+    %{buildroot}%{qt6_plugins}/kf6/kfileitemaction/konedriveactions.so
+%else
 install -Dpm 0755 %{cargo_target}/release/konedrived %{buildroot}%{_bindir}/konedrived
 install -Dpm 0755 %{cargo_target}/release/konedrivectl %{buildroot}%{_bindir}/konedrivectl
 install -Dpm 0755 %{cargo_target}/release/konedrive %{buildroot}%{_bindir}/konedrive
@@ -173,30 +196,27 @@ install -Dpm 0755 %{cargo_target}/release/konedrive %{buildroot}%{_bindir}/koned
 pushd dolphin
 %cmake_install
 popd
+%endif
 
-# The unit, activation and launcher files in packaging/ are the developer
-# install's, which runs the programs from ~/.local/bin. Each path is rewritten,
-# and the build stops if a line it expects has changed.
-sed -e 's|^ExecStart=%%h/\.local/bin/konedrived$|ExecStart=%{_bindir}/konedrived|' \
-    -e 's|^ExecStopPost=%%h/\.local/bin/konedrived --tidy$|ExecStopPost=%{_bindir}/konedrived --tidy|' \
-    packaging/systemd/konedrived.service > konedrived.service
-grep -qx 'ExecStart=%{_bindir}/konedrived' konedrived.service
-grep -qx 'ExecStopPost=%{_bindir}/konedrived --tidy' konedrived.service
-sed 's|^Exec=/bin/false$|Exec=%{_bindir}/konedrived|' \
-    packaging/dbus/org.konedrive.Daemon.service > org.konedrive.Daemon.service
-grep -qx 'Exec=%{_bindir}/konedrived' org.konedrive.Daemon.service
-sed 's|^Exec=konedrive$|Exec=%{_bindir}/konedrive|' \
-    packaging/applications/org.konedrive.KOneDrive.desktop > org.konedrive.KOneDrive.desktop
-grep -qx 'Exec=%{_bindir}/konedrive' org.konedrive.KOneDrive.desktop
-
-install -Dpm 0644 konedrived.service %{buildroot}%{_userunitdir}/konedrived.service
-install -Dpm 0644 org.konedrive.Daemon.service \
-    %{buildroot}%{_datadir}/dbus-1/services/org.konedrive.Daemon.service
-install -Dpm 0644 org.konedrive.KOneDrive.desktop \
-    %{buildroot}%{_datadir}/applications/org.konedrive.KOneDrive.desktop
+# The user unit, the D-Bus activation file and the launcher entry, with the
+# programs at %{_bindir}.
+sh scripts/install-session-files.sh %{buildroot}
 
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/org.konedrive.KOneDrive.desktop
+# A released daemon hands out no access token: only a development build
+# (dev-tools) serves org.konedrive.TokenExport.
+%if %{without dev_tools}
+if grep -aq org.konedrive.TokenExport %{buildroot}%{_bindir}/konedrived; then
+    echo "konedrived was built with the dev-tools feature" >&2
+    exit 1
+fi
+%else
+if ! grep -aq org.konedrive.TokenExport %{buildroot}%{_bindir}/konedrived; then
+    echo "konedrived was built without the dev-tools feature" >&2
+    exit 1
+fi
+%endif
 
 %post
 %systemd_user_post konedrived.service
@@ -222,10 +242,10 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.konedrive.KOneDri
 
 %files kde
 %license LICENSE
-%dir %{_qt6_plugindir}/kf6/overlayicon
-%dir %{_qt6_plugindir}/kf6/kfileitemaction
-%{_qt6_plugindir}/kf6/overlayicon/konedriveoverlay.so
-%{_qt6_plugindir}/kf6/kfileitemaction/konedriveactions.so
+%dir %{qt6_plugins}/kf6/overlayicon
+%dir %{qt6_plugins}/kf6/kfileitemaction
+%{qt6_plugins}/kf6/overlayicon/konedriveoverlay.so
+%{qt6_plugins}/kf6/kfileitemaction/konedriveactions.so
 
 %changelog
 * Fri Sep 25 2026 kartas <kartas39@gmail.com> - 0.1.0-1
