@@ -156,6 +156,7 @@ set(KONEDRIVE_QML
     qml/UnsentChangesPrompt.qml
     qml/DisconnectDialog.qml
     qml/AnotherFolderDialog.qml
+    qml/AppRegistrationDialog.qml
     qml/ListPage.qml
     qml/FormCardRow.qml
     qml/IssuesPage.qml

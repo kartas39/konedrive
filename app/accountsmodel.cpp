@@ -91,16 +91,6 @@ QHash<int, QByteArray> AccountsModel::roleNames() const
     };
 }
 
-bool AccountsModel::anySignedIn() const
-{
-    for (const AccountItem *item : m_items) {
-        if (item->account()->state() != QLatin1String("signed-out")) {
-            return true;
-        }
-    }
-    return false;
-}
-
 AccountItem *AccountsModel::find(const QString &path) const
 {
     return at(indexOf(path));
@@ -167,7 +157,6 @@ AccountItem *AccountsModel::insert(int row, const QString &path)
     m_items.insert(row, item);
     endInsertRows();
     Q_EMIT countChanged();
-    Q_EMIT summaryChanged();
     for (const auto &setUp : m_setUps) {
         setUp(item);
     }
@@ -181,7 +170,6 @@ void AccountsModel::removeAt(int row)
     m_items.removeAt(row);
     endRemoveRows();
     Q_EMIT countChanged();
-    Q_EMIT summaryChanged();
     Q_EMIT accountRemoved(item);
     // Later: QML may still hold it for the rest of this event.
     item->deleteLater();
@@ -194,7 +182,6 @@ void AccountsModel::rowChanged(AccountItem *item)
         return;
     }
     Q_EMIT dataChanged(index(row), index(row));
-    Q_EMIT summaryChanged();
 }
 
 QString AccountsModel::labelProblem(const QString &label, const QString &exceptPath) const
@@ -228,12 +215,32 @@ QString AccountsModel::labelProblem(const QString &label, const QString &exceptP
     return QString();
 }
 
-void AccountsModel::addAccount(const QString &clientId)
+QString AccountsModel::clientIdProblem(const QString &clientId) const
+{
+    static const QRegularExpression guid(QStringLiteral("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"));
+    const QString id = clientId.trimmed();
+    if (id.isEmpty() || guid.match(id).hasMatch()) {
+        return QString();
+    }
+    return i18n("An Application (client) ID looks like 00000000-0000-0000-0000-000000000000.");
+}
+
+QString AccountsModel::tenantProblem(const QString &tenant) const
+{
+    static const QRegularExpression allowed(QStringLiteral("^[0-9A-Za-z.-]*$"));
+    if (allowed.match(tenant.trimmed()).hasMatch()) {
+        return QString();
+    }
+    return i18n("A Directory (tenant) ID is a GUID, a domain such as contoso.onmicrosoft.com, organizations or consumers.");
+}
+
+void AccountsModel::addAccount(const QString &clientId, const QString &tenant)
 {
     if (m_adding) {
         return;
     }
     m_adding = true;
+    m_ownApplication = !clientId.trimmed().isEmpty();
     m_addError.clear();
     Q_EMIT addingChanged();
 
@@ -251,38 +258,29 @@ void AccountsModel::addAccount(const QString &clientId)
             finishAdding(error.isEmpty() ? i18n("The account could not be added.") : error);
         }
     };
-    const auto signIn = [this, attempt, failed] {
-        if (!m_adding || attempt != m_attempt) {
-            return;
-        }
-        m_daemon->signIn(
-            [this, attempt](uint number, const QString &url) {
-                if (!m_adding || attempt != m_attempt) {
-                    return;
-                }
-                m_signIn = number;
-                // The daemon may have said how the sign-in ended before this
-                // answer was handled.
-                const QStringList early = m_early.take(number);
-                m_early.clear();
-                if (!early.isEmpty()) {
-                    signInEnded(early.at(0), early.at(1), early.at(2));
-                } else if (m_cancelRequested) {
-                    cancelSignIn();
-                } else {
-                    m_signInUrl = url;
-                    Q_EMIT addingChanged();
-                    Q_EMIT openUrlRequested(url);
-                }
-            },
-            failed);
-    };
-    const QString id = clientId.trimmed();
-    if (!id.isEmpty() && id != m_daemon->clientId()) {
-        m_daemon->setClientId(id, signIn, failed);
-    } else {
-        signIn();
-    }
+    m_daemon->signIn(
+        clientId,
+        tenant,
+        [this, attempt](uint number, const QString &url) {
+            if (!m_adding || attempt != m_attempt) {
+                return;
+            }
+            m_signIn = number;
+            // The daemon may have said how the sign-in ended before this
+            // answer was handled.
+            const QStringList early = m_early.take(number);
+            m_early.clear();
+            if (!early.isEmpty()) {
+                signInEnded(early.at(0), early.at(1), early.at(2));
+            } else if (m_cancelRequested) {
+                cancelSignIn();
+            } else {
+                m_signInUrl = url;
+                Q_EMIT addingChanged();
+                Q_EMIT openUrlRequested(url);
+            }
+        },
+        failed);
 }
 
 void AccountsModel::handleSignInFinished(uint number, const QString &outcome, const QString &message, const QString &account)
@@ -343,8 +341,7 @@ void AccountsModel::cancelAdd()
     }
     m_cancelRequested = true;
     if (!m_signIn) {
-        // SignIn (or SetClientId before it) is still in flight: the sign-in
-        // is cancelled as soon as it has a number.
+        // SignIn is still in flight: the sign-in is cancelled as soon as it has a number.
         return;
     }
     if (!m_awaitedPath.isEmpty()) {
@@ -376,6 +373,7 @@ void AccountsModel::finishAdding(const QString &error)
     m_awaitedPath.clear();
     m_early.clear();
     m_adding = false;
+    m_ownApplication = false;
     m_addError = error;
     m_signInUrl.clear();
     Q_EMIT addingChanged();

@@ -1,4 +1,5 @@
-//! The waits for a sign-in to end: `login`'s and `account mode read-write`'s.
+//! The waits for a sign-in to end: `login`'s, `account mode read-write`'s and `account
+//! app-registration`'s.
 
 use std::time::Duration;
 
@@ -21,6 +22,26 @@ pub(crate) async fn wait_for_read_write(proxy: &AccountProxy<'_>) -> anyhow::Res
         }
         if proxy.state().await? != "signed-in" {
             anyhow::bail!("the account was signed out; it stays read-only");
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// Polls `proxy` until `SetAppRegistration`'s sign-in has ended: `Ok` once `ClientId` and
+/// `Tenant` are no longer `before`, the registration the account had when it was called, `Err`
+/// with `LastError` when the change did not go through. The new registration is not compared
+/// with what was asked: the daemon trims what it was given. `State` cannot tell, as for
+/// [`wait_for_read_write`].
+pub(crate) async fn wait_for_app_registration(proxy: &AccountProxy<'_>, before: &(String, String)) -> anyhow::Result<()> {
+    loop {
+        if (proxy.client_id().await?, proxy.tenant().await?) != *before {
+            return Ok(());
+        }
+        // `SetAppRegistration` clears `LastError` before it answers, so anything in it now is
+        // why the change did not go through. Cancelled, it says nothing: the caller stops waiting.
+        let last_error = proxy.last_error().await?;
+        if !last_error.is_empty() {
+            anyhow::bail!("{last_error}");
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }

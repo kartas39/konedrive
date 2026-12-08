@@ -9,22 +9,31 @@
        org.konedrive.Folder, org.konedrive.Transfers,
        org.konedrive.UploadQueue, org.konedrive.Conflicts,
        org.konedrive.LocalScan, org.konedrive.ActivityLog and
-       org.konedrive.TokenExport. Personal Microsoft accounts only in this
-       version. Nothing is served at /org/konedrive/Daemon any more. -->
+       org.konedrive.TokenExport. Each account signs in with an app
+       registration of its own choosing (Account.ClientId, Account.Tenant).
+       Nothing is served at /org/konedrive/Daemon any more. -->
   <interface name="org.konedrive.Accounts">
     <!-- Starts a sign-in for a new account, the only way to add one, and
-         returns its number and the URL to open in a browser. The sign-in
-         belongs to no account: until it has succeeded and its drive is known
-         not to be another account's, nothing exists for it (no entry in
-         config.toml, no directory, no stored token, no object). Numbers are
-         not reused while the daemon runs. Refused, with nothing started, when
-         config.toml cannot be read (Failed, before the browser is opened: the
-         account could not be written at the end), no client ID can be had or
-         the listener cannot be bound. One at a time: a SignIn while one is
-         under way ends that one as "cancelled" first, and so does
-         SetClientId; a SignIn or a SetClientId that is refused ends nothing.
-         How a sign-in ends is said by SignInFinished. -->
+         returns its number and the URL to open in a browser. client_id and
+         tenant are the app registration in Microsoft Entra it signs in with,
+         which the account keeps (Account.ClientId, Account.Tenant): two empty
+         strings for KOneDrive's own, at common; a client ID alone signs in at
+         common; tenant is a Directory (tenant) ID, a domain,
+         "organizations" or "consumers". The sign-in belongs to no account:
+         until it has succeeded and its drive is known not to be another
+         account's, nothing exists for it (no entry in config.toml, no
+         directory, no stored token, no object). Numbers are not reused while
+         the daemon runs. Refused, with nothing started: InvalidArgs for a
+         client ID that is not a GUID, a tenant with anything but letters,
+         digits, "." and "-", and a tenant with no client ID; Failed when
+         config.toml cannot be read (before the browser is opened: the account
+         could not be written at the end) or the listener cannot be bound. One
+         at a time: a SignIn while one is under way ends that one as
+         "cancelled" first; a SignIn that is refused ends nothing. How a
+         sign-in ends is said by SignInFinished. -->
     <method name="SignIn">
+      <arg name="client_id" type="s" direction="in"/>
+      <arg name="tenant" type="s" direction="in"/>
       <arg name="sign_in" type="u" direction="out"/>
       <arg name="url" type="s" direction="out"/>
     </method>
@@ -45,8 +54,8 @@
            account has that label; "Personal", "Personal 2", ... when there
            is no email or it cannot be a label; account is its path. List
            changes before this is sent;
-         "cancelled": CancelSignIn, a newer SignIn, or SetClientId; message
-           is empty and account is "/";
+         "cancelled": CancelSignIn or a newer SignIn; message is empty and
+           account is "/";
          "already-added": the drive is another account's; message is that
            account's label and account its path;
          "failed": anything else, the timeout included; message says why and
@@ -71,12 +80,6 @@
     <method name="Remove">
       <arg name="account" type="o" direction="in"/>
     </method>
-    <!-- The Entra application every account signs in with. InvalidArgs for a
-         malformed id; refused Failed while any account is signing in or
-         signed in. -->
-    <method name="SetClientId">
-      <arg name="id" type="s" direction="in"/>
-    </method>
     <!-- The hold's settings (issues #57, #95), one pair for every account:
          each is written to config.toml and taken by every account at once,
          and a change ends every account's Folder.SyncAnyway.
@@ -95,7 +98,6 @@
     <!-- Every account, in the order it was added: the order of the window's
          switcher, the tray's tooltip and `konedrivectl account list`. -->
     <property name="List" type="ao" access="read"/>
-    <property name="ClientId" type="s" access="read"/>
     <!-- See SetPauseOnMetered and SetOnBattery; true and "power-saver" until
          they are called. -->
     <property name="PauseOnMetered" type="b" access="read"/>

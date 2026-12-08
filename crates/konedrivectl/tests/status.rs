@@ -1,19 +1,16 @@
 mod common;
 
-use std::time::Duration;
-
-use konedrive_dbus::accounts::AccountsProxy;
 use konedrive_dbus::testing::TestBus;
 
 const CLIENT_ID: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
+/// `status` says the account's state; an account on KOneDrive's app registration has no
+/// line of it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn status_reports_state_and_client_id() {
+async fn status_reports_state() {
     let bus = TestBus::start();
     let dir = tempfile::tempdir().unwrap();
     let daemon = common::start_daemon(&bus, dir.path()).await;
-    let client = bus.connect().await;
-    let manager = AccountsProxy::new(&client).await.unwrap();
     daemon.manager.add("Personal", &daemon.connection).await.unwrap();
 
     let out = common::run(bus.address(), &["status"]);
@@ -22,19 +19,45 @@ async fn status_reports_state_and_client_id() {
     assert!(text.lines().any(|l| l == "Label:      Personal"), "{text}");
     assert!(text.lines().any(|l| l == "State:      signed-out"), "{text}");
     assert!(text.lines().any(|l| l == "Overall:    offline — signed out of OneDrive"), "by `Folder.Overall`: {text}");
-    assert!(text.contains(konedrived::config::DEFAULT_CLIENT_ID), "the built-in client ID: {text}");
+    assert!(!text.contains("Client ID:") && !text.contains("Tenant:"), "{text}");
     assert!(!text.contains("Account:"), "{text}");
+}
 
-    manager.set_client_id(CLIENT_ID).await.unwrap();
-    for _ in 0..500 {
-        if manager.client_id().await.unwrap() == CLIENT_ID {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+/// An account on its own app registration: `status` and `account app-registration` say its
+/// client ID and its tenant, and `account list` says it is the account's own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_own_registration_is_shown_by_status_list_and_app_registration() {
+    let bus = TestBus::start();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("config.toml"),
+        format!(
+            "config_version = 2\n\n[[accounts]]\nid = \"3f9a1c0e5b7d\"\nlabel = \"Work\"\n\
+             client_id = \"{CLIENT_ID}\"\ntenant = \"contoso.onmicrosoft.com\"\n\n\
+             [[accounts]]\nid = \"8c21d07a9e44\"\nlabel = \"Home\"\n"
+        ),
+    )
+    .unwrap();
+    let _daemon = common::start_daemon(&bus, dir.path()).await;
+    let lines = format!("Client ID:  {CLIENT_ID} (your own app registration)\nTenant:     contoso.onmicrosoft.com\n");
+
     let out = common::run(bus.address(), &["status"]);
     assert!(out.status.success(), "{out:?}");
-    assert!(common::out_text(&out).contains(CLIENT_ID), "{}", common::out_text(&out));
+    let text = common::out_text(&out);
+    assert!(text.contains(&lines.lines().map(|l| format!("  {l}\n")).collect::<String>()), "{text}");
+    assert_eq!(text.matches("Client ID:").count(), 1, "Home is on KOneDrive's: {text}");
+
+    let out = common::run(bus.address(), &["--account", "Work", "account", "app-registration"]);
+    assert_eq!(common::out_text(&out), format!("Work:\n{lines}"), "{out:?}");
+    let out = common::run(bus.address(), &["--account", "Home", "account", "app-registration"]);
+    assert_eq!(common::out_text(&out), "Home: KOneDrive's own app registration\n", "{out:?}");
+
+    let out = common::run(bus.address(), &["account", "list"]);
+    let list = common::out_text(&out);
+    let column = |label: &str| list.lines().find(|l| l.contains(label)).unwrap_or_default().to_owned();
+    assert!(list.lines().next().unwrap().contains(" MODE  ") && list.lines().next().unwrap().contains("  APP REGISTRATION  FOLDER"), "{list}");
+    assert!(column("Work").contains("your own"), "{list}");
+    assert!(column("Home").contains("KOneDrive's own"), "{list}");
 }
 
 /// What `status` and `sync status` take for "the daemon has no such property" is what the

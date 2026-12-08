@@ -12,8 +12,7 @@ use clap::{Parser, Subcommand};
                   `status` and `sync status` show every account when none is named. The commands that take \
                   a path (`sync hydrate`, `dehydrate`, `state`, `pin`, `unpin`, `free`, `open`) act on the \
                   account whose folder holds the path; they, `account list`, `account add`, `account \
-                  rename`, `account remove`, `set-client-id`, `settings` and `sync anyway --all` refuse \
-                  --account and ignore KONEDRIVE_ACCOUNT."
+                  rename`, `account remove`, `settings` and `sync anyway --all` refuse --account and ignore KONEDRIVE_ACCOUNT."
 )]
 pub(crate) struct Cli {
     /// The account to act on: its id, its label or its email, as `account list` shows them
@@ -36,11 +35,6 @@ pub(crate) enum Cmd {
         #[command(subcommand)]
         command: AccountCmd,
     },
-    /// Save the Application (client) ID of your Microsoft Entra app registration, which
-    /// every account signs in with
-    ///
-    /// Refused while any account is signed in or signing in.
-    SetClientId { id: String },
     /// Show or change the settings every account shares: what they do on a metered
     /// connection and on battery
     Settings {
@@ -82,7 +76,19 @@ pub(crate) enum AccountCmd {
     /// sign-in over SSH). Nothing is added unless the sign-in succeeds, and a OneDrive
     /// account that is added already is not added again. `account rename` gives the account
     /// another label.
-    Add,
+    ///
+    /// With --client-id the account signs in with your own app registration until `account
+    /// app-registration` changes it; making one: docs/user-guide.md, "Your own app
+    /// registration".
+    Add {
+        /// Add the account with your own app registration in Microsoft Entra: its Application
+        /// (client) ID. The account keeps it until `account app-registration` changes it;
+        /// without it, KOneDrive's own
+        #[arg(long, value_name = "ID")]
+        client_id: Option<String>,
+        #[arg(long, value_name = "TENANT", requires = "client_id", help = TENANT_HELP)]
+        tenant: Option<String>,
+    },
     /// Give an account a new label
     Rename {
         /// The account: its id, label or email
@@ -124,7 +130,27 @@ pub(crate) enum AccountCmd {
         #[arg(long, requires = "mode")]
         force: bool,
     },
+    /// Show the app registration the account signs in with, or change it
+    ///
+    /// A change signs in again, in the browser as `login` does, with the new registration, and
+    /// waits. Nothing changes unless that sign-in reaches this account's own OneDrive; its
+    /// folder, its files and the changes not yet sent stay as they are.
+    AppRegistration {
+        /// Change to your own app registration in Microsoft Entra: its Application (client) ID
+        #[arg(long, value_name = "ID", conflicts_with = "konedrive")]
+        client_id: Option<String>,
+        #[arg(long, value_name = "TENANT", requires = "client_id", help = TENANT_HELP)]
+        tenant: Option<String>,
+        /// Change back to KOneDrive's own app registration
+        #[arg(long)]
+        konedrive: bool,
+    },
 }
+
+/// `--tenant`'s help, the same for `account add` and `account app-registration`.
+const TENANT_HELP: &str = "The registration's Directory (tenant) ID or one of its domains, for an app made for one \
+                           organization; organizations for one made for work or school accounts only; consumers for \
+                           one made for personal accounts only. Without it, any organization and personal accounts";
 
 #[derive(Subcommand)]
 pub(crate) enum SettingsCmd {

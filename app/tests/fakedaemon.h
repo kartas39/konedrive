@@ -65,6 +65,8 @@ class FakeAccount : public QDBusAbstractAdaptor
     Q_CLASSINFO("D-Bus Interface", "org.konedrive.Account")
     Q_PROPERTY(QString Id READ id)
     Q_PROPERTY(QString Label READ label)
+    Q_PROPERTY(QString ClientId READ clientId)
+    Q_PROPERTY(QString Tenant READ tenant)
     Q_PROPERTY(QString Mode READ mode)
     Q_PROPERTY(QString State READ state)
     Q_PROPERTY(QString LastError READ lastError)
@@ -89,6 +91,8 @@ public:
 
     QString id() const { return m_properties.value(QStringLiteral("Id")).toString(); }
     QString label() const { return m_properties.value(QStringLiteral("Label")).toString(); }
+    QString clientId() const { return m_properties.value(QStringLiteral("ClientId")).toString(); }
+    QString tenant() const { return m_properties.value(QStringLiteral("Tenant")).toString(); }
     QString mode() const { return m_properties.value(QStringLiteral("Mode")).toString(); }
     QString state() const { return m_properties.value(QStringLiteral("State")).toString(); }
     QString lastError() const { return m_properties.value(QStringLiteral("LastError")).toString(); }
@@ -111,6 +115,17 @@ public:
 
     /// The sign-in a switch to read-write waits for, granted.
     void grantReadWrite() { set({{QStringLiteral("Mode"), QStringLiteral("read-write")}}); }
+
+    /// The sign-in a change of app registration waits for, ended: the account takes the
+    /// registration asked for, or LastError says `why` not.
+    void finishRegistrationChange(const QString &why = QString())
+    {
+        if (why.isEmpty()) {
+            set({{QStringLiteral("ClientId"), m_askedRegistration.value(0)}, {QStringLiteral("Tenant"), m_askedRegistration.value(1)}});
+        } else {
+            set({{QStringLiteral("LastError"), why}});
+        }
+    }
 
     QStringList calls;
     /// SetMode("read-write") is refused Failed with these words, when not empty: a test that
@@ -194,11 +209,33 @@ public Q_SLOTS:
         }
         return refuse(QStringLiteral("org.freedesktop.DBus.Error.InvalidArgs"), QStringLiteral("unknown mode ") + mode);
     }
+    /// As the daemon's: refused InvalidArgs for a client ID "bad"; the registration the
+    /// account has already answers no sign-in; another answers a sign-in URL, which
+    /// finishRegistrationChange() ends.
+    QString SetAppRegistration(const QString &clientId, const QString &tenant, const QDBusMessage &message)
+    {
+        calls << QStringLiteral("SetAppRegistration:%1:%2").arg(clientId, tenant);
+        if (clientId == QLatin1String("bad")) {
+            message.setDelayedReply(true);
+            m_bus.send(message.createErrorReply(QStringLiteral("org.freedesktop.DBus.Error.InvalidArgs"), QStringLiteral("invalid client ID")));
+            return QString();
+        }
+        if (clientId == this->clientId() && tenant == this->tenant()) {
+            return QString();
+        }
+        m_askedRegistration = {clientId, tenant};
+        set({{QStringLiteral("LastError"), QString()}});
+        return QStringLiteral("https://login.example/authorize?client_id=%1&account=%2").arg(clientId, id());
+    }
 
 private:
     QDBusConnection m_bus;
     QString m_path;
+    /// The client ID and tenant of the last SetAppRegistration that answered a sign-in.
+    QStringList m_askedRegistration;
     QVariantMap m_properties{
+        {QStringLiteral("ClientId"), QString()},
+        {QStringLiteral("Tenant"), QString()},
         {QStringLiteral("Mode"), QStringLiteral("read-only")},
         {QStringLiteral("State"), QStringLiteral("signed-out")},
         {QStringLiteral("LastError"), QString()},
@@ -839,7 +876,6 @@ class FakeAccounts : public QDBusAbstractAdaptor
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.konedrive.Accounts")
     Q_PROPERTY(QList<QDBusObjectPath> List READ accounts)
-    Q_PROPERTY(QString ClientId READ clientId)
     Q_PROPERTY(QString LastError READ lastError)
     Q_PROPERTY(bool PauseOnMetered READ pauseOnMetered)
     Q_PROPERTY(QString OnBattery READ onBattery)
@@ -850,7 +886,6 @@ public:
     explicit FakeAccounts(FakeDaemon *daemon);
 
     QList<QDBusObjectPath> accounts() const;
-    QString clientId() const { return m_properties.value(QStringLiteral("ClientId")).toString(); }
     QString lastError() const { return m_properties.value(QStringLiteral("LastError")).toString(); }
     bool pauseOnMetered() const { return m_properties.value(QStringLiteral("PauseOnMetered")).toBool(); }
     QString onBattery() const { return m_properties.value(QStringLiteral("OnBattery")).toString(); }
@@ -887,19 +922,9 @@ public:
     bool cancelEnds = true;
 
 public Q_SLOTS:
-    uint SignIn(const QDBusMessage &message, QString &url);
+    uint SignIn(const QString &clientId, const QString &tenant, const QDBusMessage &message, QString &url);
     bool CancelSignIn(uint signIn);
     void Remove(const QDBusObjectPath &account, const QDBusMessage &message);
-    void SetClientId(const QString &id, const QDBusMessage &message)
-    {
-        calls << QStringLiteral("SetClientId:") + id;
-        if (id == QLatin1String("bad")) {
-            message.setDelayedReply(true);
-            fake::bus().send(message.createErrorReply(QStringLiteral("org.freedesktop.DBus.Error.InvalidArgs"), QStringLiteral("invalid client ID")));
-            return;
-        }
-        set({{QStringLiteral("ClientId"), id}});
-    }
     void SetPauseOnMetered(bool on)
     {
         calls << QStringLiteral("SetPauseOnMetered:") + (on ? QStringLiteral("on") : QStringLiteral("off"));
@@ -920,7 +945,6 @@ public Q_SLOTS:
 private:
     FakeDaemon *m_daemon;
     QVariantMap m_properties{
-        {QStringLiteral("ClientId"), QString()},
         {QStringLiteral("LastError"), QString()},
         {QStringLiteral("PauseOnMetered"), true},
         {QStringLiteral("OnBattery"), QStringLiteral("power-saver")},
@@ -1119,9 +1143,16 @@ inline QList<QDBusObjectPath> FakeAccounts::accounts() const
     return paths;
 }
 
-inline uint FakeAccounts::SignIn(const QDBusMessage &message, QString &url)
+/// Logged as "SignIn", with ":<client ID>:<tenant>" when a client ID is given. A client ID
+/// "bad" is refused InvalidArgs, as the daemon refuses one that is not a GUID.
+inline uint FakeAccounts::SignIn(const QString &clientId, const QString &tenant, const QDBusMessage &message, QString &url)
 {
-    calls << QStringLiteral("SignIn");
+    calls << (clientId.isEmpty() ? QStringLiteral("SignIn") : QStringLiteral("SignIn:%1:%2").arg(clientId, tenant));
+    if (clientId == QLatin1String("bad")) {
+        message.setDelayedReply(true);
+        fake::bus().send(message.createErrorReply(QStringLiteral("org.freedesktop.DBus.Error.InvalidArgs"), QStringLiteral("invalid client ID")));
+        return 0;
+    }
     if (!refuseSignIn.isEmpty()) {
         message.setDelayedReply(true);
         fake::bus().send(message.createErrorReply(QStringLiteral("org.konedrive.Error.Failed"), refuseSignIn));

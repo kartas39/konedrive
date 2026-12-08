@@ -15,8 +15,7 @@ class QDBusServiceWatcher;
 
 /// konedrived's manager object, /org/konedrive/Accounts
 /// (dbus/org.konedrive.Accounts.xml): the accounts, in the order they were
-/// added; and the client id every account signs in with. Never blocks the
-/// GUI thread.
+/// added, and the settings every account shares. Never blocks the GUI thread.
 class DaemonController : public QObject
 {
     Q_OBJECT
@@ -24,14 +23,13 @@ class DaemonController : public QObject
     /// Every account's object path, in the order they were added. Kept as it
     /// was while the service is away.
     Q_PROPERTY(QStringList accounts READ accounts NOTIFY accountsChanged)
-    Q_PROPERTY(QString clientId READ clientId NOTIFY changed)
     /// The hold settings of the whole app (PauseOnMetered, OnBattery: "sync",
     /// "power-saver" or "pause"): the same for every account.
     Q_PROPERTY(bool pauseOnMetered READ pauseOnMetered NOTIFY changed)
     Q_PROPERTY(QString onBattery READ onBattery NOTIFY changed)
     /// Trouble that belongs to no account (config.toml unreadable, a failed migration).
     Q_PROPERTY(QString lastError READ lastError NOTIFY changed)
-    /// Why the last SetClientId, SetPauseOnMetered or SetOnBattery asked from this window failed.
+    /// Why the last SetPauseOnMetered or SetOnBattery asked from this window failed.
     Q_PROPERTY(QString actionError READ actionError NOTIFY actionErrorChanged)
     /// The account a Remove is under way for; empty when none is.
     Q_PROPERTY(QString removing READ removing NOTIFY removeChanged)
@@ -65,7 +63,6 @@ public:
     QDBusConnection bus() const { return m_bus; }
     bool serviceAvailable() const { return m_serviceAvailable; }
     QStringList accounts() const { return m_accounts; }
-    QString clientId() const { return m_clientId; }
     bool pauseOnMetered() const { return m_pauseOnMetered; }
     QString onBattery() const { return m_onBattery; }
     QString lastError() const { return m_lastError; }
@@ -82,15 +79,16 @@ public:
 
     /// Re-reads every Accounts property (GetAll).
     Q_INVOKABLE void retry();
-    Q_INVOKABLE void setClientId(const QString &id);
     /// SetPauseOnMetered, SetOnBattery; a refusal lands in actionError.
     Q_INVOKABLE void setPauseOnMetered(bool on);
     Q_INVOKABLE void setOnBattery(const QString &choice);
-    /// SetClientId, then `done`; or `failed` with the daemon's reason. Leaves actionError alone.
-    void setClientId(const QString &id, std::function<void()> done, std::function<void(const QString &)> failed);
-    /// SignIn: `done` gets the sign-in's number and the URL to open, `failed` the
+    /// SignIn with the app registration `clientId` at `tenant`, two empty strings for
+    /// KOneDrive's own: `done` gets the sign-in's number and the URL to open, `failed` the
     /// daemon's reason. How the sign-in ends comes out of signInFinished.
-    void signIn(std::function<void(uint, const QString &)> done, std::function<void(const QString &)> failed);
+    void signIn(const QString &clientId,
+                const QString &tenant,
+                std::function<void(uint, const QString &)> done,
+                std::function<void(const QString &)> failed);
     /// CancelSignIn for the sign-in `number`. The daemon never refuses it: it answers whether
     /// it cancelled, which is not read here, since signInFinished says how the sign-in ended
     /// either way. `failed` only when the call got no answer.
@@ -129,7 +127,6 @@ private:
     QDBusServiceWatcher *m_watcher;
     bool m_serviceAvailable = false;
     QStringList m_accounts;
-    QString m_clientId;
     bool m_pauseOnMetered = true;
     QString m_onBattery = QStringLiteral("power-saver");
     QString m_lastError;

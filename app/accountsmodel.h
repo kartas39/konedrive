@@ -54,11 +54,11 @@ class AccountsModel : public QAbstractListModel
 {
     Q_OBJECT
     Q_PROPERTY(int count READ count NOTIFY countChanged)
-    /// An account is signed in or signing in: the client id cannot change then.
-    Q_PROPERTY(bool anySignedIn READ anySignedIn NOTIFY summaryChanged)
-    /// Sign In is under way: SetClientId, Accounts.SignIn, and the wait for
-    /// how that sign-in ends (Accounts.SignInFinished).
+    /// Sign In is under way: Accounts.SignIn, and the wait for how that sign-in ends
+    /// (Accounts.SignInFinished).
     Q_PROPERTY(bool adding READ adding NOTIFY addingChanged)
+    /// The Sign In under way is with an app registration of the user's own.
+    Q_PROPERTY(bool addingWithOwnApplication READ addingWithOwnApplication NOTIFY addingChanged)
     /// Why the last Sign In failed; empty when it did not.
     Q_PROPERTY(QString addError READ addError NOTIFY addingChanged)
     /// The address of Sign In's sign-in, from SignIn's answer until the adding ends; empty
@@ -87,8 +87,8 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     int count() const { return int(m_items.size()); }
-    bool anySignedIn() const;
     bool adding() const { return m_adding; }
+    bool addingWithOwnApplication() const { return m_adding && m_ownApplication; }
     QString addError() const { return m_addError; }
     QString signInUrl() const { return m_signInUrl; }
 
@@ -108,15 +108,22 @@ public:
     /// is allowed: an account's label is commonly its email.
     Q_INVOKABLE QString labelProblem(const QString &label, const QString &exceptPath = QString()) const;
 
-    /// Sign In: SetClientId(clientId) when it is given and new, then
-    /// Accounts.SignIn, whose URL comes out of openUrlRequested. The daemon
+    /// Why `clientId` cannot be an app registration's Application (client) ID, by the
+    /// daemon's rule: a GUID, any case, trimmed; empty when it can or when it is empty.
+    Q_INVOKABLE QString clientIdProblem(const QString &clientId) const;
+    /// Why `tenant` cannot be a Directory (tenant) ID, by the daemon's rule: letters, digits,
+    /// "." and "-", trimmed; empty when it can or when it is empty.
+    Q_INVOKABLE QString tenantProblem(const QString &tenant) const;
+
+    /// Sign In with the app registration `clientId` at `tenant`, KOneDrive's own when both
+    /// are empty: Accounts.SignIn, whose URL comes out of openUrlRequested. The daemon
     /// makes the account only once the sign-in has succeeded, signed in and
     /// named (by its email); accountAdded(path) then, once its row is here,
     /// and the window shows it, where its folder is chosen. Cancelled, failed, or already
     /// added as another account: no account was made, and addError says why
     /// unless it was cancelled. A daemon that goes away in the middle ends
     /// the adding too, with an error that says so.
-    Q_INVOKABLE void addAccount(const QString &clientId = QString());
+    Q_INVOKABLE void addAccount(const QString &clientId = QString(), const QString &tenant = QString());
     /// Gives up the sign-in under way, if any (Accounts.CancelSignIn).
     Q_INVOKABLE void cancelAdd();
     /// Forgets the last Sign In's failure (the page shows it clean).
@@ -130,7 +137,6 @@ public:
 
 Q_SIGNALS:
     void countChanged();
-    void summaryChanged();
     void addingChanged();
     /// The account Sign In added is signed in, named, and shown; the window
     /// selects it, shows its Status and opens the dialog that picks its folder.
@@ -157,12 +163,13 @@ private:
     QList<AccountItem *> m_items;
     std::vector<std::function<void(AccountItem *)>> m_setUps;
     bool m_adding = false;
+    bool m_ownApplication = false;
     QString m_addError;
     QString m_signInUrl;
     /// The number of this Sign In's sign-in, from SignIn's answer until it has ended.
     std::optional<uint> m_signIn;
-    /// Which Sign In the answers of SetClientId and SignIn belong to: one that
-    /// comes after its adding has ended is dropped.
+    /// Which Sign In the answer of SignIn belongs to: one that comes after its adding has
+    /// ended is dropped.
     quint64 m_attempt = 0;
     /// cancelAdd() was called for this adding. Before SignIn's answer, the
     /// sign-in is cancelled once it has one; a refusal or a daemon that stops

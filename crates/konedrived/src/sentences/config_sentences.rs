@@ -35,6 +35,7 @@ impl fmt::Display for ConfigTrouble {
             ConfigTrouble::HoldSettingsNotMoved { detail } => {
                 write!(f, "moving the accounts' pause_on_metered and on_battery failed: {detail}")
             }
+            ConfigTrouble::ClientIdNotMoved { detail } => write!(f, "moving the client_id of config.toml to its accounts failed: {detail}"),
         }
     }
 }

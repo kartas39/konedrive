@@ -70,6 +70,7 @@ pub(crate) async fn account_status(daemon: &Daemon, path: &OwnedObjectPath) -> z
         trouble: decided(folder.trouble()).await?.unwrap_or_default(),
         not_updated: decided(folder.not_updated()).await?.unwrap_or_default(),
         retry_after: decided(transfers.retry_after()).await?.unwrap_or_default(),
+        registration: both(account.client_id(), account.tenant()).await?,
     })
 }
 
@@ -82,6 +83,7 @@ pub(crate) async fn account_row(daemon: &Daemon, path: &OwnedObjectPath) -> zbus
         email: account.email().await?,
         state: account.state().await?,
         mode: account.mode().await?,
+        client_id: served(account.client_id()).await?,
         folder: sync.folder.path().await?,
         root_state: sync.folder.state().await?,
     })

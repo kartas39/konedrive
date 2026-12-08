@@ -62,7 +62,7 @@ pub enum Refusal {
     WritesNotAllowed,
     /// The account is read-only, or its token cannot write.
     ModeNotGranted,
-    /// The bus's `InvalidArgs`: a label, a client id, a mode or a choice that is not one.
+    /// The bus's `InvalidArgs`: a label, a client ID, a tenant, a mode or a choice that is not one.
     InvalidArgs,
     /// The bus's `Failed`: what the accounts and `config.toml` refuse with no name of
     /// their own.
