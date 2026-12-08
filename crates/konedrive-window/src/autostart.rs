@@ -41,7 +41,7 @@ pub fn exec_argument(program: &str) -> String {
 /// The entry's text.
 pub fn entry(program: &str) -> String {
     format!(
-        "[Desktop Entry]\nType=Application\nName=KOneDrive\nComment=OneDrive for KDE, in the system tray\nExec={} --background\n\
+        "[Desktop Entry]\nType=Application\nName=KOneDrive\nComment=OneDrive in your file manager\nExec={} --background\n\
          Icon=folder-cloud\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
         exec_argument(program)
     )

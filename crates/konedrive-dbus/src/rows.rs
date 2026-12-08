@@ -102,6 +102,10 @@ pub struct Event {
     pub detail: String,
 }
 
+/// What a `failed` or `update-failed` event says when the disk is full: exactly this, which the
+/// window tells apart from every other failure.
+pub const NO_DISK_SPACE: &str = "not enough disk space";
+
 /// What `Files.FreeUp` did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct Freed {

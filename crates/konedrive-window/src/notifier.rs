@@ -97,7 +97,7 @@ pub fn classify(kind: &str, detail: &str) -> Failure {
         return Failure::None;
     }
     // The daemon's exact detail for ENOSPC, in either kind.
-    if detail == "not enough disk space" {
+    if detail == konedrive_dbus::rows::NO_DISK_SPACE {
         return Failure::DiskFull;
     }
     if update {

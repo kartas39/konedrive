@@ -272,24 +272,25 @@ knows only the codes (`konedrive-reason`, `konedrive-dbus`):
 |---|---|---|
 | `reasons` | every key of `Reason` and `LocalSkip`: why a change is not uploaded | the window, `konedrivectl` |
 | `waits` | every key of `WaitsFor`: what keeps an item here that the folder cannot hold | the window, `konedrivectl` |
+| `skipped` | every reason of `Folder.Skipped()`: why an item OneDrive has is not shown in the folder | the window, `konedrivectl` |
 | `files` | every name of `Refusal`, for each of four operations on a file: keep on this device, unpin, free up, open in OneDrive; and what the Dolphin plugin says of a call the daemon never answered | the Dolphin plugin, `konedrivectl` |
 | `menu` | every `free-up-why` of `Files.Menu`, and the tooltip of a disabled "Open in OneDrive" | the Dolphin plugin |
 
 - **A sentence** is written as the window or the plugin shows it: a capital first letter, a full
   stop, and named places for what is filled in. A code may have no sentence: such a reason is shown
   as the daemon stored it, and such a refusal with the daemon's message.
-- **`konedrivectl`** reads the catalogue directly.
-- **The window and the Dolphin plugin** are built with C++ generated from the catalogue, every
-  sentence a literal inside `i18n`, `i18nc` or `i18np`, so that translation stays where KDE's tools
-  expect it: `app/generated/reasontexts.{h,cpp}` and `dolphin/src/generated/refusaltexts.{h,cpp}`.
-  The files are in git, and the C++ build does not run cargo.
+- **`konedrivectl` and the window** read the catalogue directly.
+- **The Dolphin plugin** is built with C++ generated from the catalogue, every sentence a literal
+  inside `i18nc`, so that translation stays where KDE's tools expect it:
+  `dolphin/src/generated/refusaltexts.{h,cpp}`. The files are in git, and the C++ build does not
+  run cargo.
 - **A new code gets its words or the tests fail.** The crate's tests hold the catalogue against the
   codes, and `crates/konedrive-text/tests/generated.rs` fails when a generated file in git differs
   from what the generator writes now. The steps are in `CONTRIBUTING.md`, "A new reason or
   refusal".
 
-The words for `Overall`'s reasons and for the reasons under Issues' "Can't Be Shown in the
-Folder" are written in the window and in `konedrivectl`, each on its own.
+The words for `Overall`'s reasons are written in the window and in `konedrivectl`, each on its
+own.
 
 ## 3. The command line
 
@@ -342,22 +343,24 @@ daemon as a link and is refused.
 
 ## 4. The window
 
-KOneDrive is a Kirigami application (`app/`). Its sidebar is headed by an **account switcher**,
+The window is the program `konedrive` (`crates/konedrive-window`), drawn with Slint in its Fluent
+style; it needs no Qt and no KDE library, and runs under Wayland and X11. Its colours follow the
+desktop's light or dark scheme and its accent colour. Its sidebar, which folds into a drawer when
+the window is narrow, is headed by an **account switcher**,
 below which are three pages about the OneDrive chosen there and, after a separator, Settings,
 which is the whole app's. With no account at all the window is one page, "Add your OneDrive", with
 "Sign In…".
 
 | Page | Shows |
 |---|---|
-| **Status** | in its header "Sync Now", "Pause" (2, 8 or 24 hours, or until resumed) or "Resume", and "Open Folder" with the folder's path in its tooltip. The state: the headline and the line under it by `Overall`, the mode ("Read-only", or "Read-only for now" while the folder of a read-write account is not writable), the trouble, the last start-up check, "Sign In Again" or "Sync Anyway" when they apply, and one line of what Issues lists, which opens it. The space: one bar as long as the OneDrive's storage (`QuotaTotal`), bright for what is on this device (`LocalBytes`), pale for the rest of what is used in OneDrive (`QuotaUsed`), with "N items always kept (size)" (`PinnedCount`, `PinnedBytes`); "Free Up Space…", and "Unpin All…" while anything is pinned. Two cards, "Downloading" and "Uploading": the title with the speed beside it, the files moving with what is done, what is left with its size and time ("0 files left" too), and a chart of the last two minutes (KQuickCharts) that takes most of the card; under Downloading the thumbnails being downloaded, under Uploading what waits and why. The transfer pool once below them. Then "Files moving now", folded into one line of how many download and upload ("Nothing moving" with none), folded again whenever the window starts; opened, "Downloading now" and "Uploading now", each a card as tall with no file as with many: three rows with progress bars for the first files seen, as long as they move, and "and N more" under them; with none, "Nothing downloading now" or "Nothing uploading now". Folded or opened, what is below stays where it is as files start and end. **History**, folded until opened: the events the daemon keeps, newest first, with a search by name or folder. With no folder yet, the head says so, with "Choose Folder…"; a folder that stopped has only why, with "Try Again" and "Use Another Folder…" (below) |
+| **Status** | in its header "Sync Now", "Pause" (2, 8 or 24 hours, or until resumed) or "Resume", and "Open Folder". The state: the headline and the line under it by `Overall`, the mode ("Read-only", or "Read-only for now" while the folder of a read-write account is not writable), the trouble, the last start-up check, "Sign In Again" or "Sync Anyway" when they apply, and one line of what Issues lists, which opens it. The space: one bar as long as the OneDrive's storage (`QuotaTotal`), bright for what is on this device (`LocalBytes`), pale for the rest of what is used in OneDrive (`QuotaUsed`), with "N items always kept (size)" (`PinnedCount`, `PinnedBytes`); "Free Up Space…", and "Unpin All…" while anything is pinned. Two cards, "Downloading" and "Uploading": the title with the speed beside it, the files moving with what is done, what is left with its size and time ("0 files left" too), and a chart of the last two minutes that takes most of the card; under Downloading the thumbnails being downloaded, under Uploading what waits and why. The transfer pool once below them. Then "Files moving now", folded into one line of how many download and upload ("Nothing moving" with none), folded again whenever the window starts; opened, "Downloading now" and "Uploading now", each a card as tall with no file as with many: three rows with progress bars for the first files seen, as long as they move, and "and N more" under them; with none, "Nothing downloading now" or "Nothing uploading now". Folded or opened, what is below stays where it is as files start and end. **History**, folded until opened: the events the daemon keeps, newest first, with a search by name or folder. With no folder yet, the head says so, with "Choose Folder…"; a folder that stopped has only why, with "Try Again" and "Use Another Folder…" (below) |
 | **Issues** | one list in three sections, with a count badge while anything needs the user: **Can't Upload**, `NotUploadedSummary()` by what can be done about it, a reason one action fixes as one line with its button, and the files of a reason when it is opened (`NotUploadedFiles(reason, 20)`); **Kept Both Versions**, each conflict copy with "Show Both" and "Dismiss"; **Can't Be Shown in the Folder**, `Skipped()` and why, in the words `sync skipped` uses. The last two show their first 200 rows and count the rest |
 | **OneDrive Settings** | the name with "Rename…"; the Microsoft account's name and email; the app registration, with "Change…" (below); **Two-way sync** (below); the folder with "Use Another Folder…"; "Previews without downloading" (§8) and the free space to keep for pinned files, changed after "Edit", which turns into "Save"; the ignore list ("Never uploaded"); "Sign Out"; "Disconnect This OneDrive…". With no folder yet, only the account's part, "Sign Out" and "Disconnect This OneDrive…" |
 | **Settings** | "Start at login", "Show download and upload progress", "Show in Places", "Show a tray icon for each account", "Check for new versions once a day"; for every account, "Pause on metered connections" and "On battery"; "Quit KOneDrive" |
 
-The long lists are `ListView`s, which build only the rows in sight, with a fixed height.
-
 Nothing on a page turns with the mouse wheel, so that scrolling a page changes no setting: a
-number's box takes input only after "Edit", and a choice's combo box does not take the wheel.
+number's box takes input only after "Edit", and a choice's combo box takes the wheel only once it
+has the focus.
 
 **The switcher** shows the chosen account and opens a menu of every account, each with its state's
 icon (§5), then "Add Another OneDrive…" and "Add OneDrive with Own Application…". When another account than the chosen one is in `warning`, a sign on
@@ -407,7 +410,7 @@ adding with a message that says so.
 
 **An own app registration** ([accounts.md](accounts.md) §8.1) is entered in one dialog,
 `AppRegistrationDialog`: the Application (client) ID and the Directory (tenant) ID, checked as they
-are typed by the daemon's rules (`AccountsModel::clientIdProblem`, `tenantProblem`). "Add OneDrive
+are typed by the daemon's rules (`app_registration::check`). "Add OneDrive
 with Own Application…" in the switcher's menu, and "Sign In with Own Application…" under "Sign
 In…", open it for an add; its "Sign In…" goes on as "Add Another OneDrive…" does, and the wait says
 what to do if Microsoft shows an error instead of its sign-in. While an add waits, "Add OneDrive
@@ -446,32 +449,44 @@ URL opens as Sign In's does, and while that sign-in waits the switch says so. Tu
 changes are unsent, the switch to read-only waits for them, and the page says how many are still to
 send, with "Switch Now" (`force`) and "Keep Two-Way Sync" ([writes.md](writes.md) §2).
 
-**Places.** Each account's folder has an entry in Dolphin's Places panel and in file dialogs,
-`OneDrive — <label>`, with one account too. The entry is found again by a tag of its own
-(`konedrive-account=<id>`), not by its URL: renaming the account renames it, a new folder moves
-it, and forgetting the folder or removing the account removes it. "Show in Places" is one switch
-for every account.
+**Places.** Each account's folder has an entry in the file manager's places and in file dialogs,
+`OneDrive — <label>`, with one account too, written into both files there are on every desktop:
+KDE's `user-places.xbel` (Dolphin, KDE's file dialogs) and GTK's `gtk-3.0/bookmarks` (Nautilus,
+Nemo, Thunar, the GTK file dialogs). In KDE's the entry is found again by a tag of its own
+(`konedrive-account=<id>`), not by its URL; GTK's file has no tags, so there a line named
+`OneDrive — …` is matched to its account by the folder's URL, and a line the user renamed is no
+longer KOneDrive's. Renaming the account renames the entry, a new folder moves it, and forgetting
+the folder or removing the account removes it; the user's own entries stay as they are. "Show in
+Places" is one switch for every account.
 
-**One instance.** The app is single-instance through `KDBusService(Unique)`; a second launch shows
-the running window. It starts at login, hidden in the tray, through an XDG autostart entry that
-"Start at login" writes or removes; the entry is the truth, so removing it in System Settings turns
-the switch off. With a system tray, closing the window hides it; without one, closing quits.
+**One instance.** The first start owns the bus name `org.konedrive.konedrive` and serves
+`org.freedesktop.Application` at `/org/konedrive/konedrive` (the name and path the Qt window had, so
+a Qt window still running from before an update and this one never run together); a second launch
+calls `Activate` on it, which shows the running window, and exits. It starts at login, hidden in the
+tray, through an XDG autostart entry that "Start at login" writes or removes; the entry is the
+truth, so removing it in System Settings turns the switch off. With a system tray, closing the
+window hides it; without one, closing quits.
 
 ## 5. The tray icon
 
 Each account has one of five states, decided by the daemon (`Folder.Overall`). With several
 accounts and "Show a tray icon for each account" on, as it is unless turned off, each account has
 its own icon. Otherwise there is one icon, which shows the worst state across the accounts in this
-order (`AppStatus::rank`): it compares states the daemon gave, across accounts, which no single
+order (`app_status::rank`): it compares states the daemon gave, across accounts, which no single
 account's object knows.
+
+The icons are StatusNotifierItems (`tray_icons`, through ksni), each with an id of its own,
+`konedrive-<account id>` for an account's and `konedrive` for the one icon, so that the panel
+keeps each one's choice to be shown or hidden. Each is the Fluent icon of its state, drawn by the
+window in its colour, the same on every desktop; it does not follow the panel's icon theme.
 
 | State | Icon | `Overall` |
 |---|---|---|
-| needs attention | `state-warning` | `warning` |
-| signed out | `state-offline` | `offline`, and the service not running |
-| paused | `media-playback-pause` | `paused` |
-| syncing | `state-sync` | `syncing` |
-| synced | `state-ok` | `ok` |
+| needs attention | `cloud_error`, red | `warning` |
+| signed out | `cloud_off`, grey | `offline`, and the service not running |
+| paused | `cloud`, grey | `paused` |
+| syncing | `cloud_sync`, blue | `syncing` |
+| synced | `cloud_checkmark`, blue | `ok` |
 
 - **Tooltip.** With one account, its status line and what needs attention. With several, one line
   per account in account order, "Personal — Up to date · checked 20 s ago"; an account's own icon
@@ -489,9 +504,11 @@ An account added or removed gains or loses its icon at once. The setting is the 
 
 ## 6. Notifications
 
-Notifications are sent by the **window's process**, not the daemon, through KNotification, with
-events defined in `app/konedrive.notifyrc` so that each can be configured in System Settings
-(`app/notifier.cpp`; `newerRelease` from `app/releasecheck.cpp`):
+Notifications are sent by the **window's process**, not the daemon, to the desktop's notification
+server (`org.freedesktop.Notifications`, `desktop_notifications`), as "KOneDrive" with the
+`desktop-entry` hint `org.konedrive.KOneDrive`, so that the desktop's settings turn them on or off
+for the app as a whole; there is no switch per event. What is told is decided by `notifier`
+(`newerRelease` by `release_check`):
 
 | Event | When |
 |---|---|
@@ -517,14 +534,15 @@ is never announced later; the window's lists still show it.
 
 ## 7. Download and upload progress in Plasma
 
-The app watches `Transfers.Downloads` (`app/downloadprogresscontroller.cpp`). A transfer still
-running 2 s after it first appears is reported to Plasma as a `KJob` through
-`KUiServerV2JobTracker`, the mechanism Dolphin's own copy progress uses, titled "Downloading from
-OneDrive", with the file name, bytes done of total, and speed. At most 5 jobs are visible at once
-per account; the rest are summed into one, "and N more files". A job whose transfer leaves
-`Downloads` is held for 1.5 s: a `failed` or `update-failed` event naming the same path fails it
-with the reason, and otherwise it finishes as a success. A daemon that leaves the bus ends every job
-with an error. **Uploads** are reported the same way from `Uploads`, "Uploading to OneDrive", and an
+The window watches `Transfers.Downloads` (`transfer_jobs`). A transfer still running 2 s after it
+first appears is reported to Plasma as a job (`plasma_job_view`): through `org.kde.JobViewServerV2`
+on `org.kde.kuiserver`, the D-Bus API KJobWidgets speaks for Dolphin's own copy progress; where
+nothing serves it, outside Plasma, nothing is shown. It is titled "Downloading from OneDrive", with
+the file name, bytes done of total, and speed. At most 5 jobs are visible at once per account; the
+rest are summed into one, "and N more files". A job whose transfer leaves `Downloads` is held for
+1.5 s: a `failed` or `update-failed` event naming the same path fails it with the reason, and
+otherwise it finishes as a success. A daemon that leaves the bus ends every job with an error.
+**Uploads** are reported the same way from `Uploads`, "Uploading to OneDrive", and an
 `upload-failed` event fails its job. With several accounts a job's title names the account. "Show
 download and upload progress" in Settings is on by default.
 

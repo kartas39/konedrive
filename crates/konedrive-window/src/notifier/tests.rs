@@ -129,6 +129,19 @@ fn failures_are_told_apart() {
     assert_eq!(classify("downloaded", ""), Failure::None);
 }
 
+/// The kinds a notification hangs on are the daemon's own words (`ActivityKind`): a rename on
+/// either side fails here, not in a user's tray.
+#[test]
+fn the_notified_kinds_are_the_daemons_own_words() {
+    use konedrive_tree::ActivityKind;
+    assert_eq!(classify(ActivityKind::Failed.as_str(), "busy"), Failure::Download);
+    assert_eq!(classify(ActivityKind::UpdateFailed.as_str(), "busy"), Failure::Update);
+    assert_eq!(classify(ActivityKind::UploadFailed.as_str(), ""), Failure::Upload);
+    for kind in [ActivityKind::Conflict, ActivityKind::NotRemovedHere, ActivityKind::NameTakenInOneDrive] {
+        assert!(of_event(&event(kind.as_str(), "a.txt", "b.txt")).is_some(), "no notice of {kind:?}");
+    }
+}
+
 fn event(kind: &str, name: &str, detail: &str) -> Event {
     Event { at: 0, kind: kind.into(), path: format!("/home/u/OneDrive/{name}"), detail: detail.into() }
 }

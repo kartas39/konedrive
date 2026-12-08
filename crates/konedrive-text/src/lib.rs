@@ -5,13 +5,14 @@
 //!
 //! The daemon sends codes and does not translate. The sentences are written
 //! here once, in English: [`reasons`] for why a change is not uploaded,
-//! [`waits`] for what keeps an item on this computer, [`files`] for a file
-//! that was not kept on this device, unpinned, freed up or opened in
-//! OneDrive, [`menu`] for why an entry of Dolphin's menu is disabled.
-//! `konedrivectl` reads them directly ([`reasons::text`],
-//! [`waits::text`], [`files::text`]). The window and the Dolphin plugin get
-//! C++ files generated from them ([`cpp`]), every sentence inside `i18n`, so
-//! translation stays in the clients, where KDE's tools expect it.
+//! [`waits`] for what keeps an item on this computer, [`skipped`] for why an
+//! item OneDrive has is not shown in the folder, [`files`] for a file that
+//! was not kept on this device, unpinned, freed up or opened in OneDrive,
+//! [`menu`] for why an entry of Dolphin's menu is disabled. `konedrivectl`
+//! and the window read them directly ([`reasons::text`], [`waits::text`],
+//! [`skipped::text`], [`files::text`]). The Dolphin plugin gets C++ files
+//! generated from them ([`cpp`]), every sentence inside `i18nc`, so its
+//! translation stays where KDE's tools expect it.
 //!
 //! A sentence is written as the window or the plugin shows it: a capital
 //! first letter, a full stop, and named places for what is filled in
@@ -27,6 +28,7 @@ pub mod cpp;
 pub mod files;
 pub mod menu;
 pub mod reasons;
+pub mod skipped;
 pub mod waits;
 
 /// Who shows a sentence.

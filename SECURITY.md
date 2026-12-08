@@ -13,8 +13,9 @@ own user reaches the folder through it.
 
 ## Credentials
 
-Each Microsoft account's refresh token is stored in KWallet (through the Secret Service D-Bus API),
-as an item of its own. The daemon reads it from KWallet to get a short-lived access token for that
+Each Microsoft account's refresh token is stored in the desktop's secret store (KWallet on Plasma,
+GNOME Keyring on GNOME), through the Secret Service D-Bus API, as an item of its own. The daemon
+reads it from there to get a short-lived access token for that
 account, uses that access token to talk to Microsoft Graph, and never writes the refresh token to
 disk, to a log, or anywhere else. In a development build only (the `dev-tools` cargo feature,
 which `scripts/dev-install.sh` uses), each account's `TokenExport` D-Bus interface hands out a

@@ -2914,6 +2914,7 @@ dependencies = [
  "i-slint-backend-testing",
  "konedrive-dbus",
  "konedrive-text",
+ "konedrive-tree",
  "ksni",
  "libc",
  "reqwest",

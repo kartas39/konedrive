@@ -17,7 +17,6 @@
     <method name="Changes">
       <arg name="limit" type="u" direction="in"/>
       <arg name="rows" type="a(tsssttsx)" direction="out"/>
-      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="KonedriveUploadQueueList"/>
     </method>
     <!-- How many changes made here are not sent to OneDrive: every one,
          whatever holds it. Answered for a folder in any state, also one that is not up or
@@ -36,7 +35,6 @@
          of ignored names is in no list. -->
     <method name="NotUploaded">
       <arg name="items" type="a(ss)" direction="out"/>
-      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="KonedriveSkippedList"/>
     </method>
     <!-- What is kept back, one row per reason: (group, reason, count, bytes
          of the files). Everything NotUploaded lists, and the changes that
@@ -53,7 +51,6 @@
          NotUploaded is. -->
     <method name="NotUploadedSummary">
       <arg name="reasons" type="a(ssut)" direction="out"/>
-      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="KonedriveKeptBackList"/>
     </method>
     <!-- The files kept back for `reason` (as NotUploadedSummary names it),
          by path, at most `limit` (0 for all): (full path, reason as stored,
@@ -64,7 +61,6 @@
       <arg name="limit" type="u" direction="in"/>
       <arg name="items" type="a(ss)" direction="out"/>
       <arg name="total" type="u" direction="out"/>
-      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="KonedriveSkippedList"/>
     </method>
     <!-- Changes waiting to be uploaded (not blocked), and the
          size of the files they send. Coalesced to a few changes a second. -->

@@ -548,7 +548,7 @@ pub fn run(background: bool) -> Result<(), Box<dyn std::error::Error>> {
     let window = MainWindow::new()?;
     // The desktop finds the window's .desktop file by it. Once the window made the platform
     // (before, there is none to take it), and before the event loop makes the window itself.
-    slint::set_xdg_app_id("org.konedrive.KOneDriveSlint")?;
+    slint::set_xdg_app_id("org.konedrive.KOneDrive")?;
     let icons = Rc::new(IconCache::default());
     window.global::<Icons>().on_get(move |name, _size, _dark| icons.get(&name));
     // The compositor's answer to an activation token asked for an opening (`Program::open`).
@@ -640,6 +640,8 @@ pub fn run(background: bool) -> Result<(), Box<dyn std::error::Error>> {
     if !background {
         window.show()?;
     }
+    // The last line of a start: the release's test of the installed package waits for it.
+    tracing::info!("ready, window {}", if background { "hidden" } else { "shown" });
     slint::run_event_loop_until_quit()?;
     // Plasma is told the jobs are over, rather than see them left behind by a program gone.
     if let Some(sent) = program.end_jobs() {

@@ -33,7 +33,7 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
-git ls-files -- '*.rs' '*.cpp' '*.h' '*.qml' '*.sh' '*.py' '*.md' ':!vendor' | LC_ALL=C awk '
+git ls-files -- '*.rs' '*.cpp' '*.h' '*.sh' '*.py' '*.md' ':!vendor' | LC_ALL=C awk '
 BEGIN {
     SOURCE_MAX = 1000
     TEST_MAX = 1500
@@ -245,7 +245,7 @@ END {
             max = SOURCE_MAX
             kind = "a source file"
         }
-        # A generated file (app/generated/) is as long as its source makes it.
+        # A generated file (dolphin/src/generated/) is as long as its source makes it.
         if (lines[i] > max && file !~ /(^|\/)generated\//) {
             print file ": " lines[i] " lines, " kind " is advised to be at most " max " (rule 1, advice)"
             long++

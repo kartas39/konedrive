@@ -60,15 +60,17 @@ security](#5-account-and-security), [the desktop](#6-the-desktop), [testing](#7-
   removed, and tests of its own, to serve no one.
 - **Trade-off.** None.
 
-### 1.5 Rust for the daemon and the CLI; C++/QML for the window and the plugins
+### 1.5 Rust for the daemon, the CLI and the window; C++ for the Dolphin plugins
 
-- **Decision.** The daemon and `konedrivectl` are Rust; the window is C++/QML on Kirigami; the
-  Dolphin plugins are C++ against KIO.
+- **Decision.** The daemon, `konedrivectl` and the window are Rust; the window is drawn with Slint
+  (issue #330). The Dolphin plugins are C++ against KIO.
 - **Why.** Memory safety matters most in the daemon, which parses network input and answers the
-  kernel for every file of the folder. The window and the plugins use KDE's own stack, which is
-  C++.
-- **Trade-off.** Two toolchains, and sentences that must say the same thing in both: they are
-  generated from one Rust crate (`konedrive-text`), and a test keeps the reasons in step.
+  kernel for every file of the folder. The window in Rust shares the daemon's D-Bus proxies and the
+  sentences of `konedrive-text` directly, and needs no Qt or KDE library, so it runs on any
+  desktop. The plugins load into Dolphin, which is C++.
+- **Trade-off.** Two toolchains, and the plugins' sentences must say what the Rust ones say: they
+  are generated from `konedrive-text`, and a test keeps them in step. The window's tray icons and
+  notifications no longer follow KDE's settings (§6.1).
 
 ### 1.6 Read before write
 
@@ -669,12 +671,14 @@ answer a user already knows, it is followed.
 
 ### 6.1 Notifications come from the app
 
-- **Decision.** The window app, which runs at login in the tray, sends KDE notifications; the daemon
-  sends none.
-- **Why.** KNotification gives the user KDE's per-event settings in System Settings, and the app is
-  the process that belongs to the desktop session.
+- **Decision.** The window app, which runs at login in the tray, sends the notifications, to the
+  desktop's notification server (`org.freedesktop.Notifications`); the daemon sends none.
+- **Why.** The app is the process that belongs to the desktop session, and every desktop serves
+  that interface.
 - **Trade-off.** With the app quit, nothing notifies, and events that happened meanwhile are never
-  announced; the window's lists still show everything.
+  announced; the window's lists still show everything. The desktop turns KOneDrive's notifications
+  on or off as a whole; there is no switch per event, as KNotification gave the Qt window in KDE's
+  System Settings.
 
 ### 6.2 Events have kinds; the app never parses wording
 
@@ -755,8 +759,9 @@ answer a user already knows, it is followed.
 ### 6.9 Download and upload progress as a Plasma job
 
 - **Decision.** A download or an upload still running after 2 s shows in Plasma's notifications as
-  a `KJob`, through `KUiServerV2JobTracker`; at most 5 at once for an account and a direction, and
-  one more job that stands for the rest ([desktop.md](desktop.md) §7).
+  a job, through the D-Bus API KJobWidgets speaks (`org.kde.JobViewServerV2`); at most 5 at once
+  for an account and a direction, and one more job that stands for the rest
+  ([desktop.md](desktop.md) §7). Outside Plasma nothing serves it, and nothing is shown.
 - **Why.** It is how Dolphin shows its own copy progress, so it looks and behaves like the rest of
   the desktop; short transfers would only flicker.
 - **Trade-off.** The daemon's order of "transfer gone" and "transfer failed" is not fixed, so a job

@@ -5,13 +5,13 @@ exclude = ["vendor/fuser"]
 members = ["crates/konedrive-dbus", "crates/konedrived", "crates/konedrivectl", "crates/konedrive-fs", "crates/konedrive-graph", "crates/konedrive-reason", "crates/konedrive-text", "crates/konedrive-tree", "crates/konedrive-window", "tests/write-account"]
 # The test-account harness is built only when asked for (`-p konedrive-write-test`, or
 # `--workspace`): a plain `cargo build --release` builds what ships (safety review m11).
-default-members = ["crates/konedrive-dbus", "crates/konedrived", "crates/konedrivectl", "crates/konedrive-fs", "crates/konedrive-graph", "crates/konedrive-reason", "crates/konedrive-text", "crates/konedrive-tree"]
+default-members = ["crates/konedrive-dbus", "crates/konedrived", "crates/konedrivectl", "crates/konedrive-fs", "crates/konedrive-graph", "crates/konedrive-reason", "crates/konedrive-text", "crates/konedrive-tree", "crates/konedrive-window"]
 
 [workspace.package]
 # The next release's version, and the only place it is kept (docs/releasing.md, "The version"). Only
 # the one-line pull request right after a release changes it. A build that is not a release shows
 # it with `-dev` (a plain `cargo build`) or `-dev.N` (scripts/build-rpm.sh), which writes the
-# build's version here and into Cargo.lock. The window reads it from here too (app/CMakeLists.txt).
+# build's version here and into Cargo.lock.
 version = "0.2.5"
 edition = "2021"
 license = "GPL-3.0-or-later"

@@ -23,7 +23,6 @@
     <method name="Recent">
       <arg name="limit" type="u" direction="in"/>
       <arg name="events" type="a(xsss)" direction="out"/>
-      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="KonedriveActivityList"/>
     </method>
     <!-- One per event, as it happens; the same fields as Recent. -->
     <signal name="Added">

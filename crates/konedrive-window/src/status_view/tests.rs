@@ -193,3 +193,12 @@ fn history_is_searched_by_path_and_says_what_happened() {
     searched.search = "nothing";
     assert_eq!(data(&searched).nothing_found, "Nothing matches “nothing”");
 }
+
+/// Every kind of event the daemon sends (`ActivityKind`) has its words in History: a kind
+/// renamed on either side would show as its bare name, and fails here.
+#[test]
+fn every_kind_of_event_the_daemon_sends_has_its_words() {
+    for kind in konedrive_tree::ActivityKind::ALL {
+        assert_ne!(what(kind.as_str()), kind.as_str(), "History has no words for {kind:?}");
+    }
+}

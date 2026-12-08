@@ -1,14 +1,14 @@
 //! One KOneDrive at a time: the first start owns `org.konedrive.konedrive` and serves
-//! `org.freedesktop.Application` (the name and path `KDBusService` took, so the Qt window and
-//! this one never run together); a second start asks it to show its window, then exits
-//! ([`claim`]).
+//! `org.freedesktop.Application` (the name and path the Qt window's `KDBusService` took, so that
+//! a Qt window still running from before an upgrade and this one never run together); a second
+//! start asks it to show its window, then exits ([`claim`]).
 
 use std::collections::HashMap;
 
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
 use zbus::zvariant::OwnedValue;
 
-pub const NAME: &str = "org.konedrive.konedrive.slint";
+pub const NAME: &str = "org.konedrive.konedrive";
 pub const PATH: &str = "/org/konedrive/konedrive";
 
 /// The token a start or an `Activate` carries, for the window it shows.

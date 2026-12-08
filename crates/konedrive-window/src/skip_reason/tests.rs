@@ -2,12 +2,6 @@ use super::*;
 use konedrive_dbus::rows::NotInFolder;
 
 #[test]
-fn each_reason_has_its_sentence_and_an_unknown_one_the_general_one() {
-    assert!(text("onenote").starts_with("A OneNote notebook"));
-    assert_eq!(text("something-new"), "It is neither a file nor a folder konedrive can show.");
-}
-
-#[test]
 fn an_item_not_here_says_only_why() {
     let item = NotInFolder { path: "/d/x".into(), reason: "shared".into(), waits: String::new(), here: String::new() };
     assert_eq!(why(&item), text("shared"));

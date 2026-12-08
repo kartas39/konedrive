@@ -1,7 +1,7 @@
 //! An app registration of the user's own in Microsoft Entra, as the window asks for one and
 //! shows it ([`AppRegistration`]): its Application (client) ID and its Directory (tenant) ID
 //! checked by the daemon's rules as they are typed ([`check`]), and the line OneDrive Settings
-//! shows ([`line`]). Pure.
+//! shows ([`line()`]). Pure.
 
 /// An app registration: its client ID, empty for KOneDrive's own; and its tenant, empty for
 /// `common`. As an account has it (`Account.ClientId`, `Account.Tenant`), or as it is typed.

@@ -1,5 +1,5 @@
-//! The version and the commit this build shows (`konedrive_dbus::build`), by the rule the window's
-//! CMake build follows too (`app/CMakeLists.txt`, docs/releasing.md):
+//! The version and the commit this build shows (`konedrive_dbus::build`), for the daemon,
+//! konedrivectl and the window alike (docs/releasing.md):
 //!
 //! - the version: `KONEDRIVE_BUILD_VERSION` when `scripts/build-rpm.sh` sets it (`X.Y.Z` or
 //!   `X.Y.Z-dev.N`), else Cargo.toml's with `-dev`, so that a plain `cargo build` never looks like
