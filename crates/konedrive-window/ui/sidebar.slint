@@ -3,7 +3,7 @@
 
 import { K, Icons } from "theme.slint";
 import { Store } from "store.slint";
-import { KIcon, Label, DimLabel, SmallLabel, HSeparator, Badge, Avatar, LinkLabel } from "controls.slint";
+import { KIcon, Label, DimLabel, SmallLabel, HSeparator, Badge, Avatar, LinkLabel, KeyActivation } from "controls.slint";
 
 // One page in the sidebar, as a Fluent navigation item: a fill while its page is shown, and
 // the accent's mark at its start.
@@ -54,6 +54,11 @@ component SidebarEntry inherits Rectangle {
             Badge {
                 count: root.badge;
             }
+        }
+    }
+    KeyActivation {
+        activated => {
+            root.clicked();
         }
     }
     area := TouchArea {
@@ -201,6 +206,12 @@ component AccountSwitcher inherits Rectangle {
             KIcon {
                 name: "chevron_down";
             }
+        }
+    }
+    KeyActivation {
+        radius: 0px;
+        activated => {
+            menu.show();
         }
     }
     area := TouchArea {

@@ -77,6 +77,27 @@ export component Avatar inherits Rectangle {
     }
 }
 
+// What a click on the element it is in does, from the keyboard: Tab reaches it, Return or Space
+// does it, and Fluent's focus ring, a line in the text's colour, shows it reached. A click does
+// not take the focus, so the ring is only the keyboard's.
+export component KeyActivation inherits FocusScope {
+    in property <length> radius: 4px;
+    callback activated();
+    focus-on-click: false;
+    key-pressed(event) => {
+        if event.text == Key.Return || event.text == " " {
+            root.activated();
+            return accept;
+        }
+        reject
+    }
+    Rectangle {
+        border-radius: root.radius;
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: K.text;
+    }
+}
+
 // A button with an icon, and a text if it has one: the Fluent style's Button. The style has
 // no tooltips.
 export component ToolButton inherits Rectangle {
@@ -110,6 +131,12 @@ export component LinkLabel inherits Text {
     accessible-label: root.text;
     accessible-action-default => {
         root.clicked();
+    }
+    KeyActivation {
+        radius: 2px;
+        activated => {
+            root.clicked();
+        }
     }
     TouchArea {
         mouse-cursor: pointer;
@@ -295,6 +322,12 @@ export component FormButtonRow inherits Rectangle {
                 name: root.arrow;
                 opacity: 0.7;
             }
+        }
+    }
+    KeyActivation {
+        enabled: root.enabled;
+        activated => {
+            root.clicked();
         }
     }
     area := TouchArea {

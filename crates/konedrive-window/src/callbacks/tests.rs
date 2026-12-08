@@ -556,3 +556,41 @@ fn the_switcher_lists_the_accounts_as_radio_buttons() {
         [Action::SelectAccount(0), Action::AddOneDrive, Action::AddWithOwnApplication, Action::SelectAccount(0)]
     );
 }
+
+/// Tab reaches the account switcher first and then the sidebar's pages, and Return or Space does
+/// what a click does: the switcher's menu opens, a page is shown.
+#[test]
+fn the_keyboard_reaches_the_switcher_and_the_pages() {
+    use slint::platform::Key;
+    let (window, live) = live(one_account());
+    press(&window, Key::Tab);
+    press(&window, Key::Return);
+    assert!(!labelled(&window, "Add Another OneDrive…").is_empty(), "the switcher's menu is open");
+    press(&window, Key::Escape);
+    assert!(labelled(&window, "Add Another OneDrive…").is_empty(), "the menu closed");
+    // Status, then Issues.
+    press(&window, Key::Tab);
+    press(&window, Key::Tab);
+    press(&window, Key::Return);
+    assert_eq!(live.app.borrow().page, "issues");
+    press(&window, Key::Tab);
+    window.window().dispatch_event(slint::platform::WindowEvent::KeyPressed { text: " ".into() });
+    window.window().dispatch_event(slint::platform::WindowEvent::KeyReleased { text: " ".into() });
+    assert_eq!(live.app.borrow().page, "oneDriveSettings");
+}
+
+/// A row that is a button, as Start Service, is reached with Tab and done with Return.
+#[test]
+fn a_row_that_is_a_button_is_done_from_the_keyboard() {
+    use slint::platform::Key;
+    let app = App::new(AccountList::new(String::new(), "1", "c"), DesktopSettings::default(), "/home/u".into());
+    let (window, recorder) = show(&app);
+    for _ in 0..20 {
+        press(&window, Key::Tab);
+        press(&window, Key::Return);
+        if recorder.actions.borrow().contains(&Action::StartService) {
+            return;
+        }
+    }
+    panic!("Tab never reached Start Service: {:?}", recorder.actions.borrow());
+}
