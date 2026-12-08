@@ -310,8 +310,11 @@ public:
     /// (a call within the second is put off to its end). The pages call it
     /// while they are shown: nothing reloads it on its own.
     Q_INVOKABLE void loadNotUploaded();
+    Q_INVOKABLE void loadRestoreHolds();
     Q_INVOKABLE void reviewRestoreHold(const QString &id);
     Q_INVOKABLE void clearRestoreHold(const QString &id, const QString &etag, bool removing);
+    Q_INVOKABLE void useLiveRestoreCopy(const QString &id, const QString &etag, bool removing);
+    Q_INVOKABLE void restoreHeldVersion(const QString &id, const QString &etag, const QString &version);
     /// The files of `reason` are shown (NotUploadedFiles(reason, perFileCap)
     /// now, and with every loadNotUploaded()), or no longer.
     Q_INVOKABLE void setNotUploadedFilesShown(const QString &reason, bool shown);
@@ -445,6 +448,8 @@ private:
     /// loadNotUploaded() put off to the end of the second since the last one.
     QTimer *m_notUploadedSoon;
     QElapsedTimer m_notUploadedLast;
+    QElapsedTimer m_restoreHoldsLast;
+    bool m_restoreHoldsPending = false;
     /// Recent() calls on their way, and the live events since the first of them.
     int m_activityLoads = 0;
     KonedriveActivityList m_liveDuringLoad;

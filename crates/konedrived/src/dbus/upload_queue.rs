@@ -24,14 +24,22 @@ impl UploadQueue {
         Ok(self.service.list_restore_holds().await?)
     }
 
-    #[zbus(out_args("path", "etag", "removing", "versions"))]
-    async fn review_restore_hold(&self, id: String) -> Result<(String, String, bool, Vec<rows::FileVersion>)> {
-        let rows::RestoreReview { path, etag, removing, versions } = self.service.review_restore_hold(&id).await?;
-        Ok((path, etag, removing, versions))
+    #[zbus(out_args("path", "etag", "removing", "versions", "kind"))]
+    async fn review_restore_hold(&self, id: String) -> Result<(String, String, bool, Vec<rows::FileVersion>, String)> {
+        let rows::RestoreReview { path, etag, removing, versions, kind } = self.service.review_restore_hold(&id).await?;
+        Ok((path, etag, removing, versions, kind))
     }
 
     async fn clear_restore_hold(&self, id: String, etag: String, removing: bool) -> Result<()> {
         Ok(self.service.clear_restore_hold_by_id(&id, &etag, removing).await?)
+    }
+
+    async fn use_live_restore_copy(&self, id: String, etag: String, removing: bool) -> Result<()> {
+        Ok(self.service.use_live_restore_copy(&id, &etag, removing).await?)
+    }
+
+    async fn restore_held_version(&self, id: String, etag: String, version_id: String) -> Result<()> {
+        Ok(self.service.restore_held_version(&id, &etag, &version_id).await?)
     }
 
     /// How many changes made here are unsent, in any state of the folder (`SyncService::count_unsent`).

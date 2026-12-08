@@ -149,6 +149,7 @@ ListPage {
         if (!visible) {
             wantedSection = "";
             requestedRestoreHold = "";
+            replaceCloud.close();
             restoreReview.close();
         }
         load();
@@ -156,13 +157,25 @@ ListPage {
     }
     onSyncChanged: {
         requestedRestoreHold = "";
+        replaceCloud.close();
         restoreReview.close();
         opened = {};
         take();
         load();
         loadSkipped();
+        if (visible && sync) {
+            sync.loadRestoreHolds();
+        }
     }
 
+    // A restore can become reviewable without moving any of the upload counts.
+    Timer {
+        interval: 2000
+        repeat: true
+        triggeredOnStart: true
+        running: page.visible && !!page.sync && page.sync.serviceAvailable
+        onTriggered: page.sync.loadRestoreHolds()
+    }
     // Each listing page moves the skipped count: the list is asked for again a
     // second after the first change, however many follow in that second.
     Timer {
@@ -201,6 +214,7 @@ ListPage {
             if (page.visible && review.id === page.requestedRestoreHold) {
                 page.requestedRestoreHold = "";
                 restoreReview.details = review;
+                restoreChoice.currentIndex = -1;
                 restoreReview.open();
             }
         }
@@ -227,8 +241,10 @@ ListPage {
         objectName: "restoreHoldReviewDialog"
 
         property var details: ({})
+        readonly property bool mismatch: details.kind === "mismatch"
+        readonly property bool unavailable: details.kind === "unavailable"
         function confirm() {
-            if (page.sync && details.id) {
+            if (page.sync && details.id && !mismatch && !unavailable) {
                 page.sync.clearRestoreHold(details.id, details.etag, details.removing);
                 close();
             }
@@ -239,8 +255,27 @@ ListPage {
         customFooterActions: [
             Kirigami.Action {
                 text: i18nc("@action:button", "Clear Restore Hold")
-                enabled: page.sync !== null && !!restoreReview.details.id
+                visible: !restoreReview.mismatch && !restoreReview.unavailable
+                enabled: visible && page.sync !== null && !!restoreReview.details.id
                 onTriggered: restoreReview.confirm()
+            },
+            Kirigami.Action {
+                text: i18nc("@action:button", "Use OneDrive Copy")
+                visible: restoreReview.mismatch && !!restoreReview.details.etag
+                enabled: visible && page.sync !== null
+                onTriggered: {
+                    page.sync.useLiveRestoreCopy(restoreReview.details.id, restoreReview.details.etag, restoreReview.details.removing);
+                    restoreReview.close();
+                }
+            },
+            Kirigami.Action {
+                text: i18nc("@action:button", "Restore Selected Version")
+                visible: restoreChoice.visible
+                enabled: visible && !!restoreChoice.currentValue && page.sync !== null
+                onTriggered: {
+                    replaceCloud.versionId = restoreChoice.currentValue;
+                    replaceCloud.open();
+                }
             }
         ]
 
@@ -253,17 +288,55 @@ ListPage {
             }
             QQC2.Label {
                 Layout.fillWidth: true
-                text: !restoreReview.details.etag
+                text: restoreReview.unavailable
+                    ? i18n("OneDrive did not identify a revision to review. Refresh sync and try again.")
+                    : restoreReview.mismatch
+                    ? i18n("OneDrive confirmed the restore, but its live revision disagrees with sync. This file is still on hold.")
+                    : !restoreReview.details.etag
                     ? i18n("OneDrive no longer has the original file. Sync will continue after a fresh listing confirms it is gone.")
                     : restoreReview.details.removing
                         ? i18n("Clearing the hold lets sync send the queued deletion to OneDrive after a fresh listing.")
                         : i18n("Sync will continue after a fresh listing confirms the reviewed OneDrive revision.")
                 wrapMode: Text.WordWrap
             }
+            QQC2.Label {
+                Layout.fillWidth: true
+                visible: !!text
+                text: {
+                    switch (restoreReview.details.kind) {
+                    case "unconfirmed":
+                        return i18n("OneDrive may still apply the restore later. Clearing the hold accepts the reviewed state; it does not confirm the restore has finished.");
+                    case "listing":
+                        return i18n("The live item did not include a revision. The revision shown came from a completed sync listing.");
+                    case "mismatch":
+                        if (!restoreReview.details.etag) {
+                            return i18n("The live item is missing. Refresh sync and review the hold again.");
+                        }
+                        return restoreReview.details.removing
+                            ? i18n("Using the OneDrive copy cancels the queued deletion.")
+                            : i18n("Using the OneDrive copy takes the live revision instead of the listing. Move any unsynced local edits out of this folder first.");
+                    default:
+                        return "";
+                    }
+                }
+                wrapMode: Text.WordWrap
+            }
+            QQC2.ComboBox {
+                id: restoreChoice
+                Layout.fillWidth: true
+                visible: restoreReview.mismatch && !!restoreReview.details.etag && !restoreReview.details.removing && count > 0
+                model: (restoreReview.details.versionIds || []).map((id, index) => ({
+                    id: id,
+                    description: restoreReview.details.versions[index]
+                }))
+                textRole: "description"
+                valueRole: "id"
+                displayText: currentIndex < 0 ? i18n("Choose a retained OneDrive version") : currentText
+            }
             QQC2.ScrollView {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Kirigami.Units.gridUnit * 9
-                visible: !!restoreReview.details.etag
+                visible: !restoreReview.mismatch && !!restoreReview.details.etag
 
                 QQC2.TextArea {
                     readOnly: true
@@ -272,6 +345,20 @@ ListPage {
                     text: (restoreReview.details.versions || []).join("\n")
                     wrapMode: TextEdit.Wrap
                 }
+            }
+        }
+    }
+
+    Kirigami.PromptDialog {
+        id: replaceCloud
+        property string versionId: ""
+        title: i18nc("@title:window", "Restore Another OneDrive Version")
+        subtitle: i18n("Make version %1 current in OneDrive? Other devices will see this change.", versionId)
+        standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
+        onAccepted: {
+            if (page.visible && page.sync && restoreReview.visible) {
+                page.sync.restoreHeldVersion(restoreReview.details.id, restoreReview.details.etag, versionId);
+                restoreReview.close();
             }
         }
     }

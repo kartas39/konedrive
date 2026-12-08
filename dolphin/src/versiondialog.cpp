@@ -45,11 +45,25 @@ VersionDialog::VersionDialog(SyncClient &client, const QString &path, QWidget *p
     m_clearHold = buttons->addButton(i18nc("@action:button", "Clear Restore Hold"), QDialogButtonBox::ActionRole);
     m_clearHold->setObjectName(QStringLiteral("konedrive_clear_restore_hold"));
     connect(m_clearHold, &QPushButton::clicked, this, [this] {
-        m_reload->setEnabled(false);
-        updateRestoreButton();
-        m_client.clearRestoreHold(m_path, m_history, this, [this](const QString &error) {
-            load(error.isEmpty() ? i18nc("@info", "Sync will resume after a fresh listing reconciles the OneDrive change.") : error);
+        auto *question = new QMessageBox(QMessageBox::Question,
+                                         i18nc("@title:window", "Clear Restore Hold"),
+                                         i18nc("@info", "This accepts the reviewed OneDrive state. If OneDrive did not confirm the restore, it may still complete later."),
+                                         QMessageBox::Yes | QMessageBox::Cancel, this);
+        question->setTextFormat(Qt::PlainText);
+        question->setAttribute(Qt::WA_DeleteOnClose);
+        question->setDefaultButton(QMessageBox::Cancel);
+        question->button(QMessageBox::Yes)->setText(i18nc("@action:button", "Clear Restore Hold"));
+        connect(question, &QMessageBox::finished, this, [this](int answer) {
+            if (answer != QMessageBox::Yes) {
+                return;
+            }
+            m_reload->setEnabled(false);
+            updateRestoreButton();
+            m_client.clearRestoreHold(m_path, m_history, this, [this](const QString &error) {
+                load(error.isEmpty() ? i18nc("@info", "Sync will resume after a fresh listing reconciles the OneDrive change.") : error);
+            });
         });
+        question->open();
     });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::close);
     connect(m_reload, &QPushButton::clicked, this, [this] { load(); });

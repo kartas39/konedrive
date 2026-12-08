@@ -293,7 +293,7 @@ fn a_deleted_cloud_file_can_be_reviewed_and_its_local_edit_leaves_the_hold() {
         crate::sync_tasks::tests::wait_until("a fresh listing releases the reviewed deletion", ||
             fixture.read_rows({
                 let id = held_id.clone();
-                move |items| items.version_restore_hold(&id, None)
+                move |items| items.version_restore_hold(&id, &RemoteRevision::Removed)
             }).is_none()).await;
         assert_eq!(fixture.read_disk_file("notes.txt").unwrap(), b"my local edit");
         end_running_sync(&service).await;
@@ -354,5 +354,129 @@ fn an_unlinked_file_can_be_reviewed_by_hold_id_and_deleted_in_onedrive() {
         assert!(service.list_restore_holds().await.unwrap().is_empty());
         assert!(!path.exists());
         end_running_sync(&service).await;
+    });
+}
+
+#[test]
+fn a_new_queued_deletion_reopens_a_review_even_if_the_etag_is_the_same() {
+    let fixture = ItemFixture::new();
+    let file = fixture.show_onedrive_file("notes.txt", b"before");
+    let row = file.local_item_id;
+    let etag = file.onedrive_etag.unwrap();
+    let expected = etag.clone();
+    fixture.write_rows(move |store| store.begin_version_restore(row, "notes.txt", &expected));
+    let token = fixture.read_rows(|reader| reader.version_restores_to_review()).remove(0).id;
+    let reviewed = RestoreOutcome::Reviewed {
+        token: token.clone(), revision: RemoteRevision::Present(etag.clone()), removing: false, from_listing: false,
+    };
+    assert!(fixture.write_rows(move |store| store.finish_version_restore("notes.txt", reviewed)));
+
+    assert!(fixture.remove_here(row).unwrap().local.is_none());
+    let revision = RemoteRevision::Present(etag.clone());
+    assert_eq!(fixture.read_rows(move |reader| reader.version_restore_hold("notes.txt", &revision)), Some(token.clone()));
+    fixture.write_listing(Vec::new());
+    assert!(fixture.read_rows(|reader| reader.version_restore_items()).contains(&row));
+    let hold = fixture.read_rows(|reader| reader.version_restores_to_review()).remove(0);
+    assert!(hold.removing);
+    assert_eq!(hold.id, token);
+
+    let reviewed = RestoreOutcome::Reviewed {
+        token, revision: RemoteRevision::Present(etag), removing: true, from_listing: false,
+    };
+    assert!(fixture.write_rows(move |store| store.finish_version_restore("notes.txt", reviewed)));
+    fixture.write_listing(Vec::new());
+    assert!(fixture.read_rows(|reader| reader.version_restore_items()).is_empty());
+}
+
+#[test]
+fn a_confirmed_restore_without_live_etags_can_recover_from_a_completed_listing() {
+    use konedrive_tree::ListingLink;
+
+    let fixture = ItemFixture::new();
+    let file = fixture.show_onedrive_file("notes.txt", b"before");
+    let row = file.local_item_id;
+    let remote = file.onedrive_item.unwrap();
+    let before = file.onedrive_etag.unwrap();
+    fixture.write_rows(move |store| {
+        assert!(store.begin_version_restore(row, "notes.txt", &before)?);
+        store.finish_version_restore("notes.txt", RestoreOutcome::Confirmed)
+    });
+    let revised = fixture.list_onedrive_file("notes.txt", b"restored");
+    let expected = revised.onedrive_etag.unwrap();
+
+    fixture.runtime().block_on(async {
+        let graph = MockServer::start().await;
+        let item = format!("/drives/{}/items/notes.txt", remote.drive_id.as_str());
+        Mock::given(method("GET")).and(path(&item))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": "notes.txt"})))
+            .mount(&graph).await;
+        Mock::given(method("GET")).and(path(format!("{item}/versions")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"value": [{"id":"1.0"}]})))
+            .mount(&graph).await;
+
+        let (first_service, _) = stage(&fixture, client(&graph), Mode::ReadWrite);
+        let id = first_service.list_restore_holds().await.unwrap().remove(0).id;
+        end(&first_service).await;
+        let (resumed, _) = stage(&fixture, client(&graph), Mode::ReadWrite);
+        assert_eq!(resumed.list_restore_holds().await.unwrap()[0].id, id);
+        let review = resumed.review_restore_hold(&id).await.unwrap();
+        assert_eq!((review.kind.as_str(), review.etag.as_str()), ("listing", expected.as_str()));
+        resumed.clear_restore_hold_by_id(&id, &expected, false).await.unwrap();
+        assert!(resumed.review_restore_hold(&id).await.unwrap_err().to_string().contains("already been reviewed"));
+
+        let token = id.clone();
+        fixture.write_rows(move |store| {
+            let listing = store.item_store().begin_delta_listing()?;
+            store.observe_confirmed_restore("notes.txt", &token, listing.id, Some(RemoteRevision::Present("contradictory".into())))?;
+            store.item_store().write_listed_changes(listing.id, &[], listing.began_at_count, &ListingLink::DeltaLink("later".into()))
+        });
+        assert!(fixture.read_rows(|reader| reader.version_restore_items()).contains(&row));
+        resumed.clear_restore_hold_by_id(&id, &expected, false).await.unwrap();
+
+        fixture.write_rows(move |store| {
+            let listing = store.item_store().begin_delta_listing()?;
+            store.observe_confirmed_restore("notes.txt", &id, listing.id, Some(RemoteRevision::Present(String::new())))?;
+            store.item_store().write_listed_changes(listing.id, &[], listing.began_at_count, &ListingLink::DeltaLink("latest".into()))
+        });
+        assert!(fixture.read_rows(|reader| reader.version_restore_items()).is_empty());
+        end(&resumed).await;
+    });
+}
+
+#[test]
+fn replacing_a_disputed_restore_requires_an_actual_version_and_the_reviewed_live_etag() {
+    let fixture = ItemFixture::new();
+    let file = fixture.show_onedrive_file("notes.txt", b"before");
+    let row = file.local_item_id;
+    let remote = file.onedrive_item.unwrap();
+    let before = file.onedrive_etag.unwrap();
+    fixture.write_rows(move |store| {
+        assert!(store.begin_version_restore(row, "notes.txt", &before)?);
+        store.finish_version_restore("notes.txt", RestoreOutcome::Confirmed)
+    });
+    fixture.write_listing(Vec::new());
+
+    fixture.runtime().block_on(async {
+        let graph = MockServer::start().await;
+        let item = format!("/drives/{}/items/notes.txt", remote.drive_id.as_str());
+        Mock::given(method("GET")).and(path(&item))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":"notes.txt","eTag":"B"})))
+            .mount(&graph).await;
+        Mock::given(method("GET")).and(path(format!("{item}/versions")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"value": [{"id":"1.0"}]})))
+            .mount(&graph).await;
+        Mock::given(method("POST")).and(path(format!("{item}/versions/1.0/restoreVersion"))).and(header("if-match", "B"))
+            .respond_with(ResponseTemplate::new(204)).expect(1).mount(&graph).await;
+        let (service, _) = stage(&fixture, client(&graph), Mode::ReadWrite);
+
+        let id = service.list_restore_holds().await.unwrap().remove(0).id;
+        let review = service.review_restore_hold(&id).await.unwrap();
+        assert_eq!((review.kind.as_str(), review.etag.as_str()), ("mismatch", "B"));
+        assert!(service.clear_restore_hold_by_id(&id, "B", false).await.is_err());
+        assert!(service.restore_held_version(&id, "B", "A").await.is_err(), "a listing eTag is not a version ID");
+        assert!(service.restore_held_version(&id, "stale", "1.0").await.is_err());
+        service.restore_held_version(&id, "B", "1.0").await.unwrap();
+        assert!(fixture.read_rows(|reader| reader.version_restore_items()).contains(&row));
+        end(&service).await;
     });
 }

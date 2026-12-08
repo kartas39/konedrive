@@ -1587,7 +1587,6 @@ private Q_SLOTS:
         fake.sync->folder->set({{QStringLiteral("Path"), QStringLiteral("/home/u/OneDrive")},
                                 {QStringLiteral("State"), QStringLiteral("ready")},
                                 {QStringLiteral("Source"), QStringLiteral("onedrive")}});
-        fake.sync->restoreHolds = {{QStringLiteral("saved-id"), QStringLiteral("/home/u/OneDrive/notes.txt"), true}};
         QVERIFY(fake.start());
 
         App app;
@@ -1598,7 +1597,14 @@ private Q_SLOTS:
         QTRY_COMPARE(app.window->property("currentPage").toString(), QStringLiteral("issues"));
         auto *issues = app.find("issuesPage");
         QVERIFY(issues);
+        QTRY_VERIFY(fake.sync->calls.contains(QStringLiteral("RestoreHolds")));
+        auto *sync = app.accounts.at(0)->sync();
+        const auto pending = sync->pendingCount();
+        const auto blocked = sync->blockedCount();
+        fake.sync->restoreHolds = {{QStringLiteral("saved-id"), QStringLiteral("/home/u/OneDrive/notes.txt"), true}};
         QTRY_COMPARE(app.accounts.at(0)->sync()->restoreHolds().size(), 1);
+        QCOMPARE(sync->pendingCount(), pending);
+        QCOMPARE(sync->blockedCount(), blocked);
         QTRY_VERIFY(itemDescribed(issues, QStringLiteral("Queued deletion from OneDrive")));
         QVERIFY(QMetaObject::invokeMethod(itemDescribed(issues, QStringLiteral("Queued deletion from OneDrive")), "clicked"));
 

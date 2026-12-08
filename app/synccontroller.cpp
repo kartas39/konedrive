@@ -639,8 +639,9 @@ void SyncController::removeIgnorePattern(const QString &pattern)
 void SyncController::reviewRestoreHold(const QString &id)
 {
     call(m_queue->ReviewRestoreHold(id), [this, id](const QDBusPendingCall &pending) {
-        const QDBusPendingReply<QString, QString, bool, KonedriveFileVersionList> reply = pending;
+        const QDBusPendingReply<QString, QString, bool, KonedriveFileVersionList, QString> reply = pending;
         QStringList versions;
+        QStringList versionIds;
         for (const auto &version : reply.argumentAt<3>()) {
             QStringList details{version.id};
             const QDateTime modified = QDateTime::fromString(version.modifiedAt, Qt::ISODate);
@@ -650,6 +651,7 @@ void SyncController::reviewRestoreHold(const QString &id)
             if (!version.modifiedBy.isEmpty()) {
                 details.append(version.modifiedBy);
             }
+            versionIds.append(version.id);
             versions.append(details.join(QStringLiteral(" · ")));
         }
         Q_EMIT restoreHoldReviewed({
@@ -658,6 +660,8 @@ void SyncController::reviewRestoreHold(const QString &id)
             {QStringLiteral("etag"), reply.argumentAt<1>()},
             {QStringLiteral("removing"), reply.argumentAt<2>()},
             {QStringLiteral("versions"), versions},
+            {QStringLiteral("versionIds"), versionIds},
+            {QStringLiteral("kind"), reply.argumentAt<4>()},
         });
     });
 }
@@ -665,7 +669,54 @@ void SyncController::reviewRestoreHold(const QString &id)
 void SyncController::clearRestoreHold(const QString &id, const QString &etag, bool removing)
 {
     call(m_queue->ClearRestoreHold(id, etag, removing), [this](const QDBusPendingCall &) {
+        m_restoreHoldsLast.invalidate();
+        loadRestoreHolds();
         loadNotUploaded();
+    });
+}
+
+void SyncController::useLiveRestoreCopy(const QString &id, const QString &etag, bool removing)
+{
+    call(m_queue->UseLiveRestoreCopy(id, etag, removing), [this](const QDBusPendingCall &) {
+        m_restoreHoldsLast.invalidate();
+        loadRestoreHolds();
+    });
+}
+
+void SyncController::restoreHeldVersion(const QString &id, const QString &etag, const QString &version)
+{
+    auto message = QDBusMessage::createMethodCall(ServiceName, m_path, UploadQueueInterface, QStringLiteral("RestoreHeldVersion"));
+    message << id << etag << version;
+    call(m_bus.asyncCall(message, std::numeric_limits<int>::max()), [this](const QDBusPendingCall &) {
+        m_restoreHoldsLast.invalidate();
+        loadRestoreHolds();
+    });
+}
+
+void SyncController::loadRestoreHolds()
+{
+    if (!m_serviceAvailable || m_restoreHoldsPending
+        || (m_restoreHoldsLast.isValid() && m_restoreHoldsLast.elapsed() < 1000)) {
+        return;
+    }
+    m_restoreHoldsLast.start();
+    m_restoreHoldsPending = true;
+    auto *watcher = new QDBusPendingCallWatcher(m_queue->RestoreHolds(), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        m_restoreHoldsPending = false;
+        const QDBusPendingReply<KonedriveRestoreHoldList> reply = *w;
+        if (!m_serviceAvailable || reply.isError()) {
+            return;
+        }
+        QVariantList holds;
+        for (const auto &hold : reply.value()) {
+            holds.append(QVariantMap{{QStringLiteral("id"), hold.id}, {QStringLiteral("path"), hold.path}, {QStringLiteral("removing"), hold.removing}});
+        }
+        if (m_restoreHolds != holds) {
+            m_restoreHolds = holds;
+            Q_EMIT restoreHoldsChanged();
+        }
     });
 }
 
@@ -681,17 +732,6 @@ void SyncController::loadNotUploaded()
         return;
     }
     m_notUploadedLast.start();
-    quietly(m_queue->RestoreHolds(), [this](const QDBusPendingCall &pending) {
-        const QDBusPendingReply<KonedriveRestoreHoldList> reply = pending;
-        QVariantList holds;
-        for (const auto &hold : reply.value()) {
-            holds.append(QVariantMap{{QStringLiteral("id"), hold.id}, {QStringLiteral("path"), hold.path}, {QStringLiteral("removing"), hold.removing}});
-        }
-        if (m_restoreHolds != holds) {
-            m_restoreHolds = holds;
-            Q_EMIT restoreHoldsChanged();
-        }
-    });
     // Refused Unsupported for a folder not connected to OneDrive, and
     // UnknownMethod by an older daemon: nothing is shown as kept back.
     quietly(m_queue->NotUploadedSummary(), [this](const QDBusPendingCall &pending) {

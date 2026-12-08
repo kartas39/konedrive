@@ -242,7 +242,6 @@ impl ListingUnderWay {
             PageEnd::LinkNotWritten | PageEnd::FullListingSweeps => {}
             PageEnd::NextLinkWritten => meta::set(tx, meta::LISTING_NEXT_LINK, Some(text))?,
             PageEnd::ListingEnds => {
-                crate::version_restores::reconcile(tx, self.id)?;
                 meta::set(tx, meta::DELTA_LINK, Some(text))?;
                 for key in [meta::LISTING_UNDER_WAY, meta::FULL_LISTING_UNDER_WAY, meta::LISTING_BEGAN_AT_COUNT, meta::LISTING_NEXT_LINK] {
                     meta::set(tx, key, None)?;

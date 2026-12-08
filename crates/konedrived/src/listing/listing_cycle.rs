@@ -46,6 +46,7 @@
 // test: a_store_with_no_delta_link_begins_a_full_listing
 // test: a_store_with_a_delta_link_lists_the_changes_since_it
 // test: a_restore_survives_the_end_of_a_resumed_full_enumeration
+// test: choosing_the_live_restore_copy_cancels_the_queued_deletion_and_checks_stale_delta
 // test: a_full_listing_that_was_stopped_goes_on_from_the_link_the_store_kept
 // test: a_listing_of_changes_that_was_stopped_is_asked_again_from_the_delta_link
 // test: a_full_listing_asked_for_is_begun_though_the_store_has_a_delta_link
@@ -76,7 +77,7 @@
 use std::sync::Arc;
 
 use konedrive_graph::drive::{DeltaFrom, DeltaNext, DriveClient, DriveError};
-use konedrive_tree::{Change, ListedChangeOutcome, ListedPageOutcome, ListingId, ListingKind, ListingLink, ListingUnderWay, OneDriveItemId, Store, TreeError};
+use konedrive_tree::{Change, ListedChangeOutcome, ListedPageOutcome, ListingId, ListingKind, ListingLink, ListingUnderWay, OneDriveItemId, RestorePageChecks, Store, TreeError};
 use tokio_util::sync::CancellationToken;
 
 use crate::listing::classify::classify;
@@ -310,13 +311,12 @@ impl ListingCycle {
         let pending = self.store.read_items(move |items| items.confirmed_restores(listing)).await?;
         for (item, token) in pending {
             let revision = match cancellable(cancel, self.drive.item(&item)).await? {
-                Ok(row) if row.id == item => row.e_tag.map(RemoteRevision::Present),
+                Ok(row) if row.id == item && row.deleted.is_none() => Some(RemoteRevision::Present(row.e_tag.unwrap_or_default())),
+                Ok(row) if row.id == item => Some(RemoteRevision::Removed),
                 Err(DriveError::NotFound) => Some(RemoteRevision::Removed),
                 _ => None,
             };
-            if let Some(revision) = revision {
-                self.store.call(move |store| store.observe_confirmed_restore(&item, &token, revision)).await?;
-            }
+            self.store.call(move |store| store.observe_confirmed_restore(&item, &token, listing, revision)).await?;
         }
         Ok(())
     }
@@ -430,15 +430,20 @@ impl ListingCycle {
         let mut read_again = 0;
         for round in 0..=READ_AGAIN_ROUNDS {
             let (given, link_given) = (std::mem::take(&mut changes), link.clone());
+            let final_page = matches!(link_given, ListingLink::DeltaLink(_));
+            let (given, live, unchecked) = self.live_restore_checks(listing, final_page, given, cancel).await?;
             let written: Option<ListedPageOutcome> = self
                 .store
-                .call(move |store| match store.item_store().write_listed_changes(listing, &given, fetch_began_at_count, &link_given) {
-                    Ok(outcome) => Ok(Some(outcome)),
-                    Err(TreeError::Refused(refusal)) => match is_listing_given_up(listing, store.item_store().find_listing_under_way()?.map(|under_way| under_way.id)) {
-                        true => Ok(None),
-                        false => Err(TreeError::Refused(refusal)),
-                    },
-                    Err(error) => Err(error),
+                .call(move |store| {
+                    let checks = RestorePageChecks { verified: &live, unchecked: &unchecked, from_delta: round == 0 };
+                    match store.item_store().write_restore_checked_page(listing, &given, fetch_began_at_count, &link_given, checks) {
+                        Ok(outcome) => Ok(Some(outcome)),
+                        Err(TreeError::Refused(refusal)) => match is_listing_given_up(listing, store.item_store().find_listing_under_way()?.map(|under_way| under_way.id)) {
+                            true => Ok(None),
+                            false => Err(TreeError::Refused(refusal)),
+                        },
+                        Err(error) => Err(error),
+                    }
                 })
                 .await?;
             let Some(outcome) = written else { return Ok(PageWrite::ListingGivenUp) };
@@ -455,6 +460,33 @@ impl ListingCycle {
             (changes, fetch_began_at_count) = self.read_items_again(&outcome.outdated_items, cancel).await?;
         }
         Err(CycleError::Apply(format!("what OneDrive has of some items changed {READ_AGAIN_ROUNDS} times while they were read again")))
+    }
+
+    /// Once the user chooses the live revision, resolve that one item from the
+    /// point read until the listing agrees. Other files still use the delta page.
+    async fn live_restore_checks(&self, listing: ListingId, final_page: bool, changes: Vec<Change>, cancel: &CancellationToken) -> Result<(Vec<Change>, Vec<Change>, Vec<String>), CycleError> {
+        let (mut changes, items) = self.store.read_items(move |reader| {
+            let items = reader.live_restore_checks(listing, final_page, &changes)?;
+            Ok((changes, items))
+        }).await?;
+        let mut verified = Vec::new();
+        let mut unchecked = Vec::new();
+        for item in items {
+            let change = match cancellable(cancel, self.drive.item(&item)).await? {
+                Ok(row) if row.id == item => Some(classify(&row)),
+                Err(DriveError::NotFound) => Some(Change::Delete(item.clone())),
+                _ => None,
+            };
+            if let Some(change) = change.filter(|change| konedrive_tree::RemoteRevision::from_change(change).is_some()) {
+                verified.push(change);
+            } else {
+                // A failed check is not evidence that the listing is right. Keep
+                // the held file as it was; unrelated items may still reconcile.
+                unchecked.push(item);
+            }
+        }
+        changes.retain(|change| !unchecked.iter().any(|item| item == change.id()));
+        Ok((changes, verified, unchecked))
     }
 
     /// Each of `items` as OneDrive has it now: an upsert, or a removal for one that is

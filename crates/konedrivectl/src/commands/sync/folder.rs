@@ -93,25 +93,65 @@ pub(super) async fn folder_command(
                 println!("  {prefix} sync review-restore-hold {}", hold.id);
             }
         }
-        FolderCmd::ReviewRestoreHold { id } => {
+        FolderCmd::ReviewRestoreHold { id, use_onedrive, restore_version } => {
             use konedrive_dbus::accounts::UploadQueueProxy;
             let queue = UploadQueueProxy::builder(daemon.unlimited_connection().await?)
                 .path(chosen.account.path.clone())?.build().await?;
             let review = queue.review_restore_hold(&id).await.context("Could not review the restore hold")?;
-            if review.etag.is_empty() {
-                eprintln!("OneDrive no longer has {:?}.", review.path);
-            } else {
+            if !review.versions.is_empty() {
                 eprint!("{}", konedrivectl::text::files::version_history_text(&review.versions));
             }
-            let prompt = if review.removing && !review.etag.is_empty() {
-                format!("Clear the hold for {:?} and allow sync to send its queued deletion to OneDrive?", review.path)
+            if review.kind == "unavailable" {
+                anyhow::bail!("OneDrive did not identify a revision to review. The hold is still in place; refresh sync and review again.");
+            }
+            if review.kind == "mismatch" {
+                eprintln!("OneDrive confirmed the restore, but its live revision disagrees with sync. Sync is still holding {:?}.", review.path);
+                if review.etag.is_empty() {
+                    anyhow::bail!("The live item is missing. Refresh sync and review the hold again.");
+                }
+                if use_onedrive {
+                    let prompt = if review.removing {
+                        format!("Cancel the queued deletion for {:?} and use the live OneDrive copy?", review.path)
+                    } else {
+                        format!("Use the live OneDrive copy of {:?} instead of the listing? Local edits must be moved out of sync first.", review.path)
+                    };
+                    super::path::confirm_version_action(&prompt, "Answer the prompt to use the OneDrive copy.")?;
+                    queue.use_live_restore_copy(&id, &review.etag, review.removing).await.context("Could not use the OneDrive copy")?;
+                    println!("Sync will resume once it verifies the selected OneDrive revision.");
+                } else if let Some(version) = restore_version {
+                    if review.removing || !review.versions.iter().any(|entry| entry.id == version) {
+                        anyhow::bail!("Cancel the queued deletion first and choose an available OneDrive version.");
+                    }
+                    let prompt = format!("Make version {version:?} of {:?} current in OneDrive? Other devices will see this change.", review.path);
+                    super::path::confirm_version_action(&prompt, "Answer the prompt to restore this version to OneDrive.")?;
+                    queue.restore_held_version(&id, &review.etag, &version).await.context("Could not restore the selected version")?;
+                    println!("OneDrive confirmed the new restore. Sync still needs to reconcile it.");
+                } else {
+                    eprintln!("Use --use-onedrive to prefer the live copy, or --restore-version VERSION_ID to restore a retained version.");
+                }
             } else {
-                format!("Clear the restore hold for {:?}?", review.path)
-            };
-            super::path::confirm_version_action(&prompt, "Rerun review-restore-hold and answer the prompt to clear the hold.")?;
-            queue.clear_restore_hold(&id, &review.etag, review.removing).await.context("Could not clear the restore hold")?;
-            println!("Sync will resume after a fresh listing reconciles the OneDrive change.");
+                if use_onedrive || restore_version.is_some() {
+                    anyhow::bail!("Those options are only available when the live OneDrive revision disagrees with sync.");
+                }
+                if review.etag.is_empty() {
+                    eprintln!("OneDrive no longer has {:?}.", review.path);
+                }
+                if review.kind == "unconfirmed" {
+                    eprintln!("OneDrive may still apply the restore later. Clearing the hold accepts the reviewed state; it does not confirm the restore has finished.");
+                } else if review.kind == "listing" {
+                    eprintln!("The live item did not include a revision. The revision shown came from a completed sync listing.");
+                }
+                let prompt = if review.removing && !review.etag.is_empty() {
+                    format!("Clear the hold for {:?} and allow sync to send its queued deletion to OneDrive?", review.path)
+                } else {
+                    format!("Clear the restore hold for {:?}?", review.path)
+                };
+                super::path::confirm_version_action(&prompt, "Rerun review-restore-hold and answer the prompt to clear the hold.")?;
+                queue.clear_restore_hold(&id, &review.etag, review.removing).await.context("Could not clear the restore hold")?;
+                println!("Sync will resume after a fresh listing reconciles the OneDrive change.");
+            }
         }
+
         FolderCmd::Pause { duration } => {
             let seconds = match duration.as_deref() {
                 None => 0,

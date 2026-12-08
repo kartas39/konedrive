@@ -139,7 +139,7 @@ impl Queue {
     fn review_restore_hold(&self, id: &str) -> konedrive_dbus::rows::RestoreReview {
         assert_eq!(id, "held-file");
         konedrive_dbus::rows::RestoreReview {
-            path: "/missing/notes.txt".into(), etag: "revision".into(), removing: true, versions: Vec::new(),
+            path: "/missing/notes.txt".into(), etag: "revision".into(), removing: true, versions: Vec::new(), kind: "unconfirmed".into(),
         }
     }
 

@@ -168,6 +168,20 @@ impl ItemStore<'_> {
     pub fn write_listed_changes(&mut self, listing: ListingId, changes: &[Change], fetch_began_at_count: u64, link: &ListingLink) -> Result<ListedPageOutcome, TreeError> {
         self.write(|tx| write_listed_changes(tx, listing, changes, fetch_began_at_count, link))
     }
+
+    /// The point reads here take precedence over a contradictory listing only for
+    /// a file whose confirmed restore was explicitly resolved using the live copy.
+    pub fn write_restore_checked_page(&mut self, listing: ListingId, changes: &[Change], fetch_began_at_count: u64, link: &ListingLink, checks: RestorePageChecks<'_>) -> Result<ListedPageOutcome, TreeError> {
+        self.write(|tx| write_restore_checked_page(tx, listing, changes, fetch_began_at_count, link, checks))
+    }
+}
+
+/// Point reads added to a listing page for an explicitly resolved restore.
+pub struct RestorePageChecks<'a> {
+    pub verified: &'a [Change],
+    pub unchecked: &'a [String],
+    /// False for a retry built from point reads rather than the delta response.
+    pub from_delta: bool,
 }
 
 /// What became of one page of a listing given to the store
@@ -252,11 +266,25 @@ fn write_listed_item(tx: &Transaction<'_>, listed: &ListedItem, row: Option<&Ite
 /// ([`Change`] and its row): each is taken apart here into the item's id, its kind, its
 /// version, eTag and placement.
 pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, changes: &[Change], fetch_began_at_count: u64, link: &ListingLink) -> Result<ListedPageOutcome, TreeError> {
+    let checks = RestorePageChecks { verified: &[], unchecked: &[], from_delta: true };
+    write_restore_checked_page(tx, listing, changes, fetch_began_at_count, link, checks)
+}
+
+fn write_restore_checked_page(tx: &Transaction<'_>, listing: ListingId, listed: &[Change], fetch_began_at_count: u64, link: &ListingLink, checks: RestorePageChecks<'_>) -> Result<ListedPageOutcome, TreeError> {
+    let RestorePageChecks { verified: live, unchecked, from_delta } = checks;
+    let checked;
+    let changes = if live.is_empty() {
+        listed
+    } else {
+        checked = listed.iter().chain(live).cloned().collect::<Vec<_>>();
+        &checked
+    };
     let Some(drive_id) = meta::get(tx, meta::DRIVE_ID)?.and_then(DriveId::new) else {
         return Err(refuse("the store does not know its drive: a listing is not written".to_owned()));
     };
     let listing = ListingUnderWay::find_of_page(tx, listing, fetch_began_at_count)?;
     let full_listing = listing.full_listing().map(ListingId::as_u64);
+    crate::version_restores::recheck_removals(tx, listing.id)?;
     // The row that has an item id of OneDrive: none has the empty text for one.
     let find_row = |item_id: &str| -> Result<Option<Item>, TreeError> {
         if item_id.is_empty() {
@@ -264,6 +292,14 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
         }
         find_bound_item(tx, &OneDriveItemReference { drive_id: drive_id.clone(), item_id: OneDriveItemId::new(item_id) })
     };
+
+    if let Some(full_listing) = full_listing {
+        for item in unchecked {
+            if let Some(row) = find_row(item)? {
+                super::item_row::set_seen_in_full_listing(tx, row.local_item_id, full_listing)?;
+            }
+        }
+    }
 
     let left = |items: &[OneDriveItemId]| if items.is_empty() { LeftToReadAgain::Nothing } else { LeftToReadAgain::Something };
 
@@ -358,6 +394,20 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
         forget_taken_names_onedrive_lacks(tx)?;
     }
     delete_rows_of_binding_alone(tx, listing.binding_alone_left_after_count(end))?;
+    if from_delta {
+        let mut recorded = HashSet::new();
+        let actual_listing = listed.iter().rev().filter(|change| {
+            recorded.insert(change.id()) && outcomes[last_change_of[change.id()]] == ListedChangeOutcome::Written
+        });
+        crate::version_restores::record_listed(tx, listing.id, actual_listing)?;
+    }
+
+    if end == PageEnd::ListingEnds {
+        let written_live: Vec<_> = live.iter().enumerate()
+            .filter(|(at, _)| outcomes[listed.len() + at] == ListedChangeOutcome::Written)
+            .map(|(_, change)| change).collect();
+        crate::version_restores::reconcile(tx, listing.id, &written_live)?;
+    }
     listing.write_page_end(tx, end, link)?;
     let mut answered = HashSet::new();
     outdated_items.retain(|id| answered.insert(id.clone()));

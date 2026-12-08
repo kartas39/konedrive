@@ -215,7 +215,15 @@ pub(crate) enum FolderCmd {
         all: bool,
     },
     /// Review and clear an outstanding restore using its ID from upload-queue
-    ReviewRestoreHold { id: String },
+    ReviewRestoreHold {
+        id: String,
+        /// Prefer the live OneDrive copy when the sync listing disagrees
+        #[arg(long, conflicts_with = "restore_version")]
+        use_onedrive: bool,
+        /// Make an actual retained version current in OneDrive
+        #[arg(long, value_name = "VERSION_ID")]
+        restore_version: Option<String>,
+    },
     /// Pause syncing: nothing is uploaded and OneDrive is not asked for changes.
     /// Opening a file still downloads it
     Pause {

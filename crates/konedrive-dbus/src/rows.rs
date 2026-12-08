@@ -145,10 +145,12 @@ pub struct RestoreHold {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct RestoreReview {
     pub path: String,
-    /// Empty when OneDrive verified the original item is missing.
+    /// Empty if the original item is missing or there is no usable revision.
     pub etag: String,
     pub removing: bool,
     pub versions: Vec<FileVersion>,
+    /// unconfirmed, confirmed, listing, mismatch, or unavailable.
+    pub kind: String,
 }
 
 /// File identity and history together so a restore can check what was first shown.

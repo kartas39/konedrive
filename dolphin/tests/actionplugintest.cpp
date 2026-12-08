@@ -537,7 +537,12 @@ private Q_SLOTS:
         QTRY_VERIFY(!clear->isHidden() && clear->isEnabled());
         QCOMPARE(versions->topLevelItemCount(), 0);
         QVERIFY(!restore->isEnabled());
+        QTRY_VERIFY(!dialog->findChild<QMessageBox *>());
         clear->click();
+        question = dialog->findChild<QMessageBox *>();
+        QVERIFY(question);
+        QVERIFY(question->text().contains(QStringLiteral("may still complete")));
+        question->button(QMessageBox::Yes)->click();
         QTRY_VERIFY(m_fake->calls().contains(QStringLiteral("ClearRestoreHold ") + path + QStringLiteral(",D,F,,pending")));
     }
 

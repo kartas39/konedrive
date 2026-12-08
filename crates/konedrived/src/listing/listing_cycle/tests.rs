@@ -282,16 +282,63 @@ async fn a_restore_survives_the_end_of_a_resumed_full_enumeration() {
     // Even seeing the new eTag on this page cannot turn a resumed listing into a fresh one.
     folder.script_pages(&[&["a.txt", "b.txt", "docs", "docs!c.txt"]]);
     assert!(folder.run().await.unwrap().resumed);
-    assert_eq!(folder.fixture.read_rows(|reader| reader.version_restore_hold("a.txt", None)), Some(String::new()));
+    assert_eq!(folder.fixture.read_rows(|reader| reader.version_restore_hold("a.txt", &konedrive_tree::RemoteRevision::Removed)), Some(String::new()));
     // A fresh delta can also lag the current item. The direct read sees the newest
     // revision, so the intermediate one already in the rows still cannot release it.
     folder.script_pages(&[&["a.txt"]]);
     folder.graph.with(|cloud| cloud.edit("a.txt", b"newest revision"));
     assert!(!folder.run().await.unwrap().resumed);
-    assert_eq!(folder.fixture.read_rows(|reader| reader.version_restore_hold("a.txt", None)), Some(String::new()));
+    assert!(folder.fixture.read_rows(|reader| reader.version_restore_hold("a.txt", &konedrive_tree::RemoteRevision::Removed)).is_some_and(|token| !token.is_empty()));
     folder.script_pages(&[&["a.txt"]]);
     assert!(!folder.run().await.unwrap().resumed);
-    assert_eq!(folder.fixture.read_rows(|reader| reader.version_restore_hold("a.txt", None)), None);
+    assert_eq!(folder.fixture.read_rows(|reader| reader.version_restore_hold("a.txt", &konedrive_tree::RemoteRevision::Removed)), None);
+}
+
+#[tokio::test]
+async fn choosing_the_live_restore_copy_cancels_the_queued_deletion_and_checks_stale_delta() {
+    use konedrive_tree::RestoreOutcome;
+
+    let folder = ListedFolder::start_listed().await;
+    let file = folder.fixture.show_onedrive_file("notes.txt", b"before");
+    let row = file.local_item_id;
+    // The test drive also has a file at this binding; script the stale page
+    // before replacing its live contents.
+    folder.graph.with(|cloud| cloud.add_file("notes.txt", "R", "notes.txt", b"before"));
+    let before = file.onedrive_etag.unwrap();
+    folder.fixture.write_rows(move |store| {
+        assert!(store.begin_version_restore(row, "notes.txt", &before)?);
+        store.finish_version_restore("notes.txt", RestoreOutcome::Confirmed)
+    });
+    let stale = folder.page_answer(&["notes.txt"], None);
+    folder.graph.with(|cloud| cloud.edit("notes.txt", b"restored"));
+    let etag = folder.graph.with(|cloud| cloud.item("notes.txt").unwrap().etag.clone());
+    folder.graph.with(|cloud| cloud.script("GET", "root/delta", stale.clone(), 1));
+    folder.run().await.unwrap();
+
+    let removed = folder.fixture.remove_here(row).unwrap();
+    assert!(removed.local.is_none() && removed.unsent_since.is_some());
+    let hold = folder.fixture.read_rows(|reader| reader.version_restores_to_review()).remove(0);
+    let chose = RestoreOutcome::UseLive { token: hold.id, etag: etag.clone(), removing: true };
+    assert!(folder.fixture.write_rows(move |store| store.finish_version_restore("notes.txt", chose)));
+    assert!(folder.fixture.read_rows(|reader| reader.version_restore_items()).contains(&row));
+
+    folder.graph.with(|cloud| cloud.script("GET", "root/delta", stale.clone(), 1));
+    folder.run().await.unwrap();
+    let adopted = folder.item("notes.txt").unwrap();
+    assert_eq!(adopted.onedrive_etag.as_ref(), Some(&etag));
+    assert!(adopted.unsent_since.is_none(), "the queued deletion must not be sent");
+    assert!(folder.fixture.read_rows(|reader| reader.version_restore_items()).is_empty());
+
+    folder.graph.with(|cloud| cloud.script("GET", "root/delta", stale, 1));
+    folder.run().await.unwrap();
+    assert_eq!(folder.item("notes.txt").unwrap().onedrive_etag.as_ref(), Some(&etag));
+    folder.script_pages(&[&["notes.txt"]]);
+    folder.run().await.unwrap();
+    let (checked, _) = folder.fixture.write_rows(|store| {
+        let listing = store.item_store().begin_delta_listing()?;
+        store.read_items(|reader| Ok((reader.live_restore_checks(listing.id, true, &[])?, listing.id)))
+    });
+    assert!(checked.is_empty(), "agreeing delta ends the live check");
 }
 
 #[tokio::test]

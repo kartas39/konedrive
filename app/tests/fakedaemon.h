@@ -758,6 +758,7 @@ inline KonedriveUploadQueueList FakeUploadQueue::Changes(uint limit)
 
 inline KonedriveRestoreHoldList FakeUploadQueue::RestoreHolds()
 {
+    m_sync->calls << QStringLiteral("RestoreHolds");
     return m_sync->restoreHolds;
 }
 
@@ -767,7 +768,7 @@ inline void FakeUploadQueue::ReviewRestoreHold(const QString &id, const QDBusMes
     const auto hold = m_sync->restoreHolds.constFirst();
     const KonedriveFileVersionList versions{{QStringLiteral("1.0"), QStringLiteral("2026-03-01T10:00:00Z"), QStringLiteral("Ada"), 5}};
     message.setDelayedReply(true);
-    fake::bus().send(message.createReply({hold.path, QStringLiteral("cloud-revision"), hold.removing, QVariant::fromValue(versions)}));
+    fake::bus().send(message.createReply({hold.path, QStringLiteral("cloud-revision"), hold.removing, QVariant::fromValue(versions), QStringLiteral("unconfirmed")}));
 }
 
 inline void FakeUploadQueue::ClearRestoreHold(const QString &id, const QString &etag, bool removing)

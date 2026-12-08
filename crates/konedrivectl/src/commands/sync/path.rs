@@ -61,8 +61,11 @@ pub(super) async fn path_command(daemon: &Daemon, command: PathCmd) -> anyhow::R
             let files = daemon.unlimited_files().await?;
             let history = files.versions(&path).await.context("Could not read version history")?;
             print!("{}", konedrivectl::text::files::version_history_text(&history.versions));
+            if !history.restore_blocked.is_empty() {
+                eprintln!("{}", history.restore_blocked);
+            }
             if !history.restore_hold.is_empty() {
-                eprintln!("{} Use konedrivectl sync clear-restore-hold {path:?} after checking the history.", history.restore_blocked);
+                eprintln!("Use konedrivectl sync clear-restore-hold {path:?} after checking the history.");
             }
             Ok(())
         }
@@ -71,7 +74,7 @@ pub(super) async fn path_command(daemon: &Daemon, command: PathCmd) -> anyhow::R
             let files = daemon.unlimited_files().await?;
             let history = files.versions(&path).await.context("Could not read version history")?;
             if history.restore_hold.is_empty() {
-                bail!("This file has no unconfirmed restore to clear.");
+                bail!("No restore hold can be cleared through this path. {}", history.restore_blocked);
             }
             let prompt = if history.etag.is_empty() {
                 format!("OneDrive no longer has {path:?}. Clear the restore hold after sync confirms the deletion?")
@@ -79,6 +82,7 @@ pub(super) async fn path_command(daemon: &Daemon, command: PathCmd) -> anyhow::R
                 eprint!("{}", konedrivectl::text::files::version_history_text(&history.versions));
                 format!("Clear the restore hold for {path:?} and resume sync with the current OneDrive revision {:?}?", history.etag)
             };
+            eprintln!("If OneDrive did not confirm the restore, it may still complete later. Clearing the hold accepts the reviewed state; it does not confirm the restore has finished.");
             confirm_version_action(&prompt, "Rerun clear-restore-hold and answer the prompt to clear the hold.")?;
             files.clear_restore_hold(&path, &history.drive_id, &history.item_id, &history.etag, &history.restore_hold).await
                 .context("Could not clear the restore hold")?;

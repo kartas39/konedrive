@@ -160,6 +160,21 @@ in KOneDrive and select **Review Restore Hold**. From the terminal, run
 `konedrivectl sync review-restore-hold <id>`. The review tells you if clearing the hold
 lets sync send a queued deletion to OneDrive.
 
+Clearing an unconfirmed hold accepts the reviewed state; it does not prove that OneDrive
+stopped processing the request. The restore can still complete later.
+
+If OneDrive confirmed a restore but the sync listing still disagrees, **Review Restore Hold**
+lets you choose **Use OneDrive Copy** or select an actual retained version to restore to
+OneDrive. The first choice takes the live copy, cancelling a queued deletion if you approve
+that cancellation. Move unsynced local edits out of the sync folder first. The second choice
+makes the selected version current for all devices; it doesn't reuse a revision label from
+the listing. If the older copy only exists outside sync, you can replace the file in
+OneDrive on the web with that copy, then review the new live revision in KOneDrive.
+In the CLI, add `--use-onedrive` or `--restore-version <version-id>` to
+`konedrivectl sync review-restore-hold <id>`. When the live item supplies no revision but a
+completed listing does, you can review that revision instead. Sync still checks the approved
+state before it releases the hold.
+
 Before downgrading to a version without restore holds, finish any pending restores or
 clear their holds and wait for sync to reconcile them. Older versions ignore saved holds.
 If a hold is still pending, keep the older daemon stopped until you can run a version
