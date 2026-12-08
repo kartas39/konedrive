@@ -70,7 +70,8 @@ export component PromptDialog inherits Rectangle {
         TouchArea { }
         Rectangle {
             width: min(root.box-width, root.width - 2 * K.grid);
-            height: box.preferred-height;
+            // A child that stretches, as the service's log, takes what the window leaves.
+            height: min(box.preferred-height, root.height - 2 * K.grid);
             background: K.view;
             border-radius: K.overlay-radius;
             border-width: 1px;
@@ -239,8 +240,12 @@ export component ServiceLogDialog inherits PromptDialog {
         log.copy();
         log.clear-selection();
     }
+    // As tall as the window leaves it, the card being no taller than the window: never so tall
+    // that the buttons go off its foot.
     log := TextEdit {
-        height: 20 * K.grid;
+        vertical-stretch: 1;
+        min-height: 3 * K.grid;
+        preferred-height: 100 * K.grid;
         read-only: true;
         init => {
             self.focus();

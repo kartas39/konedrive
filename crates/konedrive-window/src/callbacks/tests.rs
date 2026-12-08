@@ -594,3 +594,22 @@ fn a_row_that_is_a_button_is_done_from_the_keyboard() {
     }
     panic!("Tab never reached Start Service: {:?}", recorder.actions.borrow());
 }
+
+/// The service's log takes the height the window leaves: tall in a tall window, and its
+/// buttons still inside the window at its least height.
+#[test]
+fn the_service_log_takes_the_height_the_window_leaves() {
+    let app = App::new(AccountList::new(String::new(), "1", "c"), DesktopSettings::default(), "/home/u".into());
+    let (window, live) = live(app);
+    live.act(Action::ShowServiceLog);
+    let foot = |height: f32| {
+        window.window().set_size(slint::LogicalSize::new(900.0, height));
+        live.show();
+        let close = labelled(&window, "Close").into_iter().next().expect("the Close button");
+        close.absolute_position().y + close.size().height
+    };
+    let tall = foot(900.0);
+    assert!(tall > 700.0 && tall <= 900.0, "in a tall window the buttons end at {tall}");
+    let least = foot(320.0);
+    assert!(least <= 320.0, "at the least height the buttons end at {least}");
+}
