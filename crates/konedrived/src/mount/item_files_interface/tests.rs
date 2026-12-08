@@ -11,6 +11,7 @@ fn make_files_interface(fixture: &ItemFixture) -> ItemFilesInterface {
     let downloader = Arc::new(ItemDownloader::new(
         Arc::clone(&fixture.backing_directory),
         Arc::clone(&fixture.download_states),
+        Arc::clone(&fixture.directories_with_downloads),
         landing,
         Arc::clone(&fixture.inotify_bridge),
         Arc::clone(&fixture.write_operation_thread),

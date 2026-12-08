@@ -377,7 +377,8 @@ pub(crate) enum ItemMountError {
     Io(std::io::Error),
     /// The folder holds an older konedrive's placeholders: no mount is put over it.
     LegacyPlaceholders,
-    /// The store, under the check at start: nothing was written.
+    /// The store, under the check at start or when its watcher of the counts below each
+    /// directory is given: nothing was written.
     Store(TreeError),
 }
 

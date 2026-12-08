@@ -144,6 +144,7 @@ use konedrive_tree::{ContentVersion, ItemVersions, LocalItemId, OneDriveItemRefe
 use tokio::sync::oneshot;
 
 use super::backing_directory::BackingDirectory;
+use super::directories_with_downloads::DirectoriesWithDownloads;
 use super::errno::THROTTLE_WAIT_ERRNO;
 use super::item_download_states::Waiter;
 use super::item_announcements::ItemAnnouncement;
@@ -343,6 +344,8 @@ impl Drop for RunningDownload {
 pub(crate) struct ItemDownloader {
     backing_directory: Arc<BackingDirectory>,
     download_states: Arc<ItemDownloadStates>,
+    /// Each download counts itself below the directories above its file while it runs.
+    directories_with_downloads: Arc<DirectoriesWithDownloads>,
     download_landing: Arc<ItemDownloadLanding>,
     inotify_bridge: Arc<ItemInotifyBridge>,
     write_operation_thread: Arc<WriteOperationThread>,
@@ -361,6 +364,7 @@ impl ItemDownloader {
     pub fn new(
         backing_directory: Arc<BackingDirectory>,
         download_states: Arc<ItemDownloadStates>,
+        directories_with_downloads: Arc<DirectoriesWithDownloads>,
         download_landing: Arc<ItemDownloadLanding>,
         inotify_bridge: Arc<ItemInotifyBridge>,
         write_operation_thread: Arc<WriteOperationThread>,
@@ -371,7 +375,7 @@ impl ItemDownloader {
         folder: PathBuf,
         runtime: tokio::runtime::Handle,
     ) -> Self {
-        Self { backing_directory, download_states, download_landing, inotify_bridge, write_operation_thread, source, pool, split_download_share, report, folder, runtime }
+        Self { backing_directory, download_states, directories_with_downloads, download_landing, inotify_bridge, write_operation_thread, source, pool, split_download_share, report, folder, runtime }
     }
 
     /// Downloads `file` for `asker` unless a download of the same item and content runs
@@ -442,7 +446,9 @@ impl ItemDownloader {
 
     /// One download from its start to what it is shown and announced as: the place and
     /// the path the folder shows the file at are read, the change announced (the file is
-    /// shown as being downloaded), the content fetched and landed
+    /// shown as being downloaded), the download counted below the directories above the
+    /// file until it ends, however it ends (`DirectoriesWithDownloads::begin`), the
+    /// content fetched and landed
     /// ([`fetch_and_land`](Self::fetch_and_land)), the activity told — but for the plan's
     /// pin, whose step is told by the plan's task —, the space counted again, and the
     /// change announced.
@@ -458,6 +464,8 @@ impl ItemDownloader {
         if !self.download_states.is_another_content(run.key()) {
             self.inotify_bridge.announce(vec![ItemAnnouncement::ContentChanged { item: file.item, place: place.clone() }]);
         }
+        // Held to the end of the download, and dropped with its task when it is aborted.
+        let _below = self.directories_with_downloads.begin(self.download_landing.list_directories_above(file.item).await);
         let end = self.fetch_and_land(file, asker, run, unfinished_file, &shown_path).await;
         // Asked before the end is told to the states, which remember the key anew then.
         match decide_end_news(&end, self.download_states.find_another_content(run.key())) {

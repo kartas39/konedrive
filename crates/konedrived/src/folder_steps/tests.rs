@@ -18,6 +18,7 @@ pub(super) fn make_steps(fixture: &ItemFixture) -> Arc<FolderSteps> {
     let downloader = Arc::new(ItemDownloader::new(
         Arc::clone(&fixture.backing_directory),
         Arc::clone(&fixture.download_states),
+        Arc::clone(&fixture.directories_with_downloads),
         landing,
         Arc::clone(&fixture.inotify_bridge),
         Arc::clone(&fixture.write_operation_thread),
@@ -799,12 +800,14 @@ fn every_step_announces_the_former_name_and_the_new_one() {
     let appeared = |item: &Item, directory: &str, name: &str| ItemAnnouncement::Appeared { item: item.local_item_id, place: place_at(&fixture, directory, name) };
     assert_eq!(list_announced(&fixture), [vec![appeared(&directory, "", "docs"), appeared(&inside, "docs", "a.txt")]]);
 
-    // A download: the file is shown as being downloaded, and then as downloaded.
+    // A download: the file is shown as being downloaded, and then as downloaded; so is the
+    // directory above it, which has a download below it until then.
     let pinned = fixture.show_onedrive_file("docs/pinned.txt", b"pinned");
     let before = list_announced(&fixture).len();
     assert!(matches!(run(&fixture, &steps, FolderStep::DownloadContent { item: ItemVersions::of(&pinned) }), StepOutcome::Written { .. }));
     let changed = vec![ItemAnnouncement::ContentChanged { item: pinned.local_item_id, place: place_at(&fixture, "docs", "pinned.txt") }];
-    assert_eq!(list_announced(&fixture)[before..], [changed.clone(), changed]);
+    let below = vec![ItemAnnouncement::MarksChanged { item: directory.local_item_id, place: place_at(&fixture, "", "docs") }];
+    assert_eq!(list_announced(&fixture)[before..], [changed.clone(), below.clone(), changed, below]);
 }
 
 #[test]

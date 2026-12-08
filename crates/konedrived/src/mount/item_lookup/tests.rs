@@ -27,6 +27,7 @@ fn lookup(fixture: &ItemFixture) -> Arc<ItemLookup> {
         Arc::clone(&fixture.place_changes),
         Arc::clone(&fixture.item_handles),
         Arc::clone(&fixture.download_states),
+        Arc::clone(&fixture.directories_with_downloads),
         Arc::clone(&fixture.access_mode_switch),
         Arc::clone(&fixture.running_steps),
         Arc::clone(&fixture.published_plan),
@@ -472,10 +473,11 @@ fn the_state_attribute_is_the_rows_sync_state_and_whether_it_is_downloading() {
     assert_eq!(find_xattr(&fixture, &lookup, node, XATTR_STATE).unwrap(), "hydrated");
     fixture.change_file_here(node, b"changed here");
     assert_eq!(find_xattr(&fixture, &lookup, node, XATTR_STATE).unwrap(), "hydrated", "changed here: on disk still");
-    // What is no file of OneDrive has no state.
+    // What is not in OneDrive has no state; a directory has its own, by what is below it
+    // (`a_directory_is_answered_by_what_is_below_it`).
     let own = fixture.make_own_file("own.txt", b"abc");
-    let docs = fixture.show_onedrive_directory("docs");
-    for node in [own.local_item_id, docs.local_item_id, ROOT] {
+    let made = fixture.make_own_directory("made");
+    for node in [own.local_item_id, made.local_item_id] {
         assert_eq!(errno_of(find_xattr(&fixture, &lookup, node, XATTR_STATE)), Some(Errno::ENODATA));
     }
 }
@@ -501,6 +503,63 @@ fn the_state_attribute_per_case() {
     for file in [&synced, &modified_here, &remote_only] {
         assert_eq!(decide_state_attribute(file.file_sync_state(), true), Some(State::Hydrating));
     }
+}
+
+#[test]
+fn the_state_attribute_of_a_directory_per_case() {
+    for is_downloading_below in [false, true] {
+        for online_only_files_below in [0, 3] {
+            assert_eq!(decide_directory_state(false, is_downloading_below, online_only_files_below), None, "a directory OneDrive has not yet has none");
+        }
+    }
+    assert_eq!(decide_directory_state(true, true, 0), Some(State::Hydrating));
+    assert_eq!(decide_directory_state(true, true, 3), Some(State::Hydrating), "a download below comes first");
+    assert_eq!(decide_directory_state(true, false, 3), Some(State::OnlineOnly));
+    assert_eq!(decide_directory_state(true, false, 0), Some(State::Hydrated), "every file below is on disk, or there is none");
+}
+
+#[test]
+fn the_sync_mark_of_a_directory_per_case() {
+    for unsent_items_below in [0, 2] {
+        for own in [None, Some(SyncMark::Pending), Some(SyncMark::Uploading), Some(SyncMark::Blocked)] {
+            assert_eq!(decide_directory_sync_mark(own, true, unsent_items_below), Some(SyncMark::Blocked), "an item below is blocked");
+        }
+        assert_eq!(decide_directory_sync_mark(Some(SyncMark::Blocked), false, unsent_items_below), Some(SyncMark::Blocked));
+        assert_eq!(decide_directory_sync_mark(Some(SyncMark::Uploading), false, unsent_items_below), Some(SyncMark::Uploading));
+        assert_eq!(decide_directory_sync_mark(Some(SyncMark::Pending), false, unsent_items_below), Some(SyncMark::Pending));
+    }
+    assert_eq!(decide_directory_sync_mark(None, false, 2), Some(SyncMark::Pending), "items below are unsent");
+    assert_eq!(decide_directory_sync_mark(None, false, 0), None);
+}
+
+#[test]
+fn a_directory_is_answered_by_what_is_below_it() {
+    let fixture = ItemFixture::new();
+    let lookup = lookup(&fixture);
+    let docs = fixture.show_onedrive_directory("docs").local_item_id;
+    let inner = fixture.show_onedrive_directory("docs/inner").local_item_id;
+    let file = fixture.show_onedrive_file("docs/inner/a.txt", b"hello").local_item_id;
+    let empty = fixture.show_onedrive_directory("empty").local_item_id;
+    let state = |node| find_xattr(&fixture, &lookup, node, XATTR_STATE);
+    let sync_mark = |node| find_xattr(&fixture, &lookup, node, XATTR_SYNC);
+    assert_eq!([state(docs), state(inner)].map(Result::unwrap), ["online-only", "online-only"], "a file below is not on disk, at any depth");
+    assert_eq!(state(empty).unwrap(), "hydrated");
+    assert_eq!(errno_of(sync_mark(docs)), Some(Errno::ENODATA), "nothing below is unsent");
+
+    let place = |node, parent, name: &str| (node, Some(ItemPlace { parent_local_item_id: parent, name: name.into() }));
+    let below = fixture.directories_with_downloads.begin(vec![place(inner, docs, "inner"), place(docs, ROOT, "docs"), (ROOT, None)]);
+    assert_eq!(state(docs).unwrap(), "hydrating");
+    drop(below);
+    fixture.land_copy(file, b"hello");
+    assert_eq!([state(docs), state(inner)].map(Result::unwrap), ["hydrated", "hydrated"]);
+
+    fixture.change_file_here(file, b"changed here");
+    assert_eq!([sync_mark(docs), sync_mark(inner)].map(Result::unwrap), ["pending", "pending"]);
+    fixture.published_plan.publish_blocked_below([docs, inner, ROOT].into());
+    assert_eq!(sync_mark(docs).unwrap(), "blocked");
+    let made = fixture.make_own_directory("made").local_item_id;
+    assert_eq!(errno_of(state(made)), Some(Errno::ENODATA), "OneDrive has not the directory yet");
+    assert_eq!(sync_mark(made).unwrap(), "pending", "its own mark");
 }
 
 #[test]

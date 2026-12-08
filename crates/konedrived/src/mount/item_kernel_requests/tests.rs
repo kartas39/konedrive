@@ -55,6 +55,7 @@ impl Requests {
             Arc::clone(&fixture.place_changes),
             Arc::clone(&fixture.item_handles),
             Arc::clone(&fixture.download_states),
+            Arc::clone(&fixture.directories_with_downloads),
             Arc::clone(&fixture.access_mode_switch),
             Arc::clone(&fixture.running_steps),
             Arc::clone(&fixture.published_plan),
@@ -80,6 +81,7 @@ impl Requests {
         let downloader = Arc::new(ItemDownloader::new(
             Arc::clone(&fixture.backing_directory),
             Arc::clone(&fixture.download_states),
+            Arc::clone(&fixture.directories_with_downloads),
             landing,
             Arc::clone(&fixture.inotify_bridge),
             Arc::clone(&fixture.write_operation_thread),

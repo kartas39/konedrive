@@ -85,6 +85,7 @@ fn make_downloader_reporting_to(fixture: &ItemFixture, source: Arc<dyn ContentSo
     let downloader = Arc::new(ItemDownloader::new(
         Arc::clone(&fixture.backing_directory),
         Arc::clone(&fixture.download_states),
+        Arc::clone(&fixture.directories_with_downloads),
         Arc::clone(&landing),
         Arc::clone(&fixture.inotify_bridge),
         Arc::clone(&fixture.write_operation_thread),

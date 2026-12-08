@@ -1008,7 +1008,7 @@ impl SyncPlanTask {
         // What the mark of an item is answered from changes with the answers: the items whose answer turned to or from "blocked" are said to whoever watches the folder.
         let has_refusal_for_good = |item: &LocalItemId| round.memories.get(item).is_some_and(|memory| memory.refusal.is_some());
         let answers_before = parts.published_plan.list_answers();
-        let marks_changed: Vec<LocalItemId> = answers_before
+        let mut marks_changed: Vec<LocalItemId> = answers_before
             .keys()
             .chain(answers.keys())
             .copied()
@@ -1016,6 +1016,11 @@ impl SyncPlanTask {
             .into_iter()
             .filter(|item| decide_is_shown_blocked(answers_before.get(item), has_refusal_for_good(item)) != decide_is_shown_blocked(answers.get(item), has_refusal_for_good(item)))
             .collect();
+        // And a folder's mark says "blocked" by what is below it: the directories above a blocked item turn with it.
+        let blocked: Vec<LocalItemId> = answers.keys().chain(round.memories.keys()).copied().collect::<BTreeSet<LocalItemId>>().into_iter().filter(|item| decide_is_shown_blocked(answers.get(item), has_refusal_for_good(item))).collect();
+        if let Some(blocked_below) = find_directories_above_blocked(&parts.store, blocked).await {
+            marks_changed.extend(parts.published_plan.publish_blocked_below(blocked_below));
+        }
         parts.published_plan.publish(answers);
         parts.published_plan.publish_unsent_not_to_send_count(round.unsent_not_to_send_count);
         if !marks_changed.is_empty() {
@@ -1062,6 +1067,26 @@ impl SyncPlanTask {
             }
         }
     }
+}
+
+
+/// The directories above each of `blocked` that the folder shows and is unsent — what a
+/// sync mark is shown on —, in one read of the rows; none to read for none blocked.
+/// `None` when the rows cannot be read: the directories published before stay.
+async fn find_directories_above_blocked(store: &Store, blocked: Vec<LocalItemId>) -> Option<BTreeSet<LocalItemId>> {
+    if blocked.is_empty() {
+        return Some(BTreeSet::new());
+    }
+    let read = store.read_items(move |reader| {
+        let mut directories = BTreeSet::new();
+        for item in blocked {
+            if reader.find_item(item)?.is_some_and(|row| row.local.is_some() && row.unsent_since.is_some()) {
+                directories.extend(reader.list_directories_above(item)?.into_iter().map(|directory| directory.local_item_id));
+            }
+        }
+        Ok(directories)
+    });
+    read.await.inspect_err(|error| tracing::warn!("the folders above the blocked items could not be read: {error}")).ok()
 }
 
 #[cfg(test)]
