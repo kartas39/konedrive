@@ -486,7 +486,8 @@ fn the_drawer_does_not_open_again_by_itself() {
 }
 
 /// While the desktop's dialog that picks a folder stands over the window, the window is under a
-/// smoke that says so and takes the keys: Tab and Space press nothing on the page.
+/// smoke that says so and takes the keys: Tab reaches only its Type the Path Instead, and
+/// nothing on the page is pressed.
 #[test]
 fn the_window_under_the_folder_dialog_takes_no_keys() {
     use slint::platform::Key;
@@ -499,10 +500,11 @@ fn the_window_under_the_folder_dialog_takes_no_keys() {
     live.commands.borrow_mut().clear();
     for _ in 0..5 {
         press(&window, Key::Tab);
-        press(&window, Key::Space);
     }
-    assert!(live.commands.borrow().is_empty(), "{:?}", live.commands.borrow());
+    press(&window, Key::Space);
+    assert_eq!(*live.commands.borrow(), [crate::app::Command::StopChoosingFolder]);
     assert_eq!(live.app.borrow().page, "status");
+    assert_eq!(live.app.borrow().dialog.as_ref().map(|dialog| dialog.kind.as_str()), Some(crate::window_view::TYPED_FOLDER));
 }
 
 /// A window taller than the page leaves the room under it: the cards keep their height, and
@@ -638,4 +640,22 @@ fn type_the_path_instead_is_pressed_from_the_keyboard() {
     press(&window, Key::Tab);
     press(&window, Key::Return);
     assert_eq!(*recorder.actions.borrow(), [Action::TypeFolderInstead]);
+}
+
+/// At the window's least size, a dialog's buttons stay in the window, and what does not fit
+/// above them scrolls.
+#[test]
+fn a_dialogs_buttons_stay_in_the_least_window() {
+    let (window, live) = live(one_account());
+    window.window().set_size(slint::LogicalSize::new(320.0, 320.0));
+    live.act(Action::AddWithOwnApplication);
+    live.show();
+    for label in ["Sign In…", "Cancel"] {
+        let button = labelled(&window, label)
+            .into_iter()
+            .find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button))
+            .unwrap_or_else(|| panic!("no {label} button"));
+        let (top, bottom) = (button.absolute_position().y, button.absolute_position().y + button.size().height);
+        assert!(top >= 0.0 && bottom <= 320.0, "{label} is at {top}..{bottom}");
+    }
 }

@@ -64,6 +64,8 @@ pub struct Program {
     /// What waits to be opened with the activation token asked of the compositor for it, by
     /// the request's serial ([`Program::open`]).
     openings: RefCell<Vec<(AsyncRequestSerial, Opening)>>,
+    /// The request to the desktop's dialog that picks a folder, while its answer is waited for.
+    folder_request: RefCell<Option<tokio::task::AbortHandle>>,
     _clock: Timer,
 }
 
@@ -432,7 +434,7 @@ impl Program {
                     let parent = folder_dialog::parent(self.window.window(), &self.runtime);
                     // After the program's own turn, as the picked folder later.
                     deliver(Message::FolderDialogOpened { over_window: parent.is_some() });
-                    self.runtime.spawn(async move {
+                    let request = self.runtime.spawn(async move {
                         match folder_dialog::choose(&title, &start, parent).await {
                             Ok(folder) => deliver(Message::FolderPicked(folder)),
                             Err(error) => {
@@ -441,6 +443,12 @@ impl Program {
                             }
                         }
                     });
+                    *self.folder_request.borrow_mut() = Some(request.abort_handle());
+                }
+                Command::StopChoosingFolder => {
+                    if let Some(request) = self.folder_request.take() {
+                        request.abort();
+                    }
                 }
                 Command::Remember(id) => {
                     if let Err(error) = self.config.set(konedriverc::CURRENT_ACCOUNT, &id) {
@@ -609,6 +617,7 @@ pub fn run(background: bool) -> Result<(), Box<dyn std::error::Error>> {
         self_restart: RefCell::new(SelfRestart::new(program_path)),
         restart: Cell::new(None),
         openings: RefCell::default(),
+        folder_request: RefCell::default(),
         _clock: clock,
     });
     PROGRAM.with(|slot| *slot.borrow_mut() = Some(program.clone()));

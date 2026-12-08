@@ -1,7 +1,7 @@
 // The dialogs, drawn over the window as Fluent's content dialog: the window under a smoke, and
 // a card in its middle with its buttons in a band at its foot.
 
-import { Button, LineEdit, TextEdit } from "std-widgets.slint";
+import { Button, LineEdit, ScrollView, TextEdit } from "std-widgets.slint";
 import { K, Icons } from "theme.slint";
 import { Store, RegistrationCheck } from "store.slint";
 import { KIcon, Label, DimLabel, SmallLabel } from "controls.slint";
@@ -70,7 +70,9 @@ export component PromptDialog inherits Rectangle {
         TouchArea { }
         Rectangle {
             width: min(root.box-width, root.width - 2 * K.grid);
-            // A child that stretches, as the service's log, takes what the window leaves.
+            // No taller than the window leaves: a child that stretches, as the service's log,
+            // takes that height, and what does not fit scrolls above the buttons, which stay in
+            // the window.
             height: min(box.preferred-height, root.height - 2 * K.grid);
             background: K.view;
             border-radius: K.overlay-radius;
@@ -81,21 +83,30 @@ export component PromptDialog inherits Rectangle {
             drop-shadow-color: K.shadow;
             clip: true;
             box := VerticalLayout {
-                VerticalLayout {
-                    padding: 24px;
-                    spacing: 12px;
-                    Text {
-                        text: root.title;
-                        color: K.text;
-                        font-size: K.subtitle-font;
-                        font-weight: 600;
-                        wrap: word-wrap;
+                scroll := ScrollView {
+                    vertical-stretch: 1;
+                    min-height: 0;
+                    preferred-height: body.preferred-height;
+                    content-width: self.visible-width;
+                    content-height: max(body.min-height, self.visible-height);
+                    body := VerticalLayout {
+                        width: scroll.content-width;
+                        height: scroll.content-height;
+                        padding: 24px;
+                        spacing: 12px;
+                        Text {
+                            text: root.title;
+                            color: K.text;
+                            font-size: K.subtitle-font;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                        }
+                        if root.text != "": Label {
+                            text: root.text;
+                            wrap: word-wrap;
+                        }
+                        @children
                     }
-                    if root.text != "": Label {
-                        text: root.text;
-                        wrap: word-wrap;
-                    }
-                    @children
                 }
                 Rectangle {
                     background: K.window;

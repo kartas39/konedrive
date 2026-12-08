@@ -8,8 +8,11 @@ use crate::folder_text;
 /// What a folder picked is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderCheck {
-    /// Not there yet, or an empty directory: it can be the account's folder.
+    /// An empty directory: it can be the account's folder.
     Free,
+    /// Not there, or not to be looked at: the daemon makes no folder, and would refuse it after
+    /// the folder an account leaves was forgotten.
+    Missing,
     /// Something is in it, or it is a file or a link, not a directory.
     NotEmpty,
     /// It is another account's folder.
@@ -66,7 +69,7 @@ pub fn check(path: &str, own: Option<&str>, taken: &[String]) -> FolderCheck {
         }
     }
     let path = Path::new(&folder);
-    let Ok(metadata) = path.symlink_metadata() else { return FolderCheck::Free };
+    let Ok(metadata) = path.symlink_metadata() else { return FolderCheck::Missing };
     if !metadata.is_dir() {
         return FolderCheck::NotEmpty;
     }
@@ -90,6 +93,7 @@ pub fn refusal(check: FolderCheck, path: &str, home: &str) -> String {
     let folder = folder_text::text(path, home);
     match check {
         FolderCheck::Free => String::new(),
+        FolderCheck::Missing => format!("There is no folder {folder}. Create it first, or choose another folder."),
         FolderCheck::NotEmpty => format!("{folder} is not an empty folder. Choose an empty folder for your OneDrive."),
         FolderCheck::AnotherAccountsFolder => format!("{folder} is already the folder of another OneDrive. Choose another folder."),
         FolderCheck::InsideAnotherAccountsFolder => {

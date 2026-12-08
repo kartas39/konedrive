@@ -38,6 +38,13 @@ fn app(paths: &[&str]) -> App {
     app
 }
 
+/// An empty folder, there while the first lives, and its path.
+fn empty_folder() -> (tempfile::TempDir, String) {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().to_str().unwrap().to_owned();
+    (folder, path)
+}
+
 fn calls(commands: &[Command]) -> Vec<AccountCall> {
     commands
         .iter()
@@ -150,8 +157,9 @@ fn a_folder_refused_opens_the_dialog_again_and_a_free_one_is_registered() {
     let refusal = format!("{} is already the folder of another OneDrive. Choose another folder.", taken.replace("/home/u", "~"));
     assert_eq!(commands, vec![Command::ChooseFolder(refusal.clone())]);
     assert_eq!(app.refusal(), refusal);
-    let commands = app.message(Message::FolderPicked(Some("/nonexistent/new".into())), Instant::now());
-    assert_eq!(calls(&commands), vec![AccountCall::Register("/nonexistent/new".into())]);
+    let (_new, new) = empty_folder();
+    let commands = app.message(Message::FolderPicked(Some(new.clone())), Instant::now());
+    assert_eq!(calls(&commands), vec![AccountCall::Register(new)]);
     assert_eq!(app.refusal(), "");
 }
 
@@ -169,8 +177,9 @@ fn a_folder_that_stopped_is_forgotten_before_the_new_one() {
     let commands = app.message(Message::FolderPicked(Some(stopped_path.clone())), Instant::now());
     let refusal = format!("{stopped_path} is already this OneDrive's folder. Choose another empty folder.");
     assert_eq!(commands, vec![Command::ChooseFolder(refusal)]);
-    let commands = app.message(Message::FolderPicked(Some("/nonexistent/new".into())), Instant::now());
-    assert!(calls(&commands).contains(&AccountCall::Unregister { register: "/nonexistent/new".into() }));
+    let (_new, new) = empty_folder();
+    let commands = app.message(Message::FolderPicked(Some(new.clone())), Instant::now());
+    assert!(calls(&commands).contains(&AccountCall::Unregister { register: new }));
     assert!(!calls(&commands).iter().any(|call| matches!(call, AccountCall::Register(_))));
 }
 
@@ -191,8 +200,13 @@ fn another_folder_takes_the_place_of_the_one_left_only_once_picked() {
     let commands = app.message(Message::FolderPicked(Some(inside.clone())), Instant::now());
     let refusal = format!("{} is inside this OneDrive's folder. Choose a folder outside it.", inside.replace("/home/u", "~"));
     assert_eq!(commands, vec![Command::ChooseFolder(refusal)]);
+    // A folder gone since it was picked: the daemon makes none, so the one left is kept.
     let commands = app.message(Message::FolderPicked(Some("/nonexistent/new".into())), Instant::now());
-    assert_eq!(calls(&commands), vec![AccountCall::Unregister { register: "/nonexistent/new".into() }]);
+    let refusal = "There is no folder /nonexistent/new. Create it first, or choose another folder.";
+    assert_eq!(commands, vec![Command::ChooseFolder(refusal.into())]);
+    let (_new, new) = empty_folder();
+    let commands = app.message(Message::FolderPicked(Some(new.clone())), Instant::now());
+    assert_eq!(calls(&commands), vec![AccountCall::Unregister { register: new }]);
 }
 
 /// No dialog of the desktop picks a folder: the window's own takes it typed, a full path to a
@@ -215,7 +229,7 @@ fn with_no_folder_chooser_the_folder_is_typed() {
     assert!(app.action(Action::FolderTyped("OneDrive".into()), Instant::now()).is_empty());
     assert_eq!(app.refusal(), "Type the folder's full path, from / or ~.");
     assert!(app.action(Action::FolderTyped("~/missing".into()), Instant::now()).is_empty());
-    assert_eq!(app.refusal(), "There is no folder ~/missing. Create it first, or type another.");
+    assert_eq!(app.refusal(), "There is no folder ~/missing. Create it first, or choose another folder.");
     assert!(app.action(Action::FolderTyped("~/second".into()), Instant::now()).is_empty());
     assert_eq!(app.refusal(), "~/second is already the folder of another OneDrive. Choose another folder.");
     assert_eq!(kind(&app).as_deref(), Some(TYPED_FOLDER));
@@ -237,14 +251,14 @@ fn with_no_folder_chooser_the_folder_is_typed() {
 }
 
 /// The desktop's dialog asked for never shows: Type the Path Instead, under it, opens the
-/// window's own, and the smoke goes.
+/// window's own, the smoke goes, and an answer that dialog gives later is not waited for.
 #[test]
 fn the_folder_is_typed_instead_of_a_dialog_that_never_shows() {
     let mut app = app(&[FIRST]);
     app.action(Action::ChooseFolder, Instant::now());
     app.message(Message::FolderDialogOpened { over_window: true }, Instant::now());
     assert!(app.folder_dialog_over_window());
-    app.action(Action::TypeFolderInstead, Instant::now());
+    assert_eq!(app.action(Action::TypeFolderInstead, Instant::now()), vec![Command::StopChoosingFolder]);
     assert!(!app.folder_dialog_over_window());
     assert_eq!(app.dialog.as_ref().map(|dialog| dialog.kind.as_str()), Some(TYPED_FOLDER));
 }
@@ -259,8 +273,9 @@ fn one_dialog_picks_a_folder_for_the_account_asked_last() {
     assert!(app.action(Action::ChooseFolder, Instant::now()).is_empty());
     app.action(Action::SelectAccount(1), Instant::now());
     assert!(app.action(Action::ChooseFolder, Instant::now()).is_empty());
-    let commands = app.message(Message::FolderPicked(Some("/nonexistent/new".into())), Instant::now());
-    assert!(commands.contains(&Command::Call(Call::Account(path(SECOND), AccountCall::Register("/nonexistent/new".into())))));
+    let (_new, new) = empty_folder();
+    let commands = app.message(Message::FolderPicked(Some(new.clone())), Instant::now());
+    assert!(commands.contains(&Command::Call(Call::Account(path(SECOND), AccountCall::Register(new)))));
     // Closed, cancelled: the next press opens it again, and a folder picked by none is nobody's.
     assert!(app.message(Message::FolderPicked(None), Instant::now()).is_empty());
     assert!(calls(&app.message(Message::FolderPicked(Some("/x".into())), Instant::now())).is_empty());
