@@ -376,6 +376,8 @@ A file that is not on disk:
   item and the content. `[tests]`
 - `item_download_landing.rs` — the landing: the last step of every download, the file given
   its name and then the row saying on disk. `[tests]`
+- `directories_with_downloads.rs` — `DirectoriesWithDownloads`: which directories have a file
+  being downloaded below them, for a folder's state. `[tests]`
 - `item_free_up.rs` — free up space: the row first, then the downloaded copy goes. `[tests]`
 
 Who else asks, and the mount's end:
@@ -772,6 +774,8 @@ The rows:
   its presence on disk with a change, the content before a write. `[tests]`
 - `item_store/content_presence.rs` — whether a file's whole content is on disk, as its row
   says it. `[tests]`
+- `item_store/counts_below.rs` — how many online-only files and unsent items each directory
+  has below it, kept by triggers, and who is told when a count turns to or from 0. `[tests]`
 - `item_store/local_and_synced_version.rs` — an item of OneDrive the folder ceases to show
   without it being removed here. `[tests]`
 - `item_store/onedrive_versions.rs` — what a listing says of an item, written into its row:

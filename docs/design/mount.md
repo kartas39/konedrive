@@ -219,8 +219,10 @@ store (§7), and without the cTag a clean copy of an older content could not be 
 
 The attributes a program reads through the mount (`user.konedrive.item-id`, `.state`, `.pin`,
 `.sync`) are not these marks: the mount answers them from the row and the plan
-(`item_lookup.rs`), lists none of them, and writes nothing on disk. Dolphin's emblems read them
-([desktop.md](desktop.md)).
+(`item_lookup.rs`), lists none of them, and writes nothing on disk. A directory's `.state` and
+`.sync` say what is below it: from the counts its row keeps of the online-only files and the
+unsent items below it, the downloads running below it and the blocked items below it
+([desktop.md](desktop.md) §11.1). Dolphin's emblems read them ([desktop.md](desktop.md)).
 
 ## 4. What a request of the kernel does
 
@@ -606,8 +608,11 @@ progress, changing nothing:
   the old content from the cache.
 
 A program's own requests are never announced. `MarksChanged` tells a file manager to read the
-attributes of §3.5's last paragraph again: after a pin, and after the plan changed what the sync
-mark says ([desktop.md](desktop.md)).
+attributes of §3.5's last paragraph again: after a pin, after the plan changed what the sync mark
+says ([desktop.md](desktop.md)), and of a directory when what is below it turns — a count of its
+row to or from 0, told by the store's thread after the job that wrote it
+(`TreeStore::watch_counts_below`), the first download below it begun or the last ended
+(`DirectoriesWithDownloads`), an item below it blocked or no longer (the plan's task).
 
 ## 10. Known limits
 

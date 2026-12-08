@@ -14,13 +14,13 @@
 namespace konedrive
 {
 
-FileState readFileState(const QString &path)
+ItemState readItemState(const QString &path)
 {
     const QByteArray native = QFile::encodeName(path);
     struct stat info {
     };
-    if (::lstat(native.constData(), &info) != 0 || !S_ISREG(info.st_mode)) {
-        return FileState::NotAFile;
+    if (::lstat(native.constData(), &info) != 0 || !(S_ISREG(info.st_mode) || S_ISDIR(info.st_mode))) {
+        return ItemState::NotAnItem;
     }
 
     // The longest value is "online-only"; anything that does not fit is not
@@ -30,20 +30,20 @@ FileState readFileState(const QString &path)
     if (size < 0) {
         // ENODATA: no attribute. ENOTSUP: a filesystem without extended
         // attributes, where nothing can be ours either.
-        return errno == ERANGE ? FileState::Unrecognised : FileState::Unmanaged;
+        return errno == ERANGE ? ItemState::Unrecognised : ItemState::Unmanaged;
     }
 
     const std::string_view state(value, static_cast<size_t>(size));
     if (state == "online-only") {
-        return FileState::OnlineOnly;
+        return ItemState::OnlineOnly;
     }
     if (state == "hydrating") {
-        return FileState::Hydrating;
+        return ItemState::Hydrating;
     }
     if (state == "hydrated") {
-        return FileState::Hydrated;
+        return ItemState::Hydrated;
     }
-    return FileState::Unrecognised;
+    return ItemState::Unrecognised;
 }
 
 UploadState readUploadState(const QString &path)
@@ -147,24 +147,48 @@ std::optional<QString> rootOf(const QString &dir, const RootMarkReader &hasMark)
     return findRoot(physical, hasMark);
 }
 
-Emblem emblemFor(FileState state, bool pinned)
+Emblem emblemFor(ItemState state, bool pinned)
 {
     switch (state) {
-    case FileState::OnlineOnly:
+    case ItemState::OnlineOnly:
         // The sweep queues a pinned online-only file for hydration; until
         // that finishes it looks exactly like a file already downloading.
         return pinned ? Emblem::Syncing : Emblem::Cloud;
-    case FileState::Hydrating:
+    case ItemState::Hydrating:
         return Emblem::Syncing;
-    case FileState::Hydrated:
+    case ItemState::Hydrated:
         return pinned ? Emblem::CheckFilled : Emblem::CheckOutline;
-    case FileState::Unmanaged:
-    case FileState::Unrecognised:
-    case FileState::NotAFile:
+    case ItemState::Unmanaged:
+    case ItemState::Unrecognised:
+    case ItemState::NotAnItem:
         break;
     }
     return Emblem::None;
 }
+
+namespace
+{
+/// A folder's emblem by its state, which says what is below it, and its pin.
+Emblem folderEmblem(ItemState state, bool pinned)
+{
+    switch (state) {
+    case ItemState::Hydrating:
+        return Emblem::Syncing;
+    case ItemState::OnlineOnly:
+        // A file below may be excepted from the folder's pin: the pin, not
+        // what is below, is what the folder is shown with then.
+        return pinned ? Emblem::CheckFilled : Emblem::Cloud;
+    case ItemState::Hydrated:
+        return pinned ? Emblem::CheckFilled : Emblem::CheckOutline;
+    case ItemState::Unmanaged:
+        return pinned ? Emblem::CheckFilled : Emblem::None;
+    case ItemState::Unrecognised:
+    case ItemState::NotAnItem:
+        break;
+    }
+    return Emblem::None;
+}
+} // namespace
 
 QStringList overlayNames(Emblem emblem)
 {
@@ -234,7 +258,7 @@ bool isDirectory(const QString &path)
     return ::lstat(native.constData(), &info) == 0 && S_ISDIR(info.st_mode);
 }
 
-Emblem emblemForItem(FileState state, bool isDir, bool pinned, UploadState upload)
+Emblem emblemForItem(ItemState state, bool isDir, bool pinned, UploadState upload)
 {
     switch (upload) {
     case UploadState::Pending:
@@ -245,10 +269,7 @@ Emblem emblemForItem(FileState state, bool isDir, bool pinned, UploadState uploa
     case UploadState::None:
         break;
     }
-    if (isDir) {
-        return pinned ? Emblem::CheckFilled : Emblem::None;
-    }
-    return emblemFor(state, pinned);
+    return isDir ? folderEmblem(state, pinned) : emblemFor(state, pinned);
 }
 
 Emblem itemEmblem(const QString &path, const PinMarkReader &hasPin)
@@ -256,9 +277,9 @@ Emblem itemEmblem(const QString &path, const PinMarkReader &hasPin)
     // An item with changes waiting to be uploaded needs nothing else read.
     const UploadState upload = readUploadState(path);
     if (upload != UploadState::None) {
-        return emblemForItem(FileState::NotAFile, false, false, upload);
+        return emblemForItem(ItemState::NotAnItem, false, false, upload);
     }
-    return emblemForItem(readFileState(path), isDirectory(path), hasPin(path));
+    return emblemForItem(readItemState(path), isDirectory(path), hasPin(path));
 }
 
 bool anyInSyncFolder(const QStringList &paths, const RootMarkReader &hasRoot)

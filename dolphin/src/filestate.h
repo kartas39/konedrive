@@ -1,4 +1,4 @@
-// What a file in the sync folder is, read from its extended attributes alone.
+// What a file or a folder in the sync folder is, read from its extended attributes alone.
 //
 // Everything here answers by path, with lstat(2), lgetxattr(2) and getxattr(2).
 // None of them opens anything: reading a file that is not on this computer
@@ -29,17 +29,22 @@ inline constexpr char PinAttribute[] = "user.konedrive.pin";
 /// removed once the upload is committed.
 inline constexpr char SyncAttribute[] = "user.konedrive.sync";
 
-enum class FileState {
-    /// A regular file with no `user.konedrive.state`: not a OneDrive file.
+/// What `user.konedrive.state` says. A folder's says what is below it, at any
+/// depth: `hydrating` while a file below it is being downloaded, else
+/// `online-only` while a file below it is not on disk, else `hydrated`
+/// (`docs/design/desktop.md` §11.1).
+enum class ItemState {
+    /// A regular file or a directory with no `user.konedrive.state`: not in
+    /// OneDrive (yet).
     Unmanaged,
     OnlineOnly,
     Hydrating,
     Hydrated,
     /// The attribute holds a value this plugin does not know.
     Unrecognised,
-    /// A directory, a symbolic link, anything else that is not a regular
-    /// file, or nothing at all.
-    NotAFile,
+    /// A symbolic link, anything else that is neither a regular file nor a
+    /// directory, or nothing at all.
+    NotAnItem,
 };
 
 /// What `user.konedrive.sync` says.
@@ -59,6 +64,7 @@ enum class UploadState {
 /// that a pin holds for, and the syncing glyph for a file moving
 /// between states, for one pinned but not yet downloaded, and for one
 /// waiting to be uploaded; an error sign for one whose upload is blocked.
+/// A folder shows the same by what is below it.
 enum class Emblem {
     None,
     Cloud,
@@ -68,9 +74,10 @@ enum class Emblem {
     Error,
 };
 
-/// `path`'s state, from lstat(2) and lgetxattr(2). Never opens `path`, and
-/// never follows a symbolic link: a link does not borrow its target's state.
-FileState readFileState(const QString &path);
+/// `path`'s state, a file's or a folder's, from lstat(2) and lgetxattr(2).
+/// Never opens `path`, and never follows a symbolic link: a link does not
+/// borrow its target's state.
+ItemState readItemState(const QString &path);
 
 /// `path`'s upload state, from lgetxattr(2) alone: never opens `path`, and
 /// never follows a symbolic link. Read on files and folders alike.
@@ -104,20 +111,24 @@ bool hasPinMark(const QString &path);
 
 using PinMarkReader = std::function<bool(const QString &path)>;
 
-/// `state`'s emblem, following `pinned` (whether a pin holds for the item)
-/// for the two hydrated cases and for an online-only file the sweep has
+/// A file's emblem by `state`, following `pinned` (whether a pin holds for
+/// it) for the two hydrated cases and for an online-only file the sweep has
 /// queued.
-Emblem emblemFor(FileState state, bool pinned);
+Emblem emblemFor(ItemState state, bool pinned);
 
 /// Whether `path`, by lstat(2) without following it, is a directory.
 bool isDirectory(const QString &path);
 
 /// The emblem for an item that may be a directory. An upload waiting or
 /// under way shows the syncing glyph and a blocked one the error sign,
-/// whatever else holds. Otherwise a directory shows the filled check when a
-/// pin holds for it, and nothing else (it has no `FileState` of its
-/// own); anything else follows `emblemFor`.
-Emblem emblemForItem(FileState state, bool isDir, bool pinned, UploadState upload = UploadState::None);
+/// whatever else holds; for a folder, an upload below it does too. Otherwise
+/// a directory shows the syncing glyph while a file below it is being
+/// downloaded, else the filled check when a pin holds for it -- a file below
+/// may be excepted from the pin, and is not downloaded then --, else the
+/// cloud while a file below it is not on disk, else the outline check; one
+/// with no state shows the filled check when pinned, and nothing else. A file
+/// follows `emblemFor`.
+Emblem emblemForItem(ItemState state, bool isDir, bool pinned, UploadState upload = UploadState::None);
 
 /// `path`'s emblem, from its own attributes alone: its upload state first,
 /// and only without one its state and pin.
