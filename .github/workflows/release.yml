@@ -1,11 +1,14 @@
 # A release for every pushed tag vX.Y.Z: the tag is checked first (it is v and
-# the version in Cargo.toml, and its commit is on main); then the RPMs for each
-# Fedora below (each built in that Fedora's container, with its own compiler),
-# each installed in a clean container of that Fedora, where the programs must
+# the version in Cargo.toml, and its commit is on main); then the packages,
+# built once for every distribution: konedrive on Debian 12 (the oldest glibc)
+# and konedrive-kde on Debian 13 (the oldest Qt and KDE Frameworks), each as a
+# .deb, and both as RPMs made from the same programs and plugins; each installed
+# in a clean container of every release it is for, where the programs must
 # start; then a GitHub Release for the tag, with the packages. No test of the
 # code runs here: the pull requests ran them (tests.yml). Run by hand
-# (workflow_dispatch) it is a dry run: the RPMs are kept as the run's
-# artifacts, and nothing is released. docs/releasing.md.
+# (workflow_dispatch) it is a dry run: the packages are kept as the run's
+# artifacts, and nothing is released. docs/releasing.md,
+# docs/design/packaging.md.
 name: Release
 
 on:
@@ -24,46 +27,36 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The Rust the programs are built with: the tests' (tests.yml), moved with it
+  # by hand.
+  RUST_VERSION: "1.98.1"
+
 jobs:
-  build:
+  # The version every build carries, chosen once.
+  version:
     runs-on: ubuntu-latest
-    # The Fedoras the packages are built for: one build each, the same commit
-    # and the same version, told apart by the dist tag (.fc44, .fc45).
-    strategy:
-      fail-fast: true
-      matrix:
-        fedora: [44, 45]
-    container: fedora:${{ matrix.fedora }}
-    timeout-minutes: 120
+    timeout-minutes: 10
     env:
       # A release only for a pushed tag. A run by hand is a dry run.
       RELEASE: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
-    # The same from every build of the matrix.
     outputs:
       release: ${{ steps.version.outputs.release }}
       version: ${{ steps.version.outputs.version }}
       previous_tag: ${{ steps.version.outputs.previous_tag }}
     steps:
-      # git before the checkout, so that it is a repository with its history
-      # and tags.
-      - name: Install the tools
-        run: dnf -y install git rpm-build
-
       - name: Check out, with every tag
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
-
-      # The container runs as root; the checkout belongs to the runner's user.
-      - name: Set up the checkout
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       # A release is X.Y.Z, the version in Cargo.toml, and the pushed tag must
       # be vX.Y.Z, on a commit of main (the full clone above has main): if
       # not, the run stops here, before anything is built. A dry run takes a
       # local build's version, X.Y.Z~dev.N (N: the commit count of HEAD's
       # history, hence the full clone), which sorts below the release:
-      # installed, its RPMs do not stand in the way of the release's upgrade.
+      # installed, its packages do not stand in the way of the release's
+      # upgrade.
       - name: Choose the version
         id: version
         run: |
@@ -91,119 +84,185 @@ jobs:
             echo "previous_tag=$previous_tag"
           } >>"$GITHUB_OUTPUT"
 
-      - name: Install the build dependencies
-        run: dnf -y builddep packaging/rpm/konedrive.spec
+  # The daemon, konedrivectl and the window, on the oldest glibc of the
+  # releases: konedrive's .deb, and the programs for the RPM.
+  build-konedrive:
+    needs: version
+    runs-on: ubuntu-latest
+    container: debian:12
+    timeout-minutes: 120
+    steps:
+      # git before the checkout, so that it is a repository with its history.
+      - name: Install the tools
+        run: |
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            git ca-certificates curl build-essential pkg-config libfontconfig-dev libfreetype-dev dpkg-dev
 
-      - name: Say which compiler builds them
-        run: rustc --version
+      - name: Check out, with its history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # The container runs as root; the checkout belongs to the runner's user.
+      - name: Set up the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Install Rust ${{ env.RUST_VERSION }}
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
+            sh -s -- -y --profile minimal --default-toolchain "$RUST_VERSION" --no-modify-path
+          echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+
+      - name: Build the package
+        run: |
+          if [ "${{ needs.version.outputs.release }}" = true ]; then
+            scripts/build-deb.sh konedrive --version "${{ needs.version.outputs.version }}"
+          else
+            scripts/build-deb.sh konedrive
+          fi
+
+      - name: Keep the package
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-deb-konedrive
+          path: target/deb/*.deb
+          if-no-files-found: error
+
+      - name: Keep the programs, for the RPMs
+        uses: actions/upload-artifact@v7
+        with:
+          name: prebuilt-konedrive
+          path: target/deb/prebuilt/
+          if-no-files-found: error
+
+  # The Dolphin plugins, on the oldest Qt and KDE Frameworks of the releases:
+  # konedrive-kde's .deb, and the plugins for the RPM.
+  build-konedrive-kde:
+    needs: version
+    runs-on: ubuntu-latest
+    container: debian:13
+    timeout-minutes: 60
+    steps:
+      - name: Install the tools
+        run: |
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            git ca-certificates build-essential cmake extra-cmake-modules gettext dpkg-dev \
+            qt6-base-dev libkf6kio-dev libkf6coreaddons-dev libkf6i18n-dev
+
+      - name: Check out, with its history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Build the package
+        run: |
+          if [ "${{ needs.version.outputs.release }}" = true ]; then
+            scripts/build-deb.sh konedrive-kde --version "${{ needs.version.outputs.version }}"
+          else
+            scripts/build-deb.sh konedrive-kde
+          fi
+
+      - name: Keep the package
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-deb-konedrive-kde
+          path: target/deb/*.deb
+          if-no-files-found: error
+
+      - name: Keep the plugins, for the RPMs
+        uses: actions/upload-artifact@v7
+        with:
+          name: prebuilt-konedrive-kde
+          path: target/deb/prebuilt/
+          if-no-files-found: error
+
+  # Both RPMs, for Fedora and openSUSE alike, from the programs and plugins
+  # built above: no compiler runs here.
+  build-rpm:
+    needs: [version, build-konedrive, build-konedrive-kde]
+    runs-on: ubuntu-latest
+    container: fedora:44
+    timeout-minutes: 30
+    steps:
+      - name: Install the tools
+        run: dnf -y install git rpm-build systemd-rpm-macros desktop-file-utils
+
+      - name: Check out, with its history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Fetch the programs and plugins
+        uses: actions/download-artifact@v8
+        with:
+          pattern: prebuilt-*
+          path: target/deb/prebuilt
+          merge-multiple: true
 
       - name: Build the RPMs
         run: |
-          if [ "$RELEASE" = true ]; then
-            scripts/build-rpm.sh --version "${{ steps.version.outputs.version }}"
+          if [ "${{ needs.version.outputs.release }}" = true ]; then
+            scripts/build-rpm.sh --prebuilt target/deb/prebuilt --version "${{ needs.version.outputs.version }}"
           else
-            scripts/build-rpm.sh
+            scripts/build-rpm.sh --prebuilt target/deb/prebuilt
           fi
 
-      - name: Collect the RPMs and their checksums
-        run: |
-          mkdir dist
-          cp target/rpm/RPMS/*/*.rpm target/rpm/SRPMS/*.src.rpm dist/
-          cd dist
-          sha256sum -- *.rpm
-
-      - name: Keep them as the run's artifacts
+      - name: Keep the RPMs
         uses: actions/upload-artifact@v7
         with:
-          name: konedrive-${{ steps.version.outputs.version }}-fc${{ matrix.fedora }}
-          path: dist/
+          name: packages-rpm
+          path: target/rpm/RPMS/*/*.rpm
           if-no-files-found: error
 
-  # The packages a person would download, installed where nothing was built:
-  # a missing dependency or a program that does not start stops the release
-  # before anything is published.
+  # The packages a person would download, installed where nothing was built, on
+  # every release they are for: a missing dependency or a program that does not
+  # start stops the release before anything is published
+  # (scripts/check-packages.sh).
   install:
-    needs: build
+    needs: build-rpm
     runs-on: ubuntu-latest
     strategy:
       fail-fast: true
       matrix:
-        fedora: [44, 45]
-    container: fedora:${{ matrix.fedora }}
+        include:
+          # No KDE Frameworks 6: konedrive alone.
+          - { release: debian12, image: "debian:12", only: --no-kde }
+          - { release: debian13, image: "debian:13" }
+          - { release: ubuntu26.04, image: "ubuntu:26.04" }
+          - { release: ubuntu26.10, image: "ubuntu:26.10" }
+          - { release: tumbleweed, image: "opensuse/tumbleweed" }
+          - { release: leap16.0, image: "opensuse/leap:16.0" }
+          - { release: leap16.1, image: "opensuse/leap:16.1" }
+          - { release: fedora44, image: "fedora:44" }
+          - { release: fedora45, image: "fedora:45" }
+    container: ${{ matrix.image }}
     timeout-minutes: 30
     steps:
-      - name: Fetch this Fedora's RPMs
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Fetch the packages
         uses: actions/download-artifact@v8
         with:
-          name: konedrive-${{ needs.build.outputs.version }}-fc${{ matrix.fedora }}
+          pattern: packages-*
           path: dist
+          merge-multiple: true
 
-      # The generic package alone first, as a machine without Plasma has it;
-      # dbus-daemon for the private bus below, and Xvfb for the window. It
-      # brings in nothing of Qt.
-      - name: Install the generic package
-        run: |
-          rm -f dist/*.src.rpm
-          ls -l dist
-          dnf -y install dbus-daemon xorg-x11-server-Xvfb dist/konedrive-[0-9]*.rpm
-          if rpm -q qt6-qtbase; then
-            echo "::error::the konedrive package brought in Qt"
-            exit 1
-          fi
+      - name: Install and start them
+        run: sh scripts/check-packages.sh dist ${{ matrix.only }}
 
-      - name: The daemon and the command line start
-        run: |
-          konedrived --version
-          dbus-run-session -- konedrivectl --version
-
-      # The window, on a display of its own and a bus of its own: it must come
-      # up hidden, which needs every library it loads with dlopen, and is then
-      # stopped. "ready" is its last line of a start
-      # (crates/konedrive-window/src/program.rs).
-      - name: The window starts
-        env:
-          HOME: /tmp/home
-          XDG_RUNTIME_DIR: /tmp/runtime
-        run: |
-          mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
-          chmod 700 "$XDG_RUNTIME_DIR"
-          Xvfb :99 -nolisten tcp &
-          for _ in $(seq 50); do
-            [ -S /tmp/.X11-unix/X99 ] && break
-            sleep 0.1
-          done
-          export DISPLAY=:99
-          set +e
-          dbus-run-session -- timeout 30 konedrive --background >window.log 2>&1
-          rc=$?
-          set -e
-          cat window.log
-          if ! grep -q 'ready, window hidden' window.log; then
-            echo "::error::the window did not come up (exit $rc)"
-            exit 1
-          fi
-
-      # Then the Dolphin plugins, as "sudo dnf install ./konedrive-*.rpm" has
-      # them too.
-      - name: Install the KDE package
-        run: dnf -y install dist/konedrive-kde-*.rpm
-
-      - name: The programs find their libraries
-        run: |
-          missing=0
-          for file in /usr/bin/konedrived /usr/bin/konedrivectl /usr/bin/konedrive \
-                      $(rpm -ql konedrive-kde | grep '\.so$'); do
-            echo "== $file"
-            if ldd "$file" | grep 'not found'; then
-              missing=1
-            fi
-          done
-          exit "$missing"
-
-  # Only a release (the build job's RELEASE).
+  # Only a release (the version job's RELEASE).
   publish:
-    needs: [build, install]
-    if: needs.build.outputs.release == 'true'
+    needs: [version, install]
+    if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -211,21 +270,20 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      VERSION: ${{ needs.build.outputs.version }}
-      PREVIOUS_TAG: ${{ needs.build.outputs.previous_tag }}
+      VERSION: ${{ needs.version.outputs.version }}
+      PREVIOUS_TAG: ${{ needs.version.outputs.previous_tag }}
     steps:
-      # Every Fedora's, into one directory: their names differ by the dist tag.
-      - name: Fetch the RPMs
+      - name: Fetch the packages
         uses: actions/download-artifact@v8
         with:
-          pattern: konedrive-${{ needs.build.outputs.version }}-fc*
+          pattern: packages-*
           path: dist
           merge-multiple: true
 
       - name: List their checksums
         run: |
           cd dist
-          sha256sum -- *.rpm >SHA256SUMS
+          sha256sum -- *.deb *.rpm >SHA256SUMS
           cat SHA256SUMS
 
       # A rerun finds the release and replaces its files instead of making a
