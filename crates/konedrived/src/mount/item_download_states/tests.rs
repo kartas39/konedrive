@@ -243,7 +243,9 @@ async fn a_download_anything_but_the_plan_asked_for_goes_on_when_the_plan_withdr
         let task = spawn_download();
         download_states.keep_abort_handle(&run, task.abort_handle());
         assert!(start_as(&download_states, &key, asker.clone(), None).is_none());
+        assert!(!download_states.is_landing_for_program(&run), "{asker:?}: it lands as the plan's step yet");
         assert!(download_states.withdraw_plan(&key, false), "{asker:?}: the plan's asking is given up");
+        assert!(download_states.is_landing_for_program(&run), "{asker:?}: now for the program");
         tokio::task::yield_now().await;
         assert!(!task.is_finished() && download_states.is_downloading(LocalItemId::new(item)), "{asker:?} wants it");
         assert!(!download_states.withdraw_plan(&key, false), "given up once");
@@ -254,9 +256,11 @@ async fn a_download_anything_but_the_plan_asked_for_goes_on_when_the_plan_withdr
     // The other way round: a read began it, and the plan joined.
     let (run, _) = start_as(&download_states, &key(8, "c1"), DownloadAsker::Read, None).unwrap();
     assert!(start_as(&download_states, &key(8, "c1"), plan_pin(), None).is_none());
+    assert!(download_states.is_landing_for_program(&run));
     assert!(download_states.withdraw_plan(&key(8, "c1"), false));
     assert!(download_states.is_downloading(LocalItemId::new(8)));
     download_states.finish(&run, Ok(()));
+    assert!(!download_states.is_landing_for_program(&run), "it runs no more");
 }
 
 /// As a stop leaves a step whose commit has begun: the landing's answer is waited for.

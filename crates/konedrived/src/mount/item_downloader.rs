@@ -472,8 +472,9 @@ impl ItemDownloader {
     /// shown as being downloaded), the download counted below the directories above the
     /// file until it ends, however it ends (`DirectoriesWithDownloads::begin`), the
     /// content fetched and landed
-    /// ([`fetch_and_land`](Self::fetch_and_land)), the activity told — but for the plan's
-    /// pin, whose step is told by the plan's task —, the space counted again, and the
+    /// ([`fetch_and_land`](Self::fetch_and_land)), the activity told for a download that
+    /// lands for a program (`ItemDownloadStates::is_landing_for_program`) — one that lands
+    /// as the plan's step is told by the plan's task —, the space counted again, and the
     /// change announced.
     ///
     /// A download of a key remembered as another content
@@ -498,7 +499,8 @@ impl ItemDownloader {
         // A program was refused the file because of OneDrive's wait: told as the wait's
         // refusal, once for the wait, and no failure of this file.
         let is_told_as_throttle_refusal = matches!(end, Err(DownloadRefusal::Throttled { .. })) && self.download_states.is_asked_beyond_plan(run) && self.report.throttle_wait.tell_refusal(&shown_path);
-        if !matches!(asker, DownloadAsker::PlanPin { .. }) && !is_told_as_throttle_refusal {
+        // Recorded here for a program; the plan's step records what came of its own.
+        if self.download_states.is_landing_for_program(run) && !is_told_as_throttle_refusal {
             let event = match (&end, decide_waiters_answer(&end)) {
                 (Ok(ItemLandingOutcome::Landed { path, .. }), _) => activity::event(EventKind::Downloaded, self.folder.join(path).display().to_string(), activity::human_size(file.content.size())),
                 (_, Err(errno)) => activity::event(EventKind::Failed, shown_path, activity::failure_reason(errno)),

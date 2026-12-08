@@ -409,6 +409,15 @@ impl ItemDownloadStates {
         matches!(crate::panic::lock(&self.states).by_key.get(&run.key), Some(State::Running { number, is_asked_beyond_plan, .. }) if *number == run.number && *is_asked_beyond_plan.borrow())
     }
 
+    /// Whether the download `run` runs and lands for a program, by the content alone: a
+    /// program started it, or the plan gave its asking up
+    /// ([`withdraw_plan`](Self::withdraw_plan)). What came of such a download is the
+    /// downloader's to record in the activity; the settlement of the plan's step records
+    /// what came of one that lands as that step, and one taken out lands nothing.
+    pub(super) fn is_landing_for_program(&self, run: &DownloadRun) -> bool {
+        matches!(crate::panic::lock(&self.states).by_key.get(&run.key), Some(State::Running { number, planned_from: None, .. }) if *number == run.number)
+    }
+
     /// Waits until anything but the plan's pin asked for the download `run`: at once for
     /// one a read, an open for writing or `Files.Hydrate` started or has joined. For ever
     /// for a download that runs no more: its task is aborted, or ends by itself. Awaited

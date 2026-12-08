@@ -380,8 +380,10 @@ change, links the file under the name the row has by then — following a rename
 with the directories above made and marked, syncs each directory a name was made in, and commits
 conditionally, by who started the download (`ItemDownloadStates::begin_landing`): for a program,
 the item's local content must still be the one downloaded (`commit_landed_content`); for the
-plan's step, every version it was planned from (`commit_download_content`), and a pin must still
-hold for the file. The record goes in the commit.
+plan's step, every version it was planned from (`commit_download_content`). The record goes in the
+commit. The landing for the plan's step also asks, when it reads the row and before anything is
+recorded or linked, that a pin holds for the file; the commit does not ask it again, so an unpin
+after that read does not stop the landing ([pinning.md](pinning.md) §3).
 
 | The landing finds | What happens | The waiter hears |
 |---|---|---|

@@ -511,12 +511,14 @@ fn the_plans_download_is_aborted_when_the_plan_alone_asked_for_it_and_withdraws(
     assert!(fixture.running_steps.has_running_step(shown.local_item_id), "the step runs until the plan's loop settles it");
 }
 
+/// Its landing is the read's, and so is its event in the activity: the plan's step,
+/// given up, records none.
 #[test]
 fn a_download_a_read_joined_goes_on_when_the_plan_withdraws_and_lands_for_the_read() {
     let fixture = ItemFixture::new();
     let shown = fixture.show_onedrive_file("pinned.txt", b"pinned");
-    let source = HeldSource::held(&fixture);
-    let downloader = make_downloader(&fixture, &source);
+    let (source, report) = (HeldSource::held(&fixture), make_report(&fixture));
+    let (downloader, _) = make_downloader_reporting_to(&fixture, Arc::clone(&source) as Arc<dyn ContentSource>, report.clone());
     let step = spawn_download_step(&fixture, &downloader, &shown);
     wait_until_it_writes(&fixture, &shown);
     let read = ask(&downloader, &shown, DownloadAsker::Read);
@@ -531,6 +533,8 @@ fn a_download_a_read_joined_goes_on_when_the_plan_withdraws_and_lands_for_the_re
     assert_eq!(fixture.read_disk_file("pinned.txt").as_deref(), Some(&b"pinned"[..]));
     assert_eq!(presence_of(&fixture, &shown), ContentPresence::OnDisk);
     fixture.assert_rows_and_disk_agree();
+    let downloaded = report.activity.recent(100).expect("the activity kept in memory").iter().filter(|event| event.kind == EventKind::Downloaded).count();
+    assert_eq!(downloaded, 1, "recorded for the read");
 }
 
 /// No pin holds for the files any more, and the plan's loop has not withdrawn their
