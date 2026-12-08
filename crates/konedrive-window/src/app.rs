@@ -134,10 +134,12 @@ pub struct Dialog {
 }
 
 /// The desktop's dialog that picks a folder, while it is open: the account it picks for, the
-/// one it was asked for last; and whether it stands over the window, as its parent.
+/// one it was asked for last; whether the folder picked takes the place of the one the account
+/// has, which is forgotten only then; and whether it stands over the window, as its parent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FolderDialog {
     account: OwnedObjectPath,
+    replace: bool,
     over_window: bool,
 }
 
@@ -339,7 +341,7 @@ impl App {
             Message::FolderPicked(folder) => {
                 let dialog = self.folder_dialog.take();
                 if let (Some(dialog), Some(folder)) = (dialog, folder) {
-                    self.folder_picked(dialog.account, folder, &mut commands);
+                    self.folder_picked(dialog.account, dialog.replace, folder, &mut commands);
                 }
             }
             Message::ServiceStarted(answer) => {
@@ -444,17 +446,20 @@ impl App {
         // Sign In named and chose this account: its Status, and the dialog that picks its folder.
         if let Some(account) = effects.added {
             self.show_page(STATUS);
-            self.choose_folder(account, FOLDER_DIALOG_TITLE, commands);
+            self.choose_folder(account, FOLDER_DIALOG_TITLE, false, commands);
         }
     }
 
-    /// The dialog that picks the folder of `account`, under `title`; one already open picks it
-    /// for `account` now.
-    fn choose_folder(&mut self, account: OwnedObjectPath, title: &str, commands: &mut Vec<Command>) {
+    /// The dialog that picks the folder of `account`, under `title`, in place of the one it has
+    /// when `replace`; one already open picks it for `account` now.
+    fn choose_folder(&mut self, account: OwnedObjectPath, title: &str, replace: bool, commands: &mut Vec<Command>) {
         match self.folder_dialog.as_mut() {
-            Some(dialog) => dialog.account = account,
+            Some(dialog) => {
+                dialog.account = account;
+                dialog.replace = replace;
+            }
             None => {
-                self.folder_dialog = Some(FolderDialog { account, over_window: false });
+                self.folder_dialog = Some(FolderDialog { account, replace, over_window: false });
                 commands.push(Command::ChooseFolder(title.to_owned()));
             }
         }
@@ -490,8 +495,11 @@ impl App {
         self.effects(path, effects, commands);
     }
 
-    fn folder_picked(&mut self, account: OwnedObjectPath, folder: String, commands: &mut Vec<Command>) {
+    fn folder_picked(&mut self, account: OwnedObjectPath, replace: bool, folder: String, commands: &mut Vec<Command>) {
         let Some(record) = self.list.record(account.as_str()) else { return };
+        let has_folder = !record.folder.path.is_empty();
+        // The folder it leaves is still there, synced, while the next one is picked.
+        let own = (replace && has_folder).then_some(record.folder.path.as_str());
         let taken: Vec<String> = self
             .list
             .records()
@@ -499,17 +507,18 @@ impl App {
             .filter(|other| other.path != account && !other.folder.path.is_empty())
             .map(|other| other.folder.path.clone())
             .collect();
-        let refusal = folder_choice::refusal(folder_choice::check(&folder, &taken), &folder, &self.home);
+        let refusal = folder_choice::refusal(folder_choice::check(&folder, own, &taken), &folder, &self.home);
         if !refusal.is_empty() {
             self.refusal = Some((account.clone(), refusal.clone()));
-            self.choose_folder(account, &refusal, commands);
+            self.choose_folder(account, &refusal, replace, commands);
             return;
         }
         self.refusal = None;
-        // Only a folder that stopped is forgotten first. One that works, registered while the
-        // dialog was open, stays: the daemon refuses another, and the error says so.
-        let stopped = !record.folder.path.is_empty() && record.folder.overall_reason == "stopped";
-        self.on_account(&account, commands, |record| if stopped { record.forget(Some(folder)) } else { record.register(folder) });
+        // Forgotten first: a folder that stopped, and the one Use Another Folder leaves. Any
+        // other that works, registered while the dialog was open, stays: the daemon refuses
+        // another, and the error says so.
+        let forget = has_folder && (replace || record.folder.overall_reason == "stopped");
+        self.on_account(&account, commands, |record| if forget { record.move_to(folder) } else { record.register(folder) });
     }
 
     /// Takes what the user did.
@@ -560,7 +569,7 @@ impl App {
             Action::SyncAnyway => self.on_current(&mut commands, AccountRecord::sync_anyway),
             Action::ChooseFolder => {
                 if let Some(account) = self.current_path() {
-                    self.choose_folder(account, FOLDER_DIALOG_TITLE, &mut commands);
+                    self.choose_folder(account, FOLDER_DIALOG_TITLE, false, &mut commands);
                 }
             }
             Action::SignInAgain => self.on_current(&mut commands, AccountRecord::sign_in),
@@ -686,10 +695,8 @@ impl App {
         match dialog.kind.as_str() {
             "freeUp" => self.on_account(&path, commands, AccountRecord::free_up_space),
             "unpinAll" => self.on_account(&path, commands, AccountRecord::unpin_all),
-            "anotherFolder" => {
-                self.on_account(&path, commands, |record| record.forget(None));
-                self.show_page(STATUS);
-            }
+            // The folder stays until the next one is picked: a dialog closed changes nothing.
+            "anotherFolder" => self.choose_folder(path, FOLDER_DIALOG_TITLE, true, commands),
             "disconnect" => {
                 let effects = self.list.remove(&path);
                 self.list_effects(effects, commands);

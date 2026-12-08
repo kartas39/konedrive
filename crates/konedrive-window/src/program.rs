@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use slint::winit_030::winit::event_loop::AsyncRequestSerial;
 use slint::{ComponentHandle, Timer, TimerMode};
 
 use crate::account_list::AccountList;
@@ -59,7 +60,18 @@ pub struct Program {
     /// The program restarts as the installed one when the event loop ends: in the background
     /// when its window was hidden.
     restart: Cell<Option<bool>>,
+    /// What waits to be opened with the activation token asked of the compositor for it, by
+    /// the request's serial ([`Program::open`]).
+    openings: RefCell<Vec<(AsyncRequestSerial, Opening)>>,
     _clock: Timer,
+}
+
+/// What the window opens outside it, in the program the desktop has for it.
+enum Opening {
+    Url(String),
+    Folder(String),
+    /// Files shown selected in the file manager.
+    Items(Vec<String>),
 }
 
 thread_local! {
@@ -280,6 +292,56 @@ impl Program {
         }
     }
 
+    /// Opens `opening` with an activation token the compositor gives the window, so that what
+    /// opens comes to the front: asked for here, it comes as the window's event
+    /// ([`Program::token_came`]). With no token to ask for, the window hidden or the compositor
+    /// without the protocol, it opens at once, without one.
+    fn open(&self, opening: Opening) {
+        use slint::winit_030::winit::platform::startup_notify::WindowExtStartupNotify;
+        use slint::winit_030::WinitWindowAccessor;
+        match self.window.window().with_winit_window(|winit| winit.request_activation_token().ok()).flatten() {
+            Some(serial) => self.openings.borrow_mut().push((serial, opening)),
+            None => self.spawn_opening(opening, None),
+        }
+    }
+
+    /// The compositor's token for the request `serial`: what waited for it opens.
+    fn token_came(&self, serial: AsyncRequestSerial, token: String) {
+        let opening = {
+            let mut openings = self.openings.borrow_mut();
+            let Some(at) = openings.iter().position(|(asked, _)| *asked == serial) else { return };
+            openings.remove(at).1
+        };
+        self.spawn_opening(opening, Some(token));
+    }
+
+    fn spawn_opening(&self, opening: Opening, token: Option<String>) {
+        match opening {
+            Opening::Url(url) => {
+                self.runtime.spawn(async move {
+                    if let Err(error) = opener::open_uri(&url, token.as_deref()).await {
+                        tracing::warn!("could not open {url}: {error}");
+                    }
+                });
+            }
+            Opening::Folder(path) => {
+                self.runtime.spawn(async move {
+                    if let Err(error) = opener::open_folder(&path, token.as_deref()).await {
+                        tracing::warn!("could not open {path}: {error}");
+                    }
+                });
+            }
+            Opening::Items(paths) => {
+                let Some(bus) = self.bus() else { return };
+                self.runtime.spawn(async move {
+                    if let Err(error) = opener::show_items(&bus, &paths, token.as_deref()).await {
+                        tracing::warn!("could not show {paths:?}: {error}");
+                    }
+                });
+            }
+        }
+    }
+
     /// A click on a notification: its page opens, its file is shown, or the window opens where
     /// the notice is dealt with.
     fn notice_click(&self, click: NoticeClick) {
@@ -352,28 +414,9 @@ impl Program {
                     Some(daemon) => daemon.call(call),
                     None => self.waiting.borrow_mut().push(call),
                 },
-                Command::OpenUrl(url) => {
-                    self.runtime.spawn(async move {
-                        if let Err(error) = opener::open_uri(&url, None).await {
-                            tracing::warn!("could not open {url}: {error}");
-                        }
-                    });
-                }
-                Command::OpenFolder(path) => {
-                    self.runtime.spawn(async move {
-                        if let Err(error) = opener::open_folder(&path, None).await {
-                            tracing::warn!("could not open {path}: {error}");
-                        }
-                    });
-                }
-                Command::ShowItems(paths) => {
-                    let Some(bus) = self.bus() else { continue };
-                    self.runtime.spawn(async move {
-                        if let Err(error) = opener::show_items(&bus, &paths, None).await {
-                            tracing::warn!("could not show {paths:?}: {error}");
-                        }
-                    });
-                }
+                Command::OpenUrl(url) => self.open(Opening::Url(url)),
+                Command::OpenFolder(path) => self.open(Opening::Folder(path)),
+                Command::ShowItems(paths) => self.open(Opening::Items(paths)),
                 Command::Copy(text) => self.window.invoke_copy(text.into()),
                 Command::ChooseFolder(title) => {
                     let start = self.app.borrow().home.clone();
@@ -499,6 +542,14 @@ pub fn run(background: bool) -> Result<(), Box<dyn std::error::Error>> {
     slint::set_xdg_app_id("org.konedrive.KOneDriveSlint")?;
     let icons = Rc::new(IconCache::default());
     window.global::<Icons>().on_get(move |name, _size, _dark| icons.get(&name));
+    // The compositor's answer to an activation token asked for an opening (`Program::open`).
+    slint::winit_030::WinitWindowAccessor::on_winit_window_event(window.window(), |_, event| {
+        if let slint::winit_030::winit::event::WindowEvent::ActivationTokenDone { serial, token } = event {
+            let (serial, token) = (*serial, token.clone().into_raw());
+            with_program(|program| program.token_came(serial, token));
+        }
+        slint::winit_030::EventResult::Propagate
+    });
     callbacks::connect(&window, Rc::new(ToProgram));
     let shown = Shown::new(&window);
     let clock = Timer::default();
@@ -546,6 +597,7 @@ pub fn run(background: bool) -> Result<(), Box<dyn std::error::Error>> {
         places: RefCell::new(PlacesEntries::user()),
         self_restart: RefCell::new(SelfRestart::new(program_path)),
         restart: Cell::new(None),
+        openings: RefCell::default(),
         _clock: clock,
     });
     PROGRAM.with(|slot| *slot.borrow_mut() = Some(program.clone()));

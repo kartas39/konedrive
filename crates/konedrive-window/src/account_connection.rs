@@ -54,8 +54,8 @@ pub enum AccountCall {
     /// `SetMode`, as the switch numbered `call`.
     SetMode { mode: String, force: bool, call: u64 },
     Register(String),
-    /// `Unregister`; then, with `register`, `Register` of that folder.
-    Unregister { register: Option<String> },
+    /// `Unregister`; then `Register` of `register`, the folder in its place.
+    Unregister { register: String },
     Refresh,
     Skipped,
     Pause(u32),
@@ -106,8 +106,8 @@ pub enum AccountEvent {
     ModeSet { call: u64, mode: String, answer: Result<String, CallError> },
     /// A call of the folder answered whose answer only says whether it failed.
     SyncCallDone(Result<(), String>),
-    /// `Unregister` answered; with `register`, the folder to register next.
-    Unregistered { register: Option<String>, answer: Result<(), String> },
+    /// `Unregister` answered; `register` is the folder to register next.
+    Unregistered { register: String, answer: Result<(), String> },
     Skipped(Result<Vec<NotInFolder>, String>),
     UnsentCount(UnsentPurpose, u64),
     Recent(Result<Vec<Event>, String>),

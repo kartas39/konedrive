@@ -106,8 +106,29 @@ fn a_folder_that_stopped_is_forgotten_before_the_new_one() {
     app.list.record_mut(FIRST).unwrap().folder.overall_reason = "stopped".into();
     app.action(Action::ChooseFolder, Instant::now());
     let commands = app.message(Message::FolderPicked(Some("/nonexistent/new".into())), Instant::now());
-    assert!(calls(&commands).contains(&AccountCall::Unregister { register: Some("/nonexistent/new".into()) }));
+    assert!(calls(&commands).contains(&AccountCall::Unregister { register: "/nonexistent/new".into() }));
     assert!(!calls(&commands).iter().any(|call| matches!(call, AccountCall::Register(_))));
+}
+
+/// Use Another Folder: the folder stays until the next one is picked; the dialog closed
+/// changes nothing, and neither the folder left nor one inside it can be the next.
+#[test]
+fn another_folder_takes_the_place_of_the_one_left_only_once_picked() {
+    let mut app = app(&[FIRST]);
+    let own = app.list.record(FIRST).unwrap().folder.path.clone();
+    app.action(Action::OpenDialog("anotherFolder".into()), Instant::now());
+    let commands = app.action(Action::AcceptDialog, Instant::now());
+    assert_eq!(commands, vec![Command::ChooseFolder(FOLDER_DIALOG_TITLE.into())]);
+    assert!(app.message(Message::FolderPicked(None), Instant::now()).is_empty());
+
+    app.action(Action::OpenDialog("anotherFolder".into()), Instant::now());
+    app.action(Action::AcceptDialog, Instant::now());
+    let inside = format!("{own}/a");
+    let commands = app.message(Message::FolderPicked(Some(inside.clone())), Instant::now());
+    let refusal = format!("{} is inside this OneDrive's folder. Choose a folder outside it.", inside.replace("/home/u", "~"));
+    assert_eq!(commands, vec![Command::ChooseFolder(refusal)]);
+    let commands = app.message(Message::FolderPicked(Some("/nonexistent/new".into())), Instant::now());
+    assert_eq!(calls(&commands), vec![AccountCall::Unregister { register: "/nonexistent/new".into() }]);
 }
 
 /// Choose Folder pressed again while the dialog is open, by then for another account: the one

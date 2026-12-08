@@ -469,10 +469,7 @@ impl AccountRecord {
                     self.sync_error = error;
                     Effects::none()
                 }
-                Ok(()) => match register {
-                    Some(folder) => self.register(folder),
-                    None => Effects::none(),
-                },
+                Ok(()) => self.register(register),
             },
             AccountEvent::Skipped(answer) => {
                 match answer {
@@ -777,9 +774,9 @@ impl AccountRecord {
         self.sync_call(AccountCall::Register(folder))
     }
 
-    /// Forgets the folder; then registers `register`, when given.
-    pub fn forget(&mut self, register: Option<String>) -> Effects {
-        self.sync_call(AccountCall::Unregister { register })
+    /// Forgets the folder, then registers `folder` in its place.
+    pub fn move_to(&mut self, folder: String) -> Effects {
+        self.sync_call(AccountCall::Unregister { register: folder })
     }
 
     /// Reads how many changes are not uploaded, for `purpose`; 0 until it answers.

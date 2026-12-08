@@ -168,8 +168,9 @@ pub fn dialog_texts(kind: &str, record: Option<&AccountRecord>, journal: &str) -
                 String::new()
             } else {
                 format!(
-                    "KOneDrive stops syncing {} and leaves the files downloaded so far, and your own, there as plain files. Then you \
-                     choose an empty folder: your OneDrive shows up there, and files download again when you open them.",
+                    "You choose an empty folder, and your OneDrive moves there: files download again when you open them. KOneDrive \
+                     stops syncing {} and leaves the files downloaded so far, and your own, there as plain files. Until you choose \
+                     a folder, nothing changes.",
                     record.folder.path
                 )
             };

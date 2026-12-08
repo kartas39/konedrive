@@ -1,6 +1,6 @@
 //! Opening what is outside the window: a web page or a folder in the program the desktop
-//! chooses (the OpenURI portal, else `xdg-open`), and files shown selected in the file manager
-//! (`org.freedesktop.FileManager1`, else their folder opened).
+//! chooses (the OpenURI portal, else `xdg-open`, also when the portal fails), and files shown
+//! selected in the file manager (`org.freedesktop.FileManager1`, else their folder opened).
 
 use std::path::Path;
 
@@ -9,34 +9,56 @@ pub fn file_uri(path: &str) -> Option<String> {
     url::Url::from_file_path(Path::new(path)).ok().map(String::from)
 }
 
-/// Opens `uri` (a web page, or a `file://` one) as the desktop does; `token` lets the program
-/// that opens it take the focus.
+/// Opens the web page `uri` as the desktop does; `token` lets the program that opens it take the
+/// focus.
 pub async fn open_uri(uri: &str, token: Option<&str>) -> Result<(), String> {
     let portal = async {
-        let parsed = ashpd::Uri::parse(uri).map_err(|error| error.to_string())?;
-        let mut request = ashpd::desktop::open_uri::OpenFileRequest::default().ask(false);
-        if let Some(token) = token {
-            request = request.activation_token(ashpd::ActivationToken::from(token.to_owned()));
-        }
-        request.send_uri(&parsed).await.map_err(|error| error.to_string())?;
-        Ok::<(), String>(())
+        let parsed = ashpd::Uri::parse(uri)?;
+        request(token).send_uri(&parsed).await?.response()
     };
-    if portal.await.is_ok() {
+    answered(portal.await, uri, token).await
+}
+
+/// Opens the folder at `path`. The portal opens no `file://` address: a local folder goes to it
+/// as a descriptor.
+pub async fn open_folder(path: &str, token: Option<&str>) -> Result<(), String> {
+    let uri = file_uri(path).ok_or_else(|| format!("not a full path: {path}"))?;
+    let portal = async {
+        let folder = std::fs::File::open(path)?;
+        request(token).send_file(&folder).await?.response()
+    };
+    answered(portal.await, &uri, token).await
+}
+
+/// The portal's request to open, in the program the desktop chooses without asking.
+fn request(token: Option<&str>) -> ashpd::desktop::open_uri::OpenFileRequest {
+    ashpd::desktop::open_uri::OpenFileRequest::default()
+        .ask(false)
+        .activation_token(token.map(|token| ashpd::ActivationToken::from(token.to_owned())))
+}
+
+/// The portal opened it, or the user turned the choice of a program down: nothing more is to be
+/// done. Its other answers, a failure among them, are not that. Pure.
+fn is_settled(answer: &Result<(), ashpd::Error>) -> bool {
+    matches!(answer, Ok(()) | Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)))
+}
+
+/// What the portal answered: it opened, or the user turned the choice of a program down, and
+/// that is the end of it. It failed, or there is no portal: the desktop's own opener opens
+/// `uri`.
+async fn answered(answer: Result<(), ashpd::Error>, uri: &str, token: Option<&str>) -> Result<(), String> {
+    if is_settled(&answer) {
         return Ok(());
     }
-    // No portal: the desktop's own opener.
+    if let Err(error) = answer {
+        tracing::info!("the portal did not open {uri} ({error}): xdg-open opens it");
+    }
     let mut command = tokio::process::Command::new("xdg-open");
     if let Some(token) = token {
         command.env("XDG_ACTIVATION_TOKEN", token);
     }
     let status = command.arg(uri).status().await.map_err(|error| format!("xdg-open: {error}"))?;
     if status.success() { Ok(()) } else { Err(format!("xdg-open {uri}: {status}")) }
-}
-
-/// Opens the folder at `path`.
-pub async fn open_folder(path: &str, token: Option<&str>) -> Result<(), String> {
-    let uri = file_uri(path).ok_or_else(|| format!("not a full path: {path}"))?;
-    open_uri(&uri, token).await
 }
 
 /// Shows `paths` in the file manager, selected; with no file manager that can, the folder of

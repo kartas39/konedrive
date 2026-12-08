@@ -16,6 +16,10 @@ pub enum FolderCheck {
     AnotherAccountsFolder,
     /// It is inside another account's folder.
     InsideAnotherAccountsFolder,
+    /// It is the folder the account has now, which it is to leave.
+    ItsOwnFolder,
+    /// It is inside the folder the account has now.
+    InsideItsOwnFolder,
 }
 
 /// `path` without `.`, `..`, doubled and trailing slashes, as Qt's `QDir::cleanPath` writes it.
@@ -43,16 +47,22 @@ pub fn clean(path: &str) -> String {
     }
 }
 
-/// What `path` is, against the folders other accounts have (`taken`).
-pub fn check(path: &str, taken: &[String]) -> FolderCheck {
+/// What `path` is, against the folder the account leaves for it (`own`) and the folders other
+/// accounts have (`taken`).
+pub fn check(path: &str, own: Option<&str>, taken: &[String]) -> FolderCheck {
     let folder = clean(path);
-    for other in taken {
-        let other = clean(other);
-        if folder == other {
-            return FolderCheck::AnotherAccountsFolder;
+    if let Some(own) = own {
+        match within(&folder, own) {
+            Some(true) => return FolderCheck::ItsOwnFolder,
+            Some(false) => return FolderCheck::InsideItsOwnFolder,
+            None => {}
         }
-        if folder.starts_with(&format!("{}/", other.trim_end_matches('/'))) {
-            return FolderCheck::InsideAnotherAccountsFolder;
+    }
+    for other in taken {
+        match within(&folder, other) {
+            Some(true) => return FolderCheck::AnotherAccountsFolder,
+            Some(false) => return FolderCheck::InsideAnotherAccountsFolder,
+            None => {}
         }
     }
     let path = Path::new(&folder);
@@ -66,6 +76,15 @@ pub fn check(path: &str, taken: &[String]) -> FolderCheck {
     }
 }
 
+/// Whether `folder`, cleaned, is `other` (`Some(true)`) or inside it (`Some(false)`).
+fn within(folder: &str, other: &str) -> Option<bool> {
+    let other = clean(other);
+    if folder == other {
+        return Some(true);
+    }
+    folder.starts_with(&format!("{}/", other.trim_end_matches('/'))).then_some(false)
+}
+
 /// Why `path` cannot be an account's folder; empty for a folder that can.
 pub fn refusal(check: FolderCheck, path: &str, home: &str) -> String {
     let folder = folder_text::text(path, home);
@@ -76,6 +95,8 @@ pub fn refusal(check: FolderCheck, path: &str, home: &str) -> String {
         FolderCheck::InsideAnotherAccountsFolder => {
             format!("{folder} is inside the folder of another OneDrive. Choose a folder outside it.")
         }
+        FolderCheck::ItsOwnFolder => format!("{folder} is already this OneDrive's folder. Choose another empty folder."),
+        FolderCheck::InsideItsOwnFolder => format!("{folder} is inside this OneDrive's folder. Choose a folder outside it."),
     }
 }
 

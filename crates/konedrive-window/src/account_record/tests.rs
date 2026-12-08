@@ -399,10 +399,10 @@ fn ignore_patterns_are_added_once_and_removed() {
 #[test]
 fn forgetting_then_registering_registers_once_forgotten() {
     let mut record = available();
-    assert_eq!(record.forget(Some("/new".into())).calls, vec![AccountCall::Unregister { register: Some("/new".into()) }]);
-    let effects = record.apply(AccountEvent::Unregistered { register: Some("/new".into()), answer: Ok(()) });
+    assert_eq!(record.move_to("/new".into()).calls, vec![AccountCall::Unregister { register: "/new".into() }]);
+    let effects = record.apply(AccountEvent::Unregistered { register: "/new".into(), answer: Ok(()) });
     assert_eq!(effects.calls, vec![AccountCall::Register("/new".into())]);
-    let effects = record.apply(AccountEvent::Unregistered { register: Some("/new".into()), answer: Err("no".into()) });
+    let effects = record.apply(AccountEvent::Unregistered { register: "/new".into(), answer: Err("no".into()) });
     assert!(effects.calls.is_empty());
     assert_eq!(record.sync_error, "no");
 }

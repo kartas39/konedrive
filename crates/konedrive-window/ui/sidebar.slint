@@ -63,8 +63,86 @@ component SidebarEntry inherits Rectangle {
     }
 }
 
-// The OneDrive the pages show, and the style's menu to switch to another or add one more. A
-// warning sign on it means another account needs attention.
+// A line of the switcher's menu, as KDE's menu has it: for an account, a radio button that says
+// whether it is the one shown, the state of its sync, its name and its email; for Add Another
+// OneDrive, its icon under the radio buttons' column.
+component AccountMenuRow inherits Rectangle {
+    in property <bool> radio;
+    in property <bool> checked;
+    in property <string> icon;
+    in property <string> label;
+    in property <string> email;
+    // Under the pointer, or reached with the arrow keys.
+    in property <bool> highlighted;
+    callback activated();
+    callback hovered();
+    height: 32px;
+    border-radius: 4px;
+    background: root.highlighted ? K.hover : transparent;
+    // Add Another OneDrive, which is no radio button, says so where it is made.
+    accessible-role: radio-button;
+    accessible-checkable: root.radio;
+    accessible-checked: root.checked;
+    accessible-label: root.label;
+    accessible-description: root.email;
+    accessible-action-default => {
+        root.activated();
+    }
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 11px;
+        spacing: 8px;
+        // Fluent's radio button, at the menu's size: a ring, filled with the accent and a dot
+        // when checked.
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: self.width / 2;
+                border-width: root.radio && !root.checked ? 1px : 0px;
+                border-color: K.dim-text;
+                background: root.radio && root.checked ? K.highlight : transparent;
+                Rectangle {
+                    width: 6px;
+                    height: 6px;
+                    border-radius: self.width / 2;
+                    background: root.radio && root.checked ? K.highlighted-text : transparent;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            KIcon {
+                name: root.icon;
+            }
+        }
+        Label {
+            horizontal-stretch: 1;
+            text: root.label;
+            overflow: elide;
+        }
+        if root.email != "": DimLabel {
+            max-width: 14 * K.grid;
+            text: root.email;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea {
+        changed has-hover => {
+            if self.has-hover {
+                root.hovered();
+            }
+        }
+        clicked => {
+            root.activated();
+        }
+    }
+}
+
+// The OneDrive the pages show, and a menu to switch to another or add one more. A warning sign
+// on it means another account needs attention.
 component AccountSwitcher inherits Rectangle {
     callback add-requested();
     // An item of the menu is the account at its place in the list: the menu closes when an
@@ -79,7 +157,7 @@ component AccountSwitcher inherits Rectangle {
     accessible-label: Store.window.switcher-label;
     accessible-description: Store.window.others-need-attention ? "Another account needs your attention" : "";
     accessible-action-default => {
-        menu.show({ x: 0, y: 0 });
+        menu.show();
     }
     HorizontalLayout {
         padding: K.large;
@@ -126,30 +204,97 @@ component AccountSwitcher inherits Rectangle {
     }
     area := TouchArea {
         clicked => {
-            menu.show({ x: 0, y: 0 });
+            menu.show();
         }
     }
-    menu := ContextMenuArea {
+    menu := PopupWindow {
         x: K.small;
         y: root.height;
-        width: 0;
-        height: 0;
-        Menu {
-            for account[index] in Store.accounts: MenuItem {
-                title: account.email == "" ? account.label : account.label + "  —  " + account.email;
-                icon: Icons.get(account.icon, 16, K.dark);
-                checkable: true;
-                checked: index == Store.window.current;
-                activated => {
-                    Store.select-account(index);
+        width: min(max(280px, frame.preferred-width), 32 * K.grid);
+        close-policy: close-on-click-outside;
+        frame := Rectangle {
+            background: K.view;
+            border-radius: K.overlay-radius;
+            border-width: 1px;
+            border-color: K.frame;
+            drop-shadow-blur: 16px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: K.shadow;
+            // The keys while the menu is open: the arrows go through its lines, Return and Space
+            // choose, Escape closes; Tab stays in it.
+            keys := FocusScope {
+                // The line reached: an account at its place in the list, or Add Another
+                // OneDrive after them; none at first.
+                property <int> highlighted: -1;
+                property <int> lines: Store.accounts.length + 1;
+                init => {
+                    self.focus();
                 }
-            }
-            if Store.accounts.length > 0: MenuSeparator { }
-            MenuItem {
-                title: "Add Another OneDrive…";
-                icon: Icons.get("person_add", 16, K.dark);
-                activated => {
-                    root.add-requested();
+                key-pressed(event) => {
+                    if event.text == Key.DownArrow {
+                        self.highlighted = Math.mod(self.highlighted + 1, self.lines);
+                        return accept;
+                    }
+                    if event.text == Key.UpArrow {
+                        self.highlighted = self.highlighted <= 0 ? self.lines - 1 : self.highlighted - 1;
+                        return accept;
+                    }
+                    if event.text == Key.Return || event.text == " " {
+                        if self.highlighted >= 0 && self.highlighted < Store.accounts.length {
+                            menu.close();
+                            Store.select-account(self.highlighted);
+                        } else if self.highlighted == Store.accounts.length {
+                            menu.close();
+                            root.add-requested();
+                        }
+                        return accept;
+                    }
+                    if event.text == Key.Escape {
+                        menu.close();
+                        return accept;
+                    }
+                    if event.text == Key.Tab || event.text == Key.Backtab {
+                        return accept;
+                    }
+                    reject
+                }
+                VerticalLayout {
+                    padding: 4px;
+                    for account[index] in Store.accounts: AccountMenuRow {
+                        radio: true;
+                        checked: index == Store.window.current;
+                        icon: account.icon;
+                        label: account.label;
+                        email: account.email;
+                        highlighted: index == keys.highlighted;
+                        hovered => {
+                            keys.highlighted = index;
+                        }
+                        activated => {
+                            menu.close();
+                            Store.select-account(index);
+                        }
+                    }
+                    if Store.accounts.length > 0: Rectangle {
+                        height: 9px;
+                        Rectangle {
+                            height: 1px;
+                            background: K.separator;
+                        }
+                    }
+                    AccountMenuRow {
+                        accessible-role: button;
+                        icon: "person_add";
+                        label: "Add Another OneDrive…";
+                        highlighted: keys.highlighted == Store.accounts.length;
+                        hovered => {
+                            keys.highlighted = Store.accounts.length;
+                        }
+                        activated => {
+                            menu.close();
+                            root.add-requested();
+                        }
+                    }
                 }
             }
         }

@@ -4,7 +4,7 @@
 import { Button, LineEdit, TextEdit } from "std-widgets.slint";
 import { K, Icons } from "theme.slint";
 import { Store } from "store.slint";
-import { Label, DimLabel, SmallLabel } from "controls.slint";
+import { KIcon, Label, DimLabel, SmallLabel } from "controls.slint";
 
 // A content dialog: its title, what it asks, what else it holds (its children), and the
 // button that does it, the accent one, beside Cancel. It keeps the keys while it is open:
@@ -182,7 +182,9 @@ export component ServiceLogDialog inherits PromptDialog {
 }
 
 // The window under the desktop's dialog that picks a folder, which stands over it: a smoke that
-// takes the clicks and the keys until that dialog closes.
+// takes the clicks and the keys until that dialog closes, and a card in its middle that says
+// what the window waits for. That dialog is the desktop's, in a process of its own: the window
+// cannot bring it forward, so the card says where to find it.
 export component FolderDialogSmoke inherits Rectangle {
     background: K.dim-overlay;
     FocusScope {
@@ -195,5 +197,43 @@ export component FolderDialogSmoke inherits Rectangle {
             accept
         }
         TouchArea { }
+        Rectangle {
+            width: min(28 * K.grid, root.width - 2 * K.grid);
+            height: box.preferred-height;
+            background: K.view;
+            border-radius: K.overlay-radius;
+            border-width: 1px;
+            border-color: K.frame;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: K.shadow;
+            box := VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: K.large;
+                    KIcon {
+                        name: "folder_open";
+                        size: K.icon-medium;
+                    }
+                    Text {
+                        text: "Choose a Folder";
+                        color: K.text;
+                        font-size: K.subtitle-font;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+                Label {
+                    text: "The dialog that picks the folder of your OneDrive is open: choose a folder there, or cancel it to leave everything as it is.";
+                    wrap: word-wrap;
+                }
+                DimLabel {
+                    text: "Can't see it? Find it among your windows, with Alt+Tab.";
+                    wrap: word-wrap;
+                }
+            }
+        }
     }
 }

@@ -408,7 +408,7 @@ fn the_drawer_does_not_open_again_by_itself() {
 }
 
 /// While the desktop's dialog that picks a folder stands over the window, the window is under a
-/// smoke that takes the keys: Tab and Space press nothing on the page.
+/// smoke that says so and takes the keys: Tab and Space press nothing on the page.
 #[test]
 fn the_window_under_the_folder_dialog_takes_no_keys() {
     use slint::platform::Key;
@@ -417,6 +417,7 @@ fn the_window_under_the_folder_dialog_takes_no_keys() {
     live.app.borrow_mut().message(crate::app::Message::FolderDialogOpened { over_window: true }, std::time::Instant::now());
     live.show();
     assert_eq!(window.global::<crate::Store>().get_window().dialog, "chooseFolder");
+    assert_eq!(labelled(&window, "Choose a Folder").len(), 1);
     live.commands.borrow_mut().clear();
     for _ in 0..5 {
         press(&window, Key::Tab);
@@ -437,4 +438,33 @@ fn a_taller_window_leaves_room_under_the_page() {
         history_top(&window)
     };
     assert_eq!(history_at(700.0), history_at(2000.0));
+}
+
+/// The switcher's menu, as KDE's: each account a radio button, the one shown checked; a click
+/// or the arrows and Return choose one, or Add Another OneDrive.
+#[test]
+fn the_switcher_lists_the_accounts_as_radio_buttons() {
+    use slint::platform::Key;
+    let (window, recorder) = show(&one_account());
+    let label = slint::Model::row_data(&window.global::<crate::Store>().get_accounts(), 0).unwrap().label.to_string();
+    let open = || {
+        labelled(&window, &window.global::<crate::Store>().get_window().switcher_label).into_iter().next().expect("the switcher").invoke_accessible_default_action();
+    };
+    open();
+    let account = labelled(&window, &label)
+        .into_iter()
+        .find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::RadioButton))
+        .expect("the account as a radio button");
+    assert_eq!(account.accessible_checked(), Some(true));
+    account.invoke_accessible_default_action();
+    assert!(labelled(&window, "Add Another OneDrive…").is_empty(), "the menu closed");
+    open();
+    press(&window, Key::DownArrow);
+    press(&window, Key::DownArrow);
+    press(&window, Key::Return);
+    open();
+    press(&window, Key::UpArrow);
+    press(&window, Key::UpArrow);
+    press(&window, Key::Return);
+    assert_eq!(*recorder.actions.borrow(), [Action::SelectAccount(0), Action::AddOneDrive, Action::SelectAccount(0)]);
 }

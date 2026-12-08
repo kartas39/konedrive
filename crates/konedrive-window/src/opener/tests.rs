@@ -33,3 +33,14 @@ async fn the_file_manager_shows_the_file_with_the_token() {
     show_items(&bus.connect().await, &["/home/u/OneDrive/a b.txt".into()], Some("token-1")).await.unwrap();
     assert_eq!(*SHOWN.lock().unwrap(), [(vec!["file:///home/u/OneDrive/a%20b.txt".to_owned()], "token-1".to_owned())]);
 }
+
+/// The portal's answer ends the opening only when it opened, or when the user turned the choice
+/// of a program down: a failure goes on to xdg-open.
+#[test]
+fn only_an_opening_or_a_choice_turned_down_settles_it() {
+    use ashpd::desktop::ResponseError;
+    assert!(is_settled(&Ok(())));
+    assert!(is_settled(&Err(ashpd::Error::Response(ResponseError::Cancelled))));
+    assert!(!is_settled(&Err(ashpd::Error::Response(ResponseError::Other))));
+    assert!(!is_settled(&Err(ashpd::Error::NoResponse)));
+}
