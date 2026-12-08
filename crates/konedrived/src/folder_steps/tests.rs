@@ -45,9 +45,11 @@ pub(super) fn make_steps(fixture: &ItemFixture) -> Arc<FolderSteps> {
 
 pub(super) fn run(fixture: &ItemFixture, steps: &Arc<FolderSteps>, step: FolderStep) -> StepOutcome {
     if let FolderStep::DownloadContent { item } = &step {
-        // The plan's task says the step runs before it starts it.
-        fixture.running_steps.end(item.local_item_id);
-        assert!(fixture.running_steps.begin(RunningStep { class: StepClass::Download, item: item.local_item_id, other_items: Vec::new(), destination: None, sent: 0, total: 0 }));
+        // The plan downloads a file a pin holds for; its task says the step runs before it starts it.
+        let id = item.local_item_id;
+        fixture.write_rows(move |store| store.item_store().set_item_pin(id, true));
+        fixture.running_steps.end(id);
+        assert!(fixture.running_steps.begin(RunningStep { class: StepClass::Download, item: id, other_items: Vec::new(), destination: None, sent: 0, total: 0 }));
     }
     fixture.runtime().block_on(steps.run(step))
 }

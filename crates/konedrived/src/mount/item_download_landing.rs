@@ -6,7 +6,8 @@
 //! **Answers for:** the order for a landing (`docs/design/mount.md` §3.3, §5.4): the file
 //! is synced, given its name, its directory synced, and then the row says `OnDisk`; and a
 //! landing is conditional (`docs/design/sync.md` §7.1) — it checks the versions it was
-//! downloaded as, and otherwise changes nothing. The marks: the item id, the whole-copy state and the cTag the copy
+//! downloaded as, and the plan's that a pin still holds for the file, and otherwise
+//! changes nothing. The marks: the item id, the whole-copy state and the cTag the copy
 //! was downloaded as (the check at start reads an id-only mark as "holds nothing").
 //!
 //! **Who syncs what:** the downloader syncs the file's data BEFORE the job is queued,
@@ -47,6 +48,7 @@
 // test: a_landing_for_the_plan_asks_every_version_and_one_for_a_read_the_content_alone
 // test: a_landing_for_the_plan_says_its_commit_begins_before_anything_is_recorded_or_linked
 // test: a_landing_for_a_step_a_stop_aborted_records_links_and_writes_nothing
+// test: a_landing_for_the_plan_of_a_file_no_pin_holds_for_any_more_records_links_and_writes_nothing
 // test: the_decision_of_a_landing_has_a_case_for_each_row_it_can_meet
 // test: a_landing_of_content_the_row_says_is_on_disk_already_links_nothing
 // test: a_death_after_the_record_or_after_the_link_is_settled_by_the_check_at_start
@@ -103,8 +105,9 @@ pub(crate) enum ItemLandingOutcome {
     Failed { errno: i32 },
     /// The plan's step this landing commits as runs no more: a stop of the sync aborted
     /// it before the landing began, or the plan gave it up when no pin held for the file
-    /// any more. Nothing was recorded, linked or written; after a stop the next run of the
-    /// sync plans the download again.
+    /// any more; or no pin holds for the file now, whatever became of the step. Nothing
+    /// was recorded, linked or written; after a stop the next run of the sync plans the
+    /// download again.
     StepStopped,
 }
 
@@ -188,13 +191,15 @@ impl ItemDownloadLanding {
     /// of `condition`. For the plan's download (`VersionsUnchanged`), first of all: its
     /// commit begins (`RunningSteps::begin_commit` of the step's item) — a stop of the
     /// sync, or a pin taken off, aborts the step's task no more, and the plan's loop
-    /// settles what this landing answers; told that the step runs no more (either aborted
-    /// it before this job),
-    /// nothing is recorded, linked or written: `StepStopped`. Then: one job of the store
-    /// reads the row and its path now (the item may
-    /// have been renamed during the download, `ItemReader::find_path_with_marks`) and
+    /// settles what this landing answers; told that the step runs no more, as one of them
+    /// took it off before this job, nothing is recorded, linked or written:
+    /// `StepStopped`. Then: one job of the store reads the row and its path now (the item
+    /// may have been renamed during the download, `ItemReader::find_path_with_marks`) and
     /// writes the record (`LinkFile { item, place, content }`), when the row is still the
-    /// one the download was for ([`decide_landing`]); a
+    /// one the download was for ([`decide_landing`]) — for the plan's download, also when
+    /// a pin still holds for the file (`ItemReader::is_pinned`; none does: `StepStopped`,
+    /// nothing recorded or linked: an unpin, or a free-up, whose own job comes after this
+    /// one on the write-operation thread, finds the file not on disk); a
     /// place change is begun; the file's time is set to the content's and it is marked;
     /// it is linked under its name (`PlaceChange::link_file`: the directories above made
     /// and marked, nothing replaced, the directory synced); then the commit `condition`
@@ -235,14 +240,18 @@ impl ItemDownloadLanding {
         let read = self.store.call_blocking(move |store| {
             let row = store.item_store().reader().find_item(item)?;
             let decision = decide_landing(&judged, row.as_ref());
-            let Some((path, marks)) = store.item_store().reader().find_path_with_marks(item)? else { return Ok((LandingDecision::RowsChanged, PathBuf::new(), DirectoryMarks::new(), None)) };
+            // The plan downloads a file for a pin: once none holds for it, its download lands nothing.
+            if matches!((&judged, &decision), (LandingCondition::VersionsUnchanged { .. }, LandingDecision::Link { .. })) && !store.item_store().reader().is_pinned(item)? {
+                return Ok(None);
+            }
+            let Some((path, marks)) = store.item_store().reader().find_path_with_marks(item)? else { return Ok(Some((LandingDecision::RowsChanged, PathBuf::new(), DirectoryMarks::new(), None))) };
             let record = match &decision {
                 LandingDecision::Link { place, downloaded, .. } => Some(store.item_store().record_place_change(&PlaceChangeRecord::LinkFile { item, place: place.clone(), content: downloaded.clone() })?),
                 LandingDecision::AlreadyOnDisk { .. } | LandingDecision::RowsChanged => None,
             };
-            Ok((decision, path, marks, record))
+            Ok(Some((decision, path, marks, record)))
         });
-        let (decision, path, marks, record) = read.map_err(fail)?;
+        let Some((decision, path, marks, record)) = read.map_err(fail)? else { return Err(ItemLandingOutcome::StepStopped) };
         let (place, onedrive_item_id, downloaded, record) = match (decision, record) {
             (LandingDecision::Link { place, onedrive_item_id, downloaded }, Some(record)) => (place, onedrive_item_id, downloaded, record),
             (LandingDecision::AlreadyOnDisk { place }, _) => return Err(ItemLandingOutcome::Landed { place, path }),
@@ -317,6 +326,17 @@ impl ItemDownloadLanding {
         read.await.unwrap_or_else(|error| {
             tracing::warn!("the place of item {item} could not be read: {error}");
             None
+        })
+    }
+
+    /// Whether a pin holds for `item` now (`ItemReader::is_pinned`), on the store's reading
+    /// connection; `true` when the rows cannot be read, which keeps what a pin would keep.
+    /// Called by the downloader, which holds no store, for what a download the plan gave
+    /// up leaves.
+    pub(super) async fn is_pinned(&self, item: LocalItemId) -> bool {
+        self.store.read_items(move |reader| reader.is_pinned(item)).await.unwrap_or_else(|error| {
+            tracing::warn!("whether a pin holds for item {item} could not be read: {error}");
+            true
         })
     }
 

@@ -65,8 +65,12 @@ fn presence_of(fixture: &ItemFixture, row: &Item) -> ContentPresence {
     fixture.find_item(row.local_item_id).expect("the row").content_presence
 }
 
+/// The plan's step of the download of `row`, which a pin holds for: the plan downloads
+/// no other file.
 fn begin_download_step(fixture: &ItemFixture, row: &Item) {
-    assert!(fixture.running_steps.begin(RunningStep { class: StepClass::Download, item: row.local_item_id, other_items: Vec::new(), destination: None, sent: 0, total: 0 }));
+    let item = row.local_item_id;
+    fixture.write_rows(move |store| store.item_store().set_item_pin(item, true));
+    assert!(fixture.running_steps.begin(RunningStep { class: StepClass::Download, item, other_items: Vec::new(), destination: None, sent: 0, total: 0 }));
 }
 
 #[test]
@@ -334,6 +338,26 @@ fn a_landing_for_a_step_a_stop_aborted_records_links_and_writes_nothing() {
     assert_eq!(fixture.read_disk_file("pinned.txt"), None);
     assert_eq!(presence_of(&fixture, &shown), ContentPresence::NotOnDisk);
     assert_eq!(count_records(&fixture), 0);
+}
+
+#[test]
+fn a_landing_for_the_plan_of_a_file_no_pin_holds_for_any_more_records_links_and_writes_nothing() {
+    let fixture = ItemFixture::new();
+    let shown = fixture.show_onedrive_file("pinned.txt", b"pinned");
+    let landing = make_landing(&fixture);
+    begin_download_step(&fixture, &shown);
+    // The pin is taken off; the plan's loop has not given the step up yet.
+    let item = shown.local_item_id;
+    fixture.write_rows(move |store| store.item_store().set_item_pin(item, false));
+
+    let landed = land(&fixture, &landing, b"pinned", &LandingCondition::VersionsUnchanged { item: ItemVersions::of(&shown) });
+
+    assert_eq!(landed, ItemLandingOutcome::StepStopped);
+    assert_eq!(fixture.read_disk_file("pinned.txt"), None);
+    assert_eq!(presence_of(&fixture, &shown), ContentPresence::NotOnDisk);
+    assert_eq!(count_records(&fixture), 0);
+    // A read's landing of the same file asks no pin.
+    assert!(matches!(land(&fixture, &landing, b"pinned", &content_unchanged(&shown)), ItemLandingOutcome::Landed { .. }));
 }
 
 /// The daemon dies after the first half of a landing: the file is named, the record stands,

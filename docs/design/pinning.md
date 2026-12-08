@@ -88,18 +88,29 @@ download that fails is tried again later, as any failed step ([sync.md](sync.md)
 answering another content than the row's asks for a listing, and the next download asks anew.
 
 **A pin taken off gives the download up.** The plan's task starts as many downloads as the pool
-has slots and a few more, which wait at the pool. When a pin is taken off (`Unpin`, `FreeUp`), the
-round the call wakes (`WakeCause::UserAnswered`) first reads which files of the running downloads a
-pin still holds, and gives up the steps of the others
-(`SyncPlanTask::give_up_unpinned_downloads`, `RunningSteps::abort_downloads`), before it makes its
-plan, which plans no download of them; the steps of the last plan not started yet are replaced by
-it. A step given up is aborted as at the plan's stop, and its guard gives the download up
+has slots and a few more, which wait at the pool. Every round that makes a plan first reads which
+files of the running downloads a pin still holds, and gives up the steps of the others
+(`SyncPlanTask::give_up_unpinned_downloads`, `RunningSteps::abort_downloads`), before anything
+else it does and before its plan, which plans no download of them; the steps of the last plan not
+started yet are replaced by it. An unpin, and a free-up, wake such a round at once
+(`WakeCause::UserAnswered`); a read of the store that fails gives up nothing, and the next round
+reads again. A step given up is aborted as at the plan's stop, and its guard gives the download up
 (`ItemDownloader::cancel`, `ItemDownloadStates::abort_if_plan_alone_asked`): one the plan alone
-asked for is aborted, waiting at the pool or under way, and its unfinished file kept as after a
-failure, to be gone on from if the file is pinned again; one a read, an open for writing or
-`Files.Hydrate` asked for too goes on and lands for them, as a read's does. A download whose
-landing has begun to commit is left to land, as at the stop; one the plan alone asked for that
-comes to its landing after its step was given up lands nothing.
+asked for is aborted, waiting at the pool or under way; one a read, an open for writing or
+`Files.Hydrate` asked for too goes on and lands for them, as a read's does.
+
+What a download given up leaves (`ItemDownloader::settle_given_up`): the file it was written into
+is kept, as after a failure, to be gone on from, only while a pin holds for the file — after a
+pause, a stop; after an unpin, a free-up, nothing is kept and its space is given back at once
+(`ItemDownloadStates::forget_item`); a file pinned again is downloaded from its start. Either way
+the file's change is announced, so that a file manager shows it as not being downloaded.
+
+The landing of the plan's download asks a pin too: in its first job of the store, before anything
+is recorded or linked, a file no pin holds for any more lands nothing (`StepStopped`), whatever
+became of the step — and one a program asked for too lands for it by its content alone. The
+free-up's own jobs come after that job on the write-operation thread, so a free-up finds every
+file of the plan's either landed, and frees it, or not landed for good. A landing that read a pin
+before the unpin goes on to its end: its file was whole before the pin came off.
 
 **What holds it back:**
 
@@ -156,7 +167,8 @@ download or a step is busy with, is left; a clean copy is freed.
   downloads of the files no pin holds any more, §3), then frees each path, a directory file by
   file, each in its own job of the write-operation thread, so that a program's write waits for
   one file of a long free-up and not for all of them. A file the plan alone was downloading is
-  not on disk and has nothing to free; the download given up, it stays so. A file named itself
+  not on disk and has nothing to free: it does not land any more, and what its download wrote is
+  given back (§3). A file named itself
   that holds a change not uploaded yet, or is open for writing, refuses the whole call
   `NotUploaded` before anything changes; one inside a directory is left and counted. A pin below
   a freed directory comes off with it: the directory is let go whole. `skipped_pinned` counts

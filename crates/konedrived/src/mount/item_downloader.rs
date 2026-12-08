@@ -81,10 +81,12 @@
 //! step, the landing answers `StepStopped`; a download somebody else asked for too goes on
 //! (the plan's cancel aborts one it alone asked for), and its file is landed for them, as
 //! a read's is: by the content alone. One the plan alone asked for lands nothing, also
-//! where it got to its landing before the plan's cancel came. Where a read started it and
-//! the plan joined, the landing does not commit as the plan's step: the plan's step is
-//! answered that the rows changed, which they did — the row says on disk — and the next
-//! plan has no download to plan.
+//! where it got to its landing before the plan's cancel came, and one whose file no pin
+//! holds for any more lands nothing for the plan. The unfinished file of a download the
+//! plan gave up is kept for a pin alone: an unpin, a free-up, gives its space back. Where
+//! a read started it and the plan joined, the landing does not commit as the plan's step:
+//! the plan's step is answered that the rows changed, which they did — the row says on
+//! disk — and the next plan has no download to plan.
 //!
 //! **What is shown.** A download is shown under its file's path, and announced by its
 //! item and place; the downloader holds no store, so both are the landing's to read
@@ -105,6 +107,7 @@
 // test: a_download_a_read_joined_goes_on_after_the_plans_cancel
 // test: a_download_the_plan_alone_asked_for_lands_nothing_once_its_step_is_taken_off
 // test: a_download_aborted_and_asked_again_is_not_ended_by_the_aborted_tasks_guard
+// test: a_download_the_plan_gave_up_keeps_its_unfinished_file_for_a_pin_alone_and_is_announced
 // test: the_pools_class_is_open_for_every_asker_but_the_plans_pin
 // test: the_landing_asks_every_version_for_the_plans_pin_and_the_content_alone_for_anyone_else
 // test: a_stop_aborts_every_download
@@ -639,13 +642,33 @@ impl ItemDownloader {
     }
 
     /// The plan gives the download of `item`'s `content` up — a pause, a sign-out, a stop
-    /// of the sync, or no pin holds for the file any more: aborted when the plan's pin alone asked for it
-    /// (`ItemDownloadStates::abort_if_plan_alone_asked`); one a read, an open for writing
-    /// or `Files.Hydrate` asked for too goes on. Called when the task that awaits
-    /// `download_and_land` is aborted (`RunningSteps::abort_requests`,
+    /// of the sync, or no pin holds for the file any more: aborted when the plan's pin
+    /// alone asked for it (`ItemDownloadStates::abort_if_plan_alone_asked`), and what it
+    /// leaves settled off the caller ([`settle_given_up`](Self::settle_given_up)); one a
+    /// read, an open for writing or `Files.Hydrate` asked for too goes on. Called when the
+    /// task that awaits `download_and_land` is aborted (`RunningSteps::abort_requests`,
     /// `RunningSteps::abort_downloads`): by a guard that task holds.
-    pub(crate) fn cancel(&self, item: LocalItemId, content: &ContentVersion) {
-        self.download_states.abort_if_plan_alone_asked(&DownloadKey { item, content: content.clone() });
+    pub(crate) fn cancel(self: &Arc<Self>, item: LocalItemId, content: &ContentVersion) {
+        if !self.download_states.abort_if_plan_alone_asked(&DownloadKey { item, content: content.clone() }) {
+            return;
+        }
+        let downloader = Arc::clone(self);
+        self.runtime.spawn(async move { downloader.settle_given_up(item).await });
+    }
+
+    /// What a download the plan gave up leaves: its unfinished file is kept, to be gone on
+    /// from, only while a pin holds for the file (`ItemDownloadLanding::is_pinned`) — after
+    /// a pause, a stop; after an unpin, or a free-up, nothing is kept of the item and its
+    /// space is given back (`ItemDownloadStates::forget_item`). And the file's change is
+    /// announced (`ItemAnnouncement::ContentChanged`): a file manager reads again that
+    /// nothing downloads it.
+    async fn settle_given_up(&self, item: LocalItemId) {
+        if !self.download_landing.is_pinned(item).await {
+            self.download_states.forget_item(item);
+        }
+        if let Some((place, _)) = self.download_landing.find_shown_place(item).await {
+            self.inotify_bridge.announce(vec![ItemAnnouncement::ContentChanged { item, place }]);
+        }
     }
 
     /// Every download is aborted and whoever waits for one answered `EIO`, and none is

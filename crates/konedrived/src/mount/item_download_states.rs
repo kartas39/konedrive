@@ -377,7 +377,8 @@ impl ItemDownloadStates {
 
     /// The plan gives the download of `key` up: aborted when the plan's pin alone asked
     /// for it — nothing else started or joined it, with a waiter or without — its waiters
-    /// answered `EIO` and its unfinished file kept as after a failure, or the key
+    /// answered `EIO` and its unfinished file kept as after a failure (until the
+    /// downloader finds no pin holds for the file, `ItemDownloader::cancel`), or the key
     /// remembered as before where no answer was accepted yet. Whether it was
     /// aborted. A download a read, an open for writing or `Files.Hydrate` asked for too
     /// goes on, whoever still listens.
@@ -611,9 +612,11 @@ impl ItemDownloadStates {
         is_reached
     }
 
-    /// Nothing is kept of `item` any more: its row is gone, or it shows another content.
-    /// Called by the steps towards the folder that remove an item or take OneDrive's
-    /// content: no count of bytes read outlives its item.
+    /// Nothing is kept of `item` any more: its row is gone, or it shows another content, or
+    /// the plan gave its download up and no pin holds for it. Called by the steps towards
+    /// the folder that remove an item or take OneDrive's content, and by the downloader
+    /// after such a give-up (`ItemDownloader::cancel`): no count of bytes read outlives its
+    /// item.
     pub(crate) fn forget_item(&self, item: LocalItemId) {
         // The unfinished files of every content of it, and what was remembered of each; a
         // download of it that runs is left to its landing, which finds the row changed.

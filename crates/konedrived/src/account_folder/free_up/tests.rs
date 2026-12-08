@@ -150,6 +150,14 @@ fn a_free_up_of_a_file_the_pin_alone_was_downloading_leaves_it_not_on_disk() {
         assert_eq!((freed.files, freed.bytes, freed.pinned), (0, 0, 0));
         wait_for_download(&service, &path, false).await;
         assert!(!fixture.running_steps.has_running_step(pinned.local_item_id), "the plan gave its step up");
+        // The file the download was written into is not kept for a pin that is gone: its space is given back.
+        let mount = service.mount().expect("the folder is mounted");
+        let given_back = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while !mount.files_interface().list_unfinished_downloads().await.expect("the unfinished downloads").is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        });
+        given_back.await.expect("the unfinished file of the download given up is given back");
         source.let_go(&onedrive_id);
         // An aborted download is dropped by the runtime in its own time: given that time, nothing of it lands.
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;

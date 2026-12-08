@@ -204,8 +204,12 @@ fn wait_until_it_writes(fixture: &ItemFixture, row: &Item) -> u64 {
     fixture.download_states.find_running_download(&key).expect("the running download").file.metadata().expect("its file").ino()
 }
 
+/// The plan's step of the download of `row`, which a pin holds for: the plan downloads
+/// no other file.
 fn begin_download_step(fixture: &ItemFixture, row: &Item) {
-    assert!(fixture.running_steps.begin(RunningStep { class: StepClass::Download, item: row.local_item_id, other_items: Vec::new(), destination: None, sent: 0, total: 0 }));
+    let item = row.local_item_id;
+    fixture.write_rows(move |store| store.item_store().set_item_pin(item, true));
+    assert!(fixture.running_steps.begin(RunningStep { class: StepClass::Download, item, other_items: Vec::new(), destination: None, sent: 0, total: 0 }));
 }
 
 fn presence_of(fixture: &ItemFixture, row: &Item) -> ContentPresence {
@@ -600,6 +604,44 @@ fn a_download_aborted_and_asked_again_is_not_ended_by_the_aborted_tasks_guard() 
 
     assert_eq!(hear(read), Ok(()));
     assert_eq!(fixture.read_disk_file("pinned.txt").as_deref(), Some(&b"pinned"[..]));
+}
+
+/// The plan gives up a download it alone asked for: the file it was written into is kept,
+/// to be gone on from, while a pin holds for the file (a pause), and given back once none
+/// does (an unpin); either way the file's change is announced, as nothing downloads it.
+#[test]
+fn a_download_the_plan_gave_up_keeps_its_unfinished_file_for_a_pin_alone_and_is_announced() {
+    let fixture = ItemFixture::new();
+    let (paused, unpinned) = (fixture.show_onedrive_file("paused.bin", b"paused"), fixture.show_onedrive_file("unpinned.bin", b"unpinned"));
+    let source = HeldSource::held(&fixture);
+    let downloader = make_downloader(&fixture, &source);
+    let count_announcements = |row: &Item| fixture.inotify_bridge.list_queued().iter().flatten().filter(|announcement| matches!(announcement, ItemAnnouncement::ContentChanged { item, .. } if *item == row.local_item_id)).count();
+    let kept = || fixture.download_states.list_unfinished_files().into_iter().map(|(item, _)| item).collect::<Vec<_>>();
+    let give_up = |row: &Item, is_pin_taken_off: bool| {
+        begin_download_step(&fixture, row);
+        let (plans, file, planned_from) = (Arc::clone(&downloader), to_download(row), ItemVersions::of(row));
+        let step = fixture.runtime().spawn(async move { plans.download_and_land(file, planned_from).await });
+        wait_until_it_writes(&fixture, row);
+        if is_pin_taken_off {
+            let item = row.local_item_id;
+            fixture.write_rows(move |store| store.item_store().set_item_pin(item, false));
+        }
+        let announced_before = count_announcements(row);
+        // The plan's loop takes the step off and aborts its task, whose guard cancels.
+        assert_eq!(fixture.running_steps.abort_requests(), [row.local_item_id]);
+        step.abort();
+        downloader.cancel(row.local_item_id, &to_download(row).content);
+        wait_until("the file's change is announced", || count_announcements(row) == announced_before + 1);
+    };
+
+    give_up(&paused, false);
+    assert_eq!(kept(), [paused.local_item_id], "a pin holds for the file: what was written is kept");
+    give_up(&unpinned, true);
+    assert_eq!(kept(), [paused.local_item_id], "no pin holds for the file: nothing is kept of it");
+
+    source.let_go();
+    assert_eq!(fixture.read_disk_file("unpinned.bin"), None);
+    assert_eq!(presence_of(&fixture, &unpinned), ContentPresence::NotOnDisk);
 }
 
 #[test]
