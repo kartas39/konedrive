@@ -5,6 +5,7 @@ use super::*;
 use crate::account_folder::folder::{Sync, View, Why};
 use crate::account_folder::staged_folder::{end_running_sync, make_kept_parts, make_service, make_service_with_drive, stage_folder, stage_running_sync, the_cause, wait_for_download};
 use crate::sync_tasks::tests::wait_until;
+use crate::mount::DownloadKey;
 use crate::mount::item_fixture::ItemFixture;
 
 /// The scene's end: the view and the folder let go of the mount, which is dropped where a
@@ -133,11 +134,15 @@ fn an_unpin_stops_the_pinned_download_and_a_download_a_program_asked_for_too_goe
             let (mount, path) = (Arc::clone(&mount), asked_path.clone());
             tokio::spawn(async move { mount.files_interface().download(&path).await })
         };
-        wait_for_download(&service, &asked_path, true).await;
+        // It holds its slot of the pool and fetches before anything is pinned.
+        wait_until("the program's download fetches", || fetch_count(&asked) == 1).await;
         assert_eq!(service.pin(&[alone_path.clone(), asked_path.clone()]).await.unwrap(), 2);
         wait_until("both are downloaded for the pin", || [&alone, &asked].iter().all(|row| fixture.running_steps.has_running_step(row.local_item_id))).await;
         // While a program's download runs, no download of the plan takes a slot of the pool.
         wait_for_download(&service, &alone_path, true).await;
+        let asked_key = DownloadKey { item: asked.local_item_id, content: asked.local.as_ref().and_then(|local| local.content.clone()).expect("a file the folder shows") };
+        let download_states = mount.folder_step_parts().download_states;
+        wait_until("the plan's asking joined the program's download", || download_states.count_waiters(&asked_key) == 2).await;
 
         assert_eq!(service.unpin(&[alone_path.clone(), asked_path.clone()]).await.unwrap(), 2);
         wait_until("the plan gave its downloads up", || [&alone, &asked].iter().all(|row| !fixture.running_steps.has_running_step(row.local_item_id))).await;

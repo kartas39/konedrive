@@ -77,7 +77,7 @@ fn the_directories_the_running_steps_send_into_are_listed_once_each() {
 #[tokio::test]
 async fn the_requests_are_aborted_at_a_stop_and_the_steps_towards_the_folder_are_left_running() {
     let running_steps = RunningSteps::new();
-    let classes = [StepClass::Content, StepClass::Metadata, StepClass::Download, StepClass::Row, StepClass::Folder];
+    let classes = [StepClass::Content, StepClass::Metadata, StepClass::Row, StepClass::Download, StepClass::Folder];
     let mut tasks = Vec::new();
     for (number, class) in (1..).zip(classes) {
         assert!(running_steps.begin(step(class, number, &[number + 10])));
@@ -85,19 +85,22 @@ async fn the_requests_are_aborted_at_a_stop_and_the_steps_towards_the_folder_are
         running_steps.keep_abort_handle(item(number), task.abort_handle());
         tasks.push(task);
     }
-    assert_eq!(running_steps.count_steps_to_settle(), 1);
-    assert_eq!(running_steps.abort_requests(), [item(1), item(2), item(3), item(4)], "every step whose request is in flight, but the one towards the folder");
-    let folder_task = tasks.pop().unwrap();
+    let withdrawal = running_steps.watch_withdrawal(item(4)).expect("the download runs");
+    assert_eq!(running_steps.count_steps_to_settle(), 2);
+    assert_eq!(running_steps.abort_requests(), [item(1), item(2), item(3)], "every step whose request is in flight, but the download and the one towards the folder");
+    let left = tasks.split_off(3);
     for (task, class) in tasks.into_iter().zip(classes) {
         assert!(task.await.unwrap_err().is_cancelled(), "{class:?}");
     }
     tokio::task::yield_now().await;
-    assert!(!folder_task.is_finished(), "a step towards the folder is never aborted");
-    assert_eq!(running_steps.list_items(), items(&[5, 15]), "the rows of what was aborted have no running step");
-    assert_eq!(running_steps.count_steps_to_settle(), 1);
+    assert!(left.iter().all(|task| !task.is_finished()), "neither a download nor a step towards the folder is aborted");
+    assert_eq!(*withdrawal.borrow(), Some(WithdrawalCause::SyncStopped), "the download is told to give the plan's asking up");
+    assert_eq!(running_steps.list_items(), items(&[4, 14, 5, 15]), "the rows of what was aborted have no running step");
+    assert_eq!(running_steps.count_steps_to_settle(), 2);
+    running_steps.end(item(4));
     running_steps.end(item(5));
     assert_eq!(running_steps.count_steps_to_settle(), 0);
-    folder_task.abort();
+    left.iter().for_each(|task| task.abort());
     // A handle for a step that runs no more is dropped.
     let late = tokio::spawn(std::future::pending::<()>());
     running_steps.keep_abort_handle(item(1), late.abort_handle());
@@ -139,35 +142,42 @@ async fn a_step_whose_commit_has_begun_is_left_to_a_stop_and_settled() {
 }
 
 /// What the plan's loop gives up when a pin is taken off: the downloads of the items it
-/// names whose landing has not begun to commit, and nothing else.
+/// names, each told once, and nothing else; no task is aborted, and every step runs until
+/// it is settled.
 #[tokio::test]
-async fn the_downloads_of_the_items_named_are_aborted_and_every_other_step_is_left() {
+async fn the_downloads_of_the_items_named_are_withdrawn_once_and_every_other_step_is_left() {
     let running_steps = RunningSteps::new();
     let mut tasks = Vec::new();
-    for (number, class) in (1..).zip([StepClass::Download, StepClass::Download, StepClass::Download, StepClass::Content]) {
+    for (number, class) in (1..).zip([StepClass::Download, StepClass::Download, StepClass::Content]) {
         assert!(running_steps.begin(step(class, number, &[])));
         let task = tokio::spawn(std::future::pending::<()>());
         running_steps.keep_abort_handle(item(number), task.abort_handle());
         tasks.push(task);
     }
-    // The landing of the third download has begun to commit.
-    assert!(running_steps.begin_commit(item(3)));
+    let watched: Vec<_> = [1, 2].into_iter().map(|number| running_steps.watch_withdrawal(item(number)).expect("a download runs")).collect();
 
-    assert_eq!(running_steps.abort_downloads(&items(&[1, 3, 4])), [item(1)], "the second is not named, the third commits, the fourth is no download");
-    assert!(tasks.remove(0).await.unwrap_err().is_cancelled());
+    assert_eq!(running_steps.withdraw_downloads(&items(&[1, 3]), WithdrawalCause::PinTakenOff), [item(1)], "the second is not named, the third is no download");
+    assert_eq!(*watched[0].borrow(), Some(WithdrawalCause::PinTakenOff));
+    assert_eq!(*watched[1].borrow(), None);
     tokio::task::yield_now().await;
-    assert!(tasks.iter().all(|task| !task.is_finished()), "every other step runs on");
-    assert_eq!(running_steps.list_items(), items(&[2, 3, 4]));
-    assert!(running_steps.abort_downloads(&items(&[1])).is_empty(), "a download aborted is aborted once");
+    assert!(tasks.iter().all(|task| !task.is_finished()), "no step's task is aborted");
+    assert_eq!(running_steps.list_items(), items(&[1, 2, 3]), "the step withdrawn runs until it is settled");
+    assert!(running_steps.withdraw_downloads(&items(&[1]), WithdrawalCause::PinTakenOff).is_empty(), "a download is told once");
+    assert!(running_steps.abort_requests().contains(&item(3)));
+    assert_eq!(*watched[0].borrow(), Some(WithdrawalCause::PinTakenOff), "the first cause stands");
+    assert_eq!(*watched[1].borrow(), Some(WithdrawalCause::SyncStopped));
+    assert_eq!(running_steps.watch_withdrawal(item(3)).map(|watched| *watched.borrow()), None, "no step of it runs");
     tasks.iter().for_each(|task| task.abort());
 }
 
 #[test]
-fn a_stop_aborts_a_request_in_flight_of_every_class_but_the_one_towards_the_folder() {
-    for class in [StepClass::Content, StepClass::Metadata, StepClass::Download, StepClass::Row] {
+fn a_stop_aborts_a_request_in_flight_of_every_class_but_the_one_towards_the_folder_and_the_download() {
+    for class in [StepClass::Content, StepClass::Metadata, StepClass::Row] {
         assert!(decide_is_aborted_at_stop(class, StepPhase::RequestInFlight), "{class:?}");
         assert!(!decide_is_aborted_at_stop(class, StepPhase::CommitBegun), "{class:?}");
     }
-    assert!(!decide_is_aborted_at_stop(StepClass::Folder, StepPhase::RequestInFlight));
-    assert!(!decide_is_aborted_at_stop(StepClass::Folder, StepPhase::CommitBegun));
+    for class in [StepClass::Folder, StepClass::Download] {
+        assert!(!decide_is_aborted_at_stop(class, StepPhase::RequestInFlight), "{class:?}");
+        assert!(!decide_is_aborted_at_stop(class, StepPhase::CommitBegun), "{class:?}");
+    }
 }

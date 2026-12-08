@@ -378,9 +378,10 @@ The landing (`item_download_landing.rs`) is one job of the write-operation threa
 and its path, writes the record (`LinkFile`, with the content that was downloaded), begins a place
 change, links the file under the name the row has by then — following a rename made meanwhile —
 with the directories above made and marked, syncs each directory a name was made in, and commits
-conditionally: for a program, the item's local content must still be the one downloaded
-(`commit_landed_content`); for the plan's step, every version it was planned from
-(`commit_download_content`). The record goes in the commit.
+conditionally, by who started the download (`ItemDownloadStates::begin_landing`): for a program,
+the item's local content must still be the one downloaded (`commit_landed_content`); for the
+plan's step, every version it was planned from (`commit_download_content`), and a pin must still
+hold for the file. The record goes in the commit.
 
 | The landing finds | What happens | The waiter hears |
 |---|---|---|
@@ -389,6 +390,7 @@ conditionally: for a program, the item's local content must still be the one dow
 | the row changed, the item gone or not shown any more | nothing linked; or, when the commit finds it, the named file removed again and the record forgotten | `ESTALE` |
 | something at the name though the row says not on disk | nothing replaced | `EEXIST` |
 | the named file cannot be removed again | the record stands; take-down (§8.1) | the errno |
+| no pin for the plan's download ([pinning.md](pinning.md) §3) | nothing linked; the download closed, or, where a program asked too, landed by the content alone | `EIO`, or as that landing |
 
 ### 5.5 Another content
 

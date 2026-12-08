@@ -149,7 +149,8 @@ fn a_free_up_of_a_file_the_pin_alone_was_downloading_leaves_it_not_on_disk() {
         let freed = service.free_up(&[path.clone()]).await.unwrap();
         assert_eq!((freed.files, freed.bytes, freed.pinned), (0, 0, 0));
         wait_for_download(&service, &path, false).await;
-        assert!(!fixture.running_steps.has_running_step(pinned.local_item_id), "the plan gave its step up");
+        // The step given up ends at once, and the plan's loop settles it.
+        wait_until("the plan settled the step it gave up", || !fixture.running_steps.has_running_step(pinned.local_item_id)).await;
         // The file the download was written into is not kept for a pin that is gone: its space is given back.
         let mount = service.mount().expect("the folder is mounted");
         let given_back = tokio::time::timeout(std::time::Duration::from_secs(10), async {

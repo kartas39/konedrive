@@ -77,12 +77,13 @@ impl Requests {
             crate::status::report::Report::nowhere(),
             fixture.folder(),
         ));
-        let landing = Arc::new(ItemDownloadLanding::new(Arc::clone(&fixture.place_changes), fixture.store.clone(), Arc::clone(&fixture.running_steps), Arc::clone(&fixture.mount_take_down)));
+        let landing = Arc::new(ItemDownloadLanding::new(Arc::clone(&fixture.place_changes), fixture.store.clone(), Arc::clone(&fixture.mount_take_down)));
         let downloader = Arc::new(ItemDownloader::new(
             Arc::clone(&fixture.backing_directory),
             Arc::clone(&fixture.download_states),
             Arc::clone(&fixture.directories_with_downloads),
             landing,
+            Arc::clone(&fixture.running_steps),
             Arc::clone(&fixture.inotify_bridge),
             Arc::clone(&fixture.write_operation_thread),
             source,

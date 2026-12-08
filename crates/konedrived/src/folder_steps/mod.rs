@@ -89,6 +89,7 @@
 // test: the_obstacle_of_a_step_is_decided_from_the_row_and_its_writers
 // test: a_file_the_row_says_is_not_on_disk_leaves_what_no_row_says_at_its_path
 // test: a_pinned_files_content_is_downloaded_as_the_plans_step
+// test: the_unfinished_file_of_a_download_the_plan_withdrew_is_let_go_once_no_pin_holds_for_the_file
 // test: a_death_after_the_record_and_before_the_disk_changes_nothing
 // test: the_sync_marks_are_announced_for_each_item_the_folder_shows_at_its_place_now
 //!
@@ -104,7 +105,7 @@
 //! between a step's disk and its commit, and what a death leaves there, is between the
 //! two.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -190,21 +191,6 @@ struct DiskChange {
 /// The commit of a step, as one job of the store: given the record of the step's change,
 /// when it wrote one.
 type StepCommit = Box<dyn FnOnce(&mut TreeStore, Option<PlaceChangeRecordId>) -> Result<StepCommitOutcome, TreeError> + Send>;
-
-/// Cancels the plan's download when the step's future is dropped before its end.
-struct DownloadCancel {
-    downloader: Arc<ItemDownloader>,
-    file: ItemToDownload,
-    is_ended: bool,
-}
-
-impl Drop for DownloadCancel {
-    fn drop(&mut self) {
-        if !self.is_ended {
-            self.downloader.cancel(self.file.item, &self.file.content);
-        }
-    }
-}
 
 /// The runner of the steps towards the folder, for one mount.
 pub(crate) struct FolderSteps {
@@ -396,10 +382,11 @@ impl FolderSteps {
     /// another content than the row's: the settlement asks for a cycle and plans the
     /// step again, and the next download of the content asks OneDrive anew
     /// (`ItemDownloadStates::start_or_join` forgets what the last one was answered).
-    /// When this future is dropped (the step's task aborted), a guard cancels the
-    /// download (`ItemDownloader::cancel`: aborted when the plan alone asked for it). The plan's task runs it as its own class of step
-    /// (`StepClass::Download`), held by the pause and the sign-out, never holding back
-    /// the other steps towards the folder.
+    /// The plan never aborts it: it withdraws it (`RunningSteps::withdraw_downloads`),
+    /// which the download watches, and the step ends as `NotRun(SendingStopped)`
+    /// (`ItemDownloader::download_and_land`). The plan's task runs it as its own class of
+    /// step (`StepClass::Download`), held by the pause and the sign-out, never holding
+    /// back the other steps towards the folder.
     pub(crate) async fn run_download_content(self: &Arc<Self>, item: ItemVersions) -> StepOutcome {
         if self.mount_take_down.is_asked() {
             return StepOutcome::NotRun(StepObstacle::SendingStopped);
@@ -407,10 +394,34 @@ impl FolderSteps {
         // A step for what is no file of OneDrive the folder shows was planned from other rows.
         let (Some(onedrive_item), Some(content)) = (item.onedrive_item.clone(), item.local.as_ref().and_then(|local| local.content.clone())) else { return rows_changed() };
         let file = ItemToDownload { item: item.local_item_id, onedrive_item, content };
-        let mut cancel = DownloadCancel { downloader: Arc::clone(&self.downloader), file: file.clone(), is_ended: false };
-        let end = self.downloader.download_and_land(file, item).await;
-        cancel.is_ended = true;
-        decide_download_outcome(end)
+        decide_download_outcome(self.downloader.download_and_land(file, item).await)
+    }
+
+    /// The unfinished files the plan alone left (`ItemDownloadStates::list_plan_unfinished_items`)
+    /// of files no pin holds for any more (`ItemReader::is_pinned`, one read of the store)
+    /// are let go (`ItemDownloadStates::forget_plan_unfinished_files`): such a file is kept
+    /// to be gone on from while a pin holds for it — after a pause, a stop, a download
+    /// that failed —, and an unpin, a free-up, a move out of a pinned directory, ends
+    /// that. A read that fails lets nothing go: the next round reads again. Called by the
+    /// plan's loop, every round that makes a plan (`StepRunners::forget_unpinned_unfinished_files`).
+    pub(crate) async fn forget_unpinned_unfinished_files(&self) {
+        let items = self.download_states.list_plan_unfinished_items();
+        if items.is_empty() {
+            return;
+        }
+        let read = move |reader: &konedrive_tree::ItemReader<'_>| {
+            let mut unpinned = BTreeSet::new();
+            for item in items {
+                if !reader.is_pinned(item)? {
+                    unpinned.insert(item);
+                }
+            }
+            Ok(unpinned)
+        };
+        match self.store.read_items(read).await {
+            Ok(unpinned) => self.download_states.forget_plan_unfinished_files(&unpinned),
+            Err(error) => tracing::warn!("cannot read which unfinished downloads of {} a pin still holds: {error}", self.folder.display()),
+        }
     }
 
     /// `MoveItem`: the item is moved here to OneDrive's place. `move_on_disk`, then

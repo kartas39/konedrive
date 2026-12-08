@@ -93,28 +93,46 @@ answering another content than the row's asks for a listing, and the next downlo
 
 **A pin taken off gives the download up.** The plan's task starts as many downloads as the pool
 has slots and a few more, which wait at the pool. Every round that makes a plan first reads which
-files of the running downloads a pin still holds, and gives up the steps of the others
-(`SyncPlanTask::give_up_unpinned_downloads`, `RunningSteps::abort_downloads`), before anything
-else it does and before its plan, which plans no download of them; the steps of the last plan not
-started yet are replaced by it. An unpin, and a free-up, wake such a round at once
-(`WakeCause::UserAnswered`); a read of the store that fails gives up nothing, and the next round
-reads again. A step given up is aborted as at the plan's stop, and its guard gives the download up
-(`ItemDownloader::cancel`, `ItemDownloadStates::abort_if_plan_alone_asked`): one the plan alone
-asked for is aborted, waiting at the pool or under way; one a read, an open for writing or
-`Files.Hydrate` asked for too goes on and lands for them, as a read's does.
+files of the running downloads a pin still holds, and withdraws the downloads of the others
+(`SyncPlanTask::give_up_unpinned_downloads`, `RunningSteps::withdraw_downloads` for
+`WithdrawalCause::PinTakenOff`), before anything else it does and before its plan, which plans no
+download of them; the steps of the last plan not started yet are replaced by it. An unpin, and a
+free-up, wake such a round at once (`WakeCause::UserAnswered`); a read of the store that fails
+withdraws nothing, and the next round reads again. The stop of the sync withdraws every download
+the same way (`WithdrawalCause::SyncStopped`, [sync.md](sync.md) §8.5): a download step is
+withdrawn, never aborted.
 
-What a download given up leaves (`ItemDownloader::settle_given_up`): the file it was written into
-is kept, as after a failure, to be gone on from, only while a pin holds for the file — after a
-pause, a stop; after an unpin, a free-up, nothing is kept and its space is given back at once
-(`ItemDownloadStates::forget_item`); a file pinned again is downloaded from its start. Either way
-the file's change is announced, so that a file manager shows it as not being downloaded.
+**One decision gives the plan's asking up.** The plan's step waits for its withdrawal beside its
+download (`ItemDownloader::download_and_land`), and gives up the plan's asking in the download
+states, in one decision under their lock (`ItemDownloadStates::withdraw_plan`): a download the plan
+alone asked for is aborted, waiting at the pool or under way, and its waiters are answered; one a
+read, an open for writing or `Files.Hydrate` asked for too goes on without the plan and lands for
+them by its content alone, as a read's does. A download whose landing has begun is not given up:
+the step waits for the landing and is settled as it landed. A step given up ends at once
+(`StepStopped`, settled as not run) and stays among the running steps until the plan's loop
+settles it.
 
-The landing of the plan's download asks a pin too: in its first job of the store, before anything
-is recorded or linked, a file no pin holds for any more lands nothing (`StepStopped`), whatever
-became of the step — and one a program asked for too lands for it by its content alone. The
-free-up's own jobs come after that job on the write-operation thread, so a free-up finds every
-file of the plan's either landed, and frees it, or not landed for good. A landing that read a pin
-before the unpin goes on to its end: its file was whole before the pin came off.
+**What a download given up leaves.** The file it was written into is kept, as after a failure, to
+be gone on from, after a stop — known as one the plan alone left; after a pin taken off nothing is
+kept and its space is given back at once. Every round that makes a plan also lets go the
+unfinished files the plan alone left of files no pin holds any more
+(`FolderSteps::forget_unpinned_unfinished_files`), so an unpin after a pause keeps nothing either;
+one a program's download left is kept as a read's is. A file pinned again is downloaded from its
+start. Either way the file's change is announced, so that a file manager shows it as not being
+downloaded.
+
+**The landing decides once.** A download lands in one job of the write-operation thread. The job
+first says the landing has begun and takes its condition from who started the download
+(`ItemDownloadStates::begin_landing`): every version the plan planned from where the plan started
+it, the content alone where a program did ([mount.md](mount.md) §5.4). A landing for the plan asks
+a pin too, before anything is recorded or linked. When no pin holds for the file any more, nothing
+lands where the plan alone asked for it: the download is closed in that same job
+(`ItemDownloadStates::close_unless_asked_beyond_plan`), and a program that asks after it starts
+another. Where a program asked too, the file lands for it by its content alone. A landing that read
+a pin before the unpin goes on to its end: its file was whole before the pin came off. A free-up's
+own jobs come after the landing's on the write-operation thread: one that comes before it finds
+the file not landed for good; one that comes while that download finishes finds a file a download
+is busy with and leaves it (§4.1), and the next free-up frees it.
 
 **What holds it back:**
 
@@ -172,7 +190,8 @@ download or a step is busy with, is left; a clean copy is freed.
   file, each in its own job of the write-operation thread, so that a program's write waits for
   one file of a long free-up and not for all of them. A file the plan alone was downloading is
   not on disk and has nothing to free: it does not land any more, and what its download wrote is
-  given back (§3). A file named itself
+  given back (§3); one whose landing had begun as the pin came off lands and is left. A file named
+  itself
   that holds a change not uploaded yet, or is open for writing, refuses the whole call
   `NotUploaded` before anything changes; one inside a directory is left and counted. A pin below
   a freed directory comes off with it: the directory is let go whole. `skipped_pinned` counts
