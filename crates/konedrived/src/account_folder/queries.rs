@@ -90,9 +90,10 @@ impl SyncService {
         page_of(drive.root_item().await, &reg.root.path.display().to_string())
     }
 
-    /// The file's own state, or `not-managed` for anything that is not a
-    /// plain file this daemon actually manages inside the current root —
-    /// including a file outside the root altogether.
+    /// The item's state, as the mount answers `user.konedrive.state` — a
+    /// folder's by what is below it —, or `not-managed` for anything that
+    /// has none: what OneDrive has not yet, and a path outside the root
+    /// altogether.
     ///
     /// # A query never opens the file
     ///
@@ -140,7 +141,7 @@ fn page_of(answer: Result<konedrive_graph::drive::DriveItem, konedrive_graph::dr
     }
 }
 
-/// One file's state read by name, with no open at all.
+/// One item's state read by name, with no open at all.
 /// `xattr::get` is `lgetxattr`: it does not follow a final symlink, and the
 /// path it is given has already been canonicalized.
 fn state_of_path(path: &Path) -> Option<konedrive_fs::placeholder::State> {

@@ -26,6 +26,8 @@ const QStringList Cloud{QStringLiteral(":/konedrive/overlays/online-only.svg")};
 const QStringList Syncing{QStringLiteral(":/konedrive/overlays/syncing.svg")};
 const QStringList CheckOutline{QStringLiteral(":/konedrive/overlays/locally-available.svg")};
 const QStringList CheckFilled{QStringLiteral(":/konedrive/overlays/kept-on-device.svg")};
+const QStringList CheckHalf{QStringLiteral(":/konedrive/overlays/partly-kept.svg")};
+const QStringList CloudHalf{QStringLiteral(":/konedrive/overlays/partly-kept-online-only.svg")};
 const QStringList Error{QStringLiteral(":/konedrive/overlays/upload-blocked.svg")};
 } // namespace
 
@@ -71,6 +73,8 @@ private Q_SLOTS:
         QTest::newRow("online-only") << Cloud.first();
         QTest::newRow("locally-available") << CheckOutline.first();
         QTest::newRow("kept-on-device") << CheckFilled.first();
+        QTest::newRow("partly-kept") << CheckHalf.first();
+        QTest::newRow("partly-kept-online-only") << CloudHalf.first();
         QTest::newRow("syncing") << Syncing.first();
         QTest::newRow("upload-blocked") << Error.first();
     }
@@ -208,10 +212,64 @@ private Q_SLOTS:
         QCOMPARE(overlays(tree.path(QStringLiteral("OneDrive/inside.bin"))), Cloud);
     }
 
-    /// An unpinned folder gets no emblem, and a symbolic link never does --
-    /// it does not borrow the state or the pin of the placeholder it points
-    /// to.
-    void noEmblemOnUnpinnedFolderOrSymlink()
+    void emblemForEachFolderState_data()
+    {
+        QTest::addColumn<QByteArray>("state"); // what the mount answers by what is below the folder
+        QTest::addColumn<QByteArray>("pin"); // empty: none
+        QTest::addColumn<QStringList>("expected");
+        const QByteArray whole("1"), partial("partial");
+        QTest::newRow("a file below is being downloaded: syncing") << QByteArray("hydrating") << QByteArray() << Syncing;
+        QTest::newRow("a file below is being downloaded, pinned: syncing") << QByteArray("hydrating") << whole << Syncing;
+        QTest::newRow("a file below is being downloaded, pinned in part: syncing") << QByteArray("hydrating") << partial << Syncing;
+        QTest::newRow("a file below is not on disk: cloud") << QByteArray("online-only") << QByteArray() << Cloud;
+        QTest::newRow("a file below is not on disk, pinned: syncing (the sweep will fill it)") << QByteArray("online-only") << whole << Syncing;
+        QTest::newRow("a file below is not on disk, pinned in part: half-green cloud") << QByteArray("online-only") << partial << CloudHalf;
+        QTest::newRow("every file below is on disk: outline check") << QByteArray("hydrated") << QByteArray() << CheckOutline;
+        QTest::newRow("every file below is on disk, pinned: filled check") << QByteArray("hydrated") << whole << CheckFilled;
+        QTest::newRow("every file below is on disk, pinned in part: half-filled check") << QByteArray("hydrated") << partial << CheckHalf;
+        QTest::newRow("a pin of a value we do not know: whole") << QByteArray("hydrated") << QByteArray("kept") << CheckFilled;
+        QTest::newRow("no state: none") << QByteArray() << QByteArray() << QStringList();
+        QTest::newRow("no state, pinned: filled check") << QByteArray() << whole << CheckFilled;
+        QTest::newRow("a value we do not know: none") << QByteArray("downloaded") << QByteArray() << QStringList();
+    }
+
+    /// A folder's state and pin say what is below it; no file below is read.
+    void emblemForEachFolderState()
+    {
+        QFETCH(QByteArray, state);
+        QFETCH(QByteArray, pin);
+        QFETCH(QStringList, expected);
+        Tree tree;
+        QVERIFY(tree.root(QStringLiteral("OneDrive")));
+        QVERIFY(tree.dir(QStringLiteral("OneDrive/folder")));
+        const QString folder = tree.path(QStringLiteral("OneDrive/folder"));
+        if (!state.isEmpty()) {
+            QVERIFY(setState(folder, state));
+        }
+        if (!pin.isEmpty()) {
+            QVERIFY(testsupport::pin(folder, pin));
+        }
+        QCOMPARE(overlays(folder), expected);
+    }
+
+    /// A folder with something below it waiting to be uploaded shows it, as
+    /// a file does: the upload state wins over the state below it.
+    void folderWithUploadBelowShowsIt()
+    {
+        Tree tree;
+        QVERIFY(tree.root(QStringLiteral("OneDrive")));
+        QVERIFY(tree.dir(QStringLiteral("OneDrive/folder")));
+        const QString folder = tree.path(QStringLiteral("OneDrive/folder"));
+        QVERIFY(setState(folder, "online-only"));
+        QVERIFY(setUploadState(folder, "pending"));
+        QCOMPARE(overlays(folder), Syncing);
+        QVERIFY(setUploadState(folder, "blocked"));
+        QCOMPARE(overlays(folder), Error);
+    }
+
+    /// A symbolic link never gets an emblem -- it does not borrow the state
+    /// or the pin of the placeholder or the folder it points to.
+    void noEmblemOnSymlink()
     {
         Tree tree;
         QVERIFY(tree.root(QStringLiteral("OneDrive")));
@@ -219,8 +277,10 @@ private Q_SLOTS:
         QVERIFY(setState(tree.path(QStringLiteral("OneDrive/folder")), "online-only"));
         QVERIFY(tree.file(QStringLiteral("OneDrive/doc.bin"), "online-only"));
         QVERIFY(tree.symlink(QStringLiteral("OneDrive/doc.bin"), QStringLiteral("OneDrive/link.bin")));
-        QCOMPARE(overlays(tree.path(QStringLiteral("OneDrive/folder"))), QStringList());
+        QVERIFY(tree.symlink(QStringLiteral("OneDrive/folder"), QStringLiteral("OneDrive/link")));
         QCOMPARE(overlays(tree.path(QStringLiteral("OneDrive/link.bin"))), QStringList());
+        QCOMPARE(overlays(tree.path(QStringLiteral("OneDrive/link"))), QStringList());
+        QCOMPARE(overlays(tree.path(QStringLiteral("OneDrive/folder"))), Cloud);
         QCOMPARE(overlays(tree.path(QStringLiteral("OneDrive/doc.bin"))), Cloud);
     }
 

@@ -87,10 +87,11 @@ inline bool markRoot(const QString &dir)
 }
 
 /// "Always keep on this device": `user.konedrive.pin` as the mount answers it
-/// on a file or a folder a pin holds for.
-inline bool pin(const QString &path)
+/// on a file or a folder a pin holds for; `partial` on a folder with an
+/// exception from the pin below it.
+inline bool pin(const QString &path, const QByteArray &value = QByteArrayLiteral("1"))
 {
-    return setAttribute(path, "user.konedrive.pin", QByteArrayLiteral("1"));
+    return setAttribute(path, "user.konedrive.pin", value);
 }
 
 inline bool unpin(const QString &path)

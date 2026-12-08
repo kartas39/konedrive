@@ -123,6 +123,19 @@ impl TaskFixture {
     }
 }
 
+/// A folder's mark says "blocked" by the items below it that show it: an item left here
+/// shows no mark, so a refusal it still holds puts none on the folders above it.
+#[test]
+fn the_folders_above_a_blocked_item_with_a_mark_are_blocked_and_none_above_one_left_here() {
+    let fixture = ItemFixture::new();
+    let docs = fixture.make_own_directory("docs").local_item_id;
+    let blocked = fixture.make_own_file("docs/a.txt", b"a").local_item_id;
+    let other = fixture.make_own_directory("other").local_item_id;
+    let left_here = fixture.make_own_file("other/notes.tmp", b"ignored by *.tmp").local_item_id;
+    let found = fixture.runtime().block_on(find_directories_above_blocked(&fixture.store, vec![blocked, left_here])).expect("the rows are read");
+    assert!(found.contains(&docs) && !found.contains(&other), "{found:?}");
+}
+
 #[test]
 fn the_progress_tick_comes_a_second_on_while_a_step_sends_content_and_at_no_other_time() {
     let step = |class| TaskFixture::running_step(LocalItemId::new(5), class, 0, 0);

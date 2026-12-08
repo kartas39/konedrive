@@ -46,7 +46,7 @@ class OverlayEngine : public QObject
 public:
     static constexpr int DefaultDirectoryLimit = 256;
 
-    explicit OverlayEngine(QObject *parent = nullptr, int directoryLimit = DefaultDirectoryLimit, RootMarkReader hasMark = hasRootMark, PinMarkReader hasPin = hasPinMark);
+    explicit OverlayEngine(QObject *parent = nullptr, int directoryLimit = DefaultDirectoryLimit, RootMarkReader hasMark = hasRootMark, PinReader readPin = konedrive::readPin);
     ~OverlayEngine() override;
 
     /// The overlay icon names for `url`. Called on Dolphin's UI thread for
@@ -90,7 +90,7 @@ private:
 
     const int m_directoryLimit;
     const RootMarkReader m_hasMark;
-    const PinMarkReader m_hasPin;
+    const PinReader m_readPin;
     int m_inotify = -1;
     bool m_inotifyUnavailable = false;
     bool m_warnedOutOfWatches = false;

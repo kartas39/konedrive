@@ -376,6 +376,8 @@ A file that is not on disk:
   item and the content. `[tests]`
 - `item_download_landing.rs` — the landing: the last step of every download, the file given
   its name and then the row saying on disk. `[tests]`
+- `directories_with_downloads.rs` — `DirectoriesWithDownloads`: which directories have a file
+  being downloaded below them, for a folder's state. `[tests]`
 - `item_free_up.rs` — free up space: the row first, then the downloaded copy goes. `[tests]`
 
 Who else asks, and the mount's end:
@@ -772,6 +774,9 @@ The rows:
   its presence on disk with a change, the content before a write. `[tests]`
 - `item_store/content_presence.rs` — whether a file's whole content is on disk, as its row
   says it. `[tests]`
+- `item_store/counts_below.rs` — how many files, online-only files and unsent items each
+  directory has below it, kept by triggers, and who is told when a count turns to or from 0.
+  `[tests]`
 - `item_store/local_and_synced_version.rs` — an item of OneDrive the folder ceases to show
   without it being removed here. `[tests]`
 - `item_store/onedrive_versions.rs` — what a listing says of an item, written into its row:
@@ -1094,6 +1099,10 @@ parts that speak to the desktop are each tested against a fake of the service on
 - `online-only.svg` — a blue cloud for a file available from OneDrive.
 - `locally-available.svg` — a green check in an outlined circle for a downloaded file.
 - `kept-on-device.svg` — a white check in a solid green circle for a pinned file or folder.
+- `partly-kept.svg` — a check in a circle filled green on its left half, for a folder pinned with
+  an exception below it, all on disk.
+- `partly-kept-online-only.svg` — a blue cloud filled green on its left half, for a folder pinned
+  with an exception below it, not all on disk.
 - `syncing.svg` — white circular arrows in a solid blue circle for an item waiting to sync or transferring.
 - `upload-blocked.svg` — a white × in a solid red circle for an item whose upload is blocked.
 

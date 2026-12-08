@@ -61,21 +61,15 @@ pub(crate) const HAS_THUMBNAIL_TYPE: &str = concat!(
     " OR onedrive_mime LIKE 'application/vnd.oasis.opendocument.%' OR onedrive_mime LIKE 'application/vnd.openxmlformats-officedocument.%')"
 );
 
-/// The column of `thumbnail_marks` that version 31 added, as the schema of a new store has
-/// it and as the step from version 30 adds it (`schema::old_store`): one text, so that a
-/// store brought from 30 and a store made at 31 have the same column. A mark of version 30
-/// is taken for one of a thumbnail written: the filler's next look into the cache tells.
-pub(crate) const IS_WRITTEN_COLUMN: &str = "is_written INTEGER NOT NULL DEFAULT 1";
-
 /// The table: one mark per item, by its local item id — the six columns of the content
 /// the thumbnail was made for, the path it was made at, kept as a name of `items` is, and
 /// whether a thumbnail was written; and the trigger that takes the mark with the item's row.
 pub(crate) fn schema() -> String {
-    format!(
+    String::from(
         "CREATE TABLE thumbnail_marks (
              marked_item_id INTEGER PRIMARY KEY,
              marked_size INTEGER NOT NULL, marked_mtime INTEGER, marked_mtime_nsec INTEGER, marked_hash TEXT, marked_ctag TEXT, marked_change_count INTEGER,
-             marked_path NOT NULL, {IS_WRITTEN_COLUMN});
+             marked_path NOT NULL, is_written INTEGER NOT NULL DEFAULT 1);
          CREATE TRIGGER thumbnail_marks_item_gone AFTER DELETE ON items
              BEGIN DELETE FROM thumbnail_marks WHERE marked_item_id = OLD.local_item_id; END;"
     )

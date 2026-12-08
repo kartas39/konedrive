@@ -6,6 +6,7 @@ use std::path::Path;
 
 use super::listed_drive::{listed_directory, listed_file, listed_root, reference, write_listing_of_changes};
 use super::row_rules::find_broken_rule;
+use crate::item_store::counts_below::counted_anew;
 use crate::model::{ContentVersion, Item, LocalItemId};
 use crate::sync_plan::ItemVersions;
 use crate::{ListingLink, StepCommitOutcome, TreeStore};
@@ -62,7 +63,33 @@ pub(crate) fn listed_content(hash: &str) -> ContentVersion {
     ContentVersion::Hashed { size: 3, mtime: 1000, mtime_nsec: 0, hash: Some(hash.to_owned()), ctag: Some(format!("c-{hash}")) }
 }
 
-/// The rows keep their rules, with no listing under way.
+/// The rows keep their rules, with no listing under way, and each directory counts what is
+/// below it as the rows say it.
 pub(crate) fn assert_rules_hold(store: &mut TreeStore) {
     assert_eq!(find_broken_rule(&store.item_store().list_items().unwrap(), false), None);
+    assert_counts_below_hold(store);
+}
+
+/// What each row counts below it is what the rows below it count for, counted anew
+/// (`counts_below::counted_anew`).
+pub(crate) fn assert_counts_below_hold(store: &mut TreeStore) {
+    assert_eq!(find_counts_below_not_kept(store), None);
+}
+
+/// The rows whose counts below are not what the rows below them count for, counted anew;
+/// `None` when every row's are.
+pub(crate) fn find_counts_below_not_kept(store: &mut TreeStore) -> Option<String> {
+    let sql = format!(
+        "SELECT counted.id, items.files_below, items.online_only_below, items.unsent_below, counted.files, counted.online_only, counted.unsent
+         FROM ({}) AS counted JOIN items ON items.local_item_id = counted.id
+         WHERE items.files_below != counted.files OR items.online_only_below != counted.online_only OR items.unsent_below != counted.unsent",
+        counted_anew()
+    );
+    let mut statement = store.conn.prepare(&sql).unwrap();
+    let wrong: Vec<(i64, [i64; 3], [i64; 3])> = statement
+        .query_map([], |row| Ok((row.get(0)?, [row.get(1)?, row.get(2)?, row.get(3)?], [row.get(4)?, row.get(5)?, row.get(6)?])))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    (!wrong.is_empty()).then(|| format!("the counts below are not kept (item, files, online-only and unsent kept, the same counted anew): {wrong:?}"))
 }
