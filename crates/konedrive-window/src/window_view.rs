@@ -19,6 +19,10 @@ pub const SETTINGS: &str = "settings";
 pub const OWN_APPLICATION: &str = "ownApplication";
 /// The dialog that changes the app registration of the account shown.
 pub const APP_REGISTRATION: &str = "appRegistration";
+/// The window's own dialog where an account's folder is typed, when the desktop has no dialog
+/// to pick it with; for Use Another Folder, the second.
+pub const TYPED_FOLDER: &str = "typedFolder";
+pub const TYPED_ANOTHER_FOLDER: &str = "typedAnotherFolder";
 
 /// What there is to show: the service, an account chosen, a folder of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,6 +179,12 @@ pub fn dialog_texts(kind: &str, record: Option<&AccountRecord>, journal: &str) -
             "Change App Registration".to_owned(),
             "Sign in again with another app registration, to this same OneDrive: its folder, its files and its changes not yet \
              uploaded stay as they are. Leave the Application (client) ID empty to go back to KOneDrive's own."
+                .to_owned(),
+        ),
+        (TYPED_FOLDER | TYPED_ANOTHER_FOLDER, _) => (
+            crate::app::FOLDER_DIALOG_TITLE.to_owned(),
+            "The desktop has no folder chooser: its FileChooser portal is missing or does not answer. Type the full path of an \
+             empty folder instead."
                 .to_owned(),
         ),
         ("rename", _) => {

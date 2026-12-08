@@ -158,6 +158,38 @@ export component RenameDialog inherits PromptDialog {
     }
 }
 
+// The folder of a OneDrive, typed: the desktop has no dialog to pick it with. A folder refused
+// keeps the dialog open, with why under the field.
+export component TypedFolderDialog inherits PromptDialog {
+    title: Store.window.dialog-title;
+    text: Store.window.dialog-text;
+    accept-text: "Use This Folder";
+    accept-enabled: field.text != "";
+    child-first: true;
+    focus-child => {
+        field.focus();
+    }
+    accepted => {
+        Store.folder-typed(field.text);
+    }
+    field := LineEdit {
+        accessible-label: "Folder";
+        init => {
+            self.focus();
+        }
+        accepted(text) => {
+            if text != "" {
+                Store.folder-typed(text);
+            }
+        }
+    }
+    if Store.status.folder-refusal != "": SmallLabel {
+        text: Store.status.folder-refusal;
+        color: K.negative;
+        wrap: word-wrap;
+    }
+}
+
 // An app registration of the user's own in Microsoft Entra: its Application (client) ID and its
 // Directory (tenant) ID, checked by the daemon's rules as they are typed. For adding a OneDrive
 // with it, or for changing the registration of the OneDrive shown (`change`), which opens with

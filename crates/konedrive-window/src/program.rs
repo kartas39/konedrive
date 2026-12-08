@@ -433,11 +433,13 @@ impl Program {
                     // After the program's own turn, as the picked folder later.
                     deliver(Message::FolderDialogOpened { over_window: parent.is_some() });
                     self.runtime.spawn(async move {
-                        let folder = folder_dialog::choose(&title, &start, parent).await.unwrap_or_else(|error| {
-                            tracing::warn!("could not ask for a folder: {error}");
-                            None
-                        });
-                        deliver(Message::FolderPicked(folder));
+                        match folder_dialog::choose(&title, &start, parent).await {
+                            Ok(folder) => deliver(Message::FolderPicked(folder)),
+                            Err(error) => {
+                                tracing::warn!("could not ask for a folder: {error}");
+                                deliver(Message::NoFolderChooser);
+                            }
+                        }
                     });
                 }
                 Command::Remember(id) => {

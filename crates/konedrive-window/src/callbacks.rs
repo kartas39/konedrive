@@ -61,6 +61,7 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
     store.on_open_folder({ let h = handler.clone(); move || h.act(Action::OpenFolder) });
     store.on_sync_anyway({ let h = handler.clone(); move || h.act(Action::SyncAnyway) });
     store.on_choose_folder({ let h = handler.clone(); move || h.act(Action::ChooseFolder) });
+    store.on_folder_typed({ let h = handler.clone(); move |typed| h.act(Action::FolderTyped(typed.into())) });
     store.on_sign_in_again({ let h = handler.clone(); move || h.act(Action::SignInAgain) });
     store.on_cancel_sign_in({ let h = handler.clone(); move || h.act(Action::CancelSignIn) });
     store.on_copy_sign_in_link({ let h = handler.clone(); move || h.act(Action::CopySignInLink) });

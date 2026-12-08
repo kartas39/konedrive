@@ -1028,7 +1028,8 @@ parts that speak to the desktop are each tested against a fake of the service on
   `[tests]`
 - `folder_choice.rs` — whether a folder picked can be an account's folder, and why not. `[tests]`
 - `folder_dialog.rs` — the dialog that picks the folder: the desktop's own, through the
-  FileChooser portal.
+  FileChooser portal. With no portal, or one that fails or does not answer, the window's own
+  dialog takes the folder typed.
 - `folder_text.rs` — a folder's path as the window writes it, from `~`. `[tests]`
 - `time_text.rs` — a moment as the window writes it: the time of day today, else the date too.
   `[tests]`

@@ -613,3 +613,15 @@ fn the_service_log_takes_the_height_the_window_leaves() {
     let least = foot(320.0);
     assert!(least <= 320.0, "at the least height the buttons end at {least}");
 }
+
+/// With no dialog of the desktop to pick a folder, the window's own takes it typed.
+#[test]
+fn a_folder_is_typed_in_the_windows_own_dialog() {
+    let mut app = one_account();
+    app.action(Action::ChooseFolder, std::time::Instant::now());
+    app.message(crate::app::Message::NoFolderChooser, std::time::Instant::now());
+    let (window, recorder) = show(&app);
+    labelled(&window, "Folder").into_iter().next().expect("the field").set_accessible_value("~/OneDrive");
+    click(&window, "Use This Folder");
+    assert_eq!(*recorder.actions.borrow(), [Action::FolderTyped("~/OneDrive".into())]);
+}
