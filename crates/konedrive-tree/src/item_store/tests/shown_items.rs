@@ -69,7 +69,7 @@ pub(crate) fn assert_rules_hold(store: &mut TreeStore) {
 
 #[test]
 fn folder_badge_counts_follow_moves_and_changes_at_any_depth() {
-    use crate::{ContentPresence, FolderBadgePlanMark, ItemKind, ItemPlace, LocalVersionChange, Reason, Refusal, RefusedVersion};
+    use crate::{ContentPresence, FactStanding, FolderBadgePlanMark, ItemKind, ItemPlace, LocalVersionChange, Reason, Refusal, RefusedVersion};
 
     let mut store = TreeStore::in_memory().unwrap();
     write_listed_root(&mut store);
@@ -121,9 +121,10 @@ fn folder_badge_counts_follow_moves_and_changes_at_any_depth() {
     assert_eq!(counts(&mut store, nested), (0, 0, 0, 0));
     store.set_folder_badge_plan(Default::default()).unwrap();
     let local_row = row(&mut store, local);
-    store.step_memory().remember_refusal(local, local_row.unsent_since, &Refusal {
+    let standing = store.step_memory().remember_refusal(local, local_row.unsent_since, &Refusal {
         reason: Reason::Forbidden, version: RefusedVersion::Shown(local_row.local.unwrap()),
     }).unwrap();
+    assert_eq!(standing, FactStanding::StillSaid);
     assert_eq!(counts(&mut store, nested), (0, 1, 1, 0), "a durable refusal counts without a plan");
     store.step_memory().forget_refusals_for(&Reason::Forbidden).unwrap();
     assert_eq!(counts(&mut store, nested), (0, 1, 0, 0));

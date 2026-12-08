@@ -254,22 +254,31 @@ fn a_changed_content_is_a_touch_of_the_file_by_path() {
     let fixture = ItemFixture::new();
     let docs = fixture.show_onedrive_directory("docs").local_item_id;
     let file = fixture.show_onedrive_file("docs/a.txt", b"hello").local_item_id;
+    let marker = fixture.show_onedrive_file("marker.txt", b"done").local_item_id;
     let (bridge, watched) = start_bridge(&fixture);
     let path = watched.path().join("docs/a.txt");
-    fs::create_dir(watched.path().join("docs")).unwrap();
-    fs::write(&path, b"").unwrap();
-    let long_ago = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
-    fs::File::options().write(true).open(&path).unwrap().set_modified(long_ago).unwrap();
-    bridge.announce(vec![ItemAnnouncement::ContentChanged { item: file, place: place_in(docs, "a.txt") }]);
-    wait_until("the file is touched", || fs::metadata(&path).unwrap().modified().unwrap() > long_ago);
-    // A directory has no content: nothing is touched for one.
     let directory = watched.path().join("docs");
-    fs::File::open(&directory).unwrap().set_modified(long_ago).unwrap();
-    bridge.announce(vec![ItemAnnouncement::ContentChanged { item: docs, place: place_in(LocalItemId::ROOT, "docs") }]);
-    fs::File::options().write(true).open(&path).unwrap().set_modified(long_ago).unwrap();
+    let marker_path = watched.path().join("marker.txt");
+    fs::create_dir(&directory).unwrap();
+    fs::write(&path, b"").unwrap();
+    fs::write(&marker_path, b"").unwrap();
+    let long_ago = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    let reset = |path: &std::path::Path| fs::File::open(path).unwrap().set_modified(long_ago).unwrap();
+    let touched = |path: &std::path::Path| fs::metadata(path).unwrap().modified().unwrap() > long_ago;
+    reset(&path);
+    reset(&directory);
+    reset(&marker_path);
+
     bridge.announce(vec![ItemAnnouncement::ContentChanged { item: file, place: place_in(docs, "a.txt") }]);
-    wait_until("the file is touched again", || fs::metadata(&path).unwrap().modified().unwrap() > long_ago);
-    assert_eq!(fs::metadata(&directory).unwrap().modified().unwrap(), long_ago);
+    wait_until("the file and its containing folder badge are touched", || touched(&path) && touched(&directory));
+
+    // A directory has no content: its own ContentChanged does not touch it. Use a
+    // file outside it to tell when the bridge has passed the directory announcement.
+    reset(&directory);
+    bridge.announce(vec![ItemAnnouncement::ContentChanged { item: docs, place: place_in(LocalItemId::ROOT, "docs") }]);
+    bridge.announce(vec![ItemAnnouncement::ContentChanged { item: marker, place: place_in(LocalItemId::ROOT, "marker.txt") }]);
+    wait_until("the marker is touched", || touched(&marker_path));
+    assert!(!touched(&directory));
     bridge.stop();
 }
 
