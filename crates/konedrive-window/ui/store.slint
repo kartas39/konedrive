@@ -319,6 +319,8 @@ export global Store {
     callback open-folder();
     callback sync-anyway();
     callback choose-folder();
+    // Type the Path Instead, under the desktop's dialog that picks a folder.
+    callback type-folder-instead();
     // The folder typed in the window's own dialog, with no dialog of the desktop to pick it.
     callback folder-typed(string);
     callback sign-in-again();

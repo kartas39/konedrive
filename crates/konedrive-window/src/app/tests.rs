@@ -195,12 +195,18 @@ fn another_folder_takes_the_place_of_the_one_left_only_once_picked() {
     assert_eq!(calls(&commands), vec![AccountCall::Unregister { register: "/nonexistent/new".into() }]);
 }
 
-/// No dialog of the desktop picks a folder: the window's own takes it typed, with the same
-/// refusals, and stays open while one is refused; `~` is the home folder.
+/// No dialog of the desktop picks a folder: the window's own takes it typed, a full path to a
+/// folder that is there, with the same refusals as one picked, and stays open while one is
+/// refused; `~` is the home folder.
 #[test]
 fn with_no_folder_chooser_the_folder_is_typed() {
     let mut app = app(&[FIRST, SECOND]);
-    let taken = app.list.record(SECOND).unwrap().folder.path.replace("/home/u", "~");
+    let home = tempfile::tempdir().unwrap();
+    app.home = home.path().to_str().unwrap().to_owned();
+    for name in ["second", "new", "other"] {
+        std::fs::create_dir(home.path().join(name)).unwrap();
+    }
+    app.list.record_mut(SECOND).unwrap().folder.path = format!("{}/second", app.home);
     let kind = |app: &App| app.dialog.as_ref().map(|dialog| dialog.kind.clone());
     app.action(Action::ChooseFolder, Instant::now());
     assert!(app.message(Message::NoFolderChooser, Instant::now()).is_empty());
@@ -208,20 +214,39 @@ fn with_no_folder_chooser_the_folder_is_typed() {
 
     assert!(app.action(Action::FolderTyped("OneDrive".into()), Instant::now()).is_empty());
     assert_eq!(app.refusal(), "Type the folder's full path, from / or ~.");
-    assert!(app.action(Action::FolderTyped(taken.clone()), Instant::now()).is_empty());
-    assert_eq!(app.refusal(), format!("{taken} is already the folder of another OneDrive. Choose another folder."));
+    assert!(app.action(Action::FolderTyped("~/missing".into()), Instant::now()).is_empty());
+    assert_eq!(app.refusal(), "There is no folder ~/missing. Create it first, or type another.");
+    assert!(app.action(Action::FolderTyped("~/second".into()), Instant::now()).is_empty());
+    assert_eq!(app.refusal(), "~/second is already the folder of another OneDrive. Choose another folder.");
     assert_eq!(kind(&app).as_deref(), Some(TYPED_FOLDER));
-    let commands = app.action(Action::FolderTyped(" ~/nonexistent/new ".into()), Instant::now());
-    assert_eq!(calls(&commands), vec![AccountCall::Register("/home/u/nonexistent/new".into())]);
+    let commands = app.action(Action::FolderTyped(" ~/new ".into()), Instant::now());
+    assert_eq!(calls(&commands), vec![AccountCall::Register(format!("{}/new", app.home))]);
     assert_eq!(kind(&app), None);
     assert_eq!(app.refusal(), "");
 
+    // Use Another Folder: a folder that is not there is refused before the one it has is
+    // forgotten.
     app.action(Action::OpenDialog("anotherFolder".into()), Instant::now());
     app.action(Action::AcceptDialog, Instant::now());
     app.message(Message::NoFolderChooser, Instant::now());
     assert_eq!(kind(&app).as_deref(), Some(TYPED_ANOTHER_FOLDER));
-    let commands = app.action(Action::FolderTyped("/nonexistent/other".into()), Instant::now());
-    assert_eq!(calls(&commands), vec![AccountCall::Unregister { register: "/nonexistent/other".into() }]);
+    assert!(app.action(Action::FolderTyped("/nonexistent/other".into()), Instant::now()).is_empty());
+    let other = format!("{}/other", app.home);
+    let commands = app.action(Action::FolderTyped(other.clone()), Instant::now());
+    assert_eq!(calls(&commands), vec![AccountCall::Unregister { register: other }]);
+}
+
+/// The desktop's dialog asked for never shows: Type the Path Instead, under it, opens the
+/// window's own, and the smoke goes.
+#[test]
+fn the_folder_is_typed_instead_of_a_dialog_that_never_shows() {
+    let mut app = app(&[FIRST]);
+    app.action(Action::ChooseFolder, Instant::now());
+    app.message(Message::FolderDialogOpened { over_window: true }, Instant::now());
+    assert!(app.folder_dialog_over_window());
+    app.action(Action::TypeFolderInstead, Instant::now());
+    assert!(!app.folder_dialog_over_window());
+    assert_eq!(app.dialog.as_ref().map(|dialog| dialog.kind.as_str()), Some(TYPED_FOLDER));
 }
 
 /// Choose Folder pressed again while the dialog is open, by then for another account: the one

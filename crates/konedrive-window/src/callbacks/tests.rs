@@ -625,3 +625,17 @@ fn a_folder_is_typed_in_the_windows_own_dialog() {
     click(&window, "Use This Folder");
     assert_eq!(*recorder.actions.borrow(), [Action::FolderTyped("~/OneDrive".into())]);
 }
+
+/// Under the desktop's dialog that picks a folder, Type the Path Instead is reached with Tab and
+/// pressed with Return.
+#[test]
+fn type_the_path_instead_is_pressed_from_the_keyboard() {
+    use slint::platform::Key;
+    let mut app = one_account();
+    app.action(Action::ChooseFolder, std::time::Instant::now());
+    app.message(crate::app::Message::FolderDialogOpened { over_window: true }, std::time::Instant::now());
+    let (window, recorder) = show(&app);
+    press(&window, Key::Tab);
+    press(&window, Key::Return);
+    assert_eq!(*recorder.actions.borrow(), [Action::TypeFolderInstead]);
+}

@@ -291,7 +291,8 @@ export component ServiceLogDialog inherits PromptDialog {
 // The window under the desktop's dialog that picks a folder, which stands over it: a smoke that
 // takes the clicks and the keys until that dialog closes, and a card in its middle that says
 // what the window waits for. That dialog is the desktop's, in a process of its own: the window
-// cannot bring it forward, so the card says where to find it.
+// cannot bring it forward, so the card says where to find it, and offers to type the folder's
+// path instead, for a dialog that never shows.
 export component FolderDialogSmoke inherits Rectangle {
     background: K.dim-overlay;
     FocusScope {
@@ -300,7 +301,16 @@ export component FolderDialogSmoke inherits Rectangle {
         init => {
             self.focus();
         }
+        // Tab reaches Type the Path Instead, and Return or Space presses it; no other key goes
+        // to the window under the smoke.
         capture-key-pressed(event) => {
+            if event.text == Key.Tab || event.text == Key.Backtab {
+                type-button.focus();
+                return accept;
+            }
+            if type-button.has-focus && (event.text == Key.Return || event.text == " ") {
+                return reject;
+            }
             accept
         }
         TouchArea { }
@@ -337,8 +347,17 @@ export component FolderDialogSmoke inherits Rectangle {
                     wrap: word-wrap;
                 }
                 DimLabel {
-                    text: "Can't see it? Find it among your windows, with Alt+Tab.";
+                    text: "Can't see it? Find it among your windows, with Alt+Tab, or type the folder's path instead.";
                     wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    type-button := Button {
+                        text: "Type the Path Instead";
+                        clicked => {
+                            Store.type-folder-instead();
+                        }
+                    }
                 }
             }
         }

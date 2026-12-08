@@ -17,7 +17,7 @@ use crate::notifier::{Notice, Notifier};
 use crate::transfer_jobs::{Direction, JobCommand, JobIds, TransferJobs};
 use crate::tray_icons::TrayDeed;
 use crate::window_view::{self, Presence, APP_REGISTRATION, ISSUES, OWN_APPLICATION, SIGN_IN, STATUS, TYPED_ANOTHER_FOLDER, TYPED_FOLDER};
-use crate::{folder_choice, issues_view, settings_view, status_view};
+use crate::{folder_choice, folder_text, issues_view, settings_view, status_view};
 
 /// The title of the dialog that picks an account's folder.
 pub const FOLDER_DIALOG_TITLE: &str = "Choose an Empty Folder for OneDrive";
@@ -69,6 +69,8 @@ pub enum Action {
     OpenFolder,
     SyncAnyway,
     ChooseFolder,
+    /// Type the Path Instead, under the desktop's dialog that picks a folder.
+    TypeFolderInstead,
     /// The folder typed in the window's own dialog, with no dialog of the desktop to pick it.
     FolderTyped(String),
     SignInAgain,
@@ -358,11 +360,7 @@ impl App {
                     }
                 }
             }
-            Message::NoFolderChooser => {
-                if let Some(dialog) = self.folder_dialog.take() {
-                    self.type_folder(dialog.account, dialog.replace);
-                }
-            }
+            Message::NoFolderChooser => self.type_folder_instead(),
             Message::ServiceStarted(answer) => {
                 self.service.starting = false;
                 self.service.error = answer.err().unwrap_or_default();
@@ -484,15 +482,22 @@ impl App {
         }
     }
 
-    /// The window's own dialog where the folder of `account` is typed: the desktop has no
-    /// dialog to pick it with.
+    /// The folder the desktop's dialog was asked for, typed in the window's own instead: the
+    /// desktop has no such dialog, or the one asked for never showed.
+    fn type_folder_instead(&mut self) {
+        if let Some(dialog) = self.folder_dialog.take() {
+            self.type_folder(dialog.account, dialog.replace);
+        }
+    }
+
+    /// The window's own dialog where the folder of `account` is typed.
     fn type_folder(&mut self, account: OwnedObjectPath, replace: bool) {
         let kind = if replace { TYPED_ANOTHER_FOLDER } else { TYPED_FOLDER };
         self.dialog = Some(Dialog { kind: kind.to_owned(), account: Some(account) });
     }
 
-    /// A folder typed: as one picked, once it is a full path; `~` is the home folder. The
-    /// dialog stays open while the folder is refused, with why.
+    /// A folder typed: as one picked, once it is a full path to a folder that is there; `~` is
+    /// the home folder. The dialog stays open while the folder is refused, with why.
     fn folder_typed(&mut self, typed: &str, commands: &mut Vec<Command>) {
         let Some(Dialog { kind, account: Some(account) }) = self.dialog.take() else { return };
         let replace = kind == TYPED_ANOTHER_FOLDER;
@@ -501,13 +506,19 @@ impl App {
             Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{}{rest}", self.home),
             _ => typed.to_owned(),
         };
-        let picked = if folder.starts_with('/') {
-            self.folder_picked(&account, replace, folder, commands)
+        // A picked folder is there; a typed one may not be, and the daemon does not make it: Use
+        // Another Folder would forget the folder it has and then be refused the new one.
+        let refused = if !folder.starts_with('/') {
+            Some("Type the folder's full path, from / or ~.".to_owned())
+        } else if !std::path::Path::new(&folder).is_dir() {
+            Some(format!("There is no folder {}. Create it first, or type another.", folder_text::text(&folder, &self.home)))
         } else {
-            self.refusal = Some((account.clone(), "Type the folder's full path, from / or ~.".to_owned()));
-            Err(String::new())
+            None
         };
-        if picked.is_err() {
+        if let Some(refusal) = refused {
+            self.refusal = Some((account.clone(), refusal));
+            self.type_folder(account, replace);
+        } else if self.folder_picked(&account, replace, folder, commands).is_err() {
             self.type_folder(account, replace);
         }
     }
@@ -599,6 +610,7 @@ impl App {
             Action::OpenDialog(kind) => self.open_dialog(kind, &mut commands),
             Action::CloseDialog => self.dialog = None,
             Action::AcceptDialog => self.accept_dialog(&mut commands),
+            Action::TypeFolderInstead => self.type_folder_instead(),
             Action::FolderTyped(typed) => self.folder_typed(&typed, &mut commands),
             Action::SignInWith(typed) => {
                 if self.registration_check(&typed).ready {

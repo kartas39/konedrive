@@ -19,9 +19,10 @@ pub fn parent(window: &slint::Window, runtime: &tokio::runtime::Handle) -> Optio
     runtime.block_on(WindowIdentifier::from_raw_handle(&surface, Some(&display)))
 }
 
-/// How long the portal has to answer that it is there, before it is asked for the dialog: one
-/// that does not by then is taken for none. The dialog itself takes as long as the user does.
-const ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long the portal has to answer that it is there, before it is asked for the dialog: long
+/// enough for its start by D-Bus activation on a slow machine. One that hangs on its start does
+/// not come back, and is taken for none. The dialog itself takes as long as the user does.
+const ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Asks for a folder under `title`, starting in `start`, over `parent` when there is one;
 /// `None` when the dialog was cancelled. `Err` when there is no dialog to ask with: no

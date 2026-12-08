@@ -452,6 +452,11 @@ impl AccountRecord {
                     return effects;
                 }
                 self.sync_available = true;
+                // Once: a new folder read here has loaded them already, and each load counted is
+                // one sent.
+                if effects.calls.contains(&AccountCall::Recent) {
+                    return effects;
+                }
                 Effects { calls: self.load_lists(), open: None }
             }
             AccountEvent::Changed { interface, properties, invalidated } => {

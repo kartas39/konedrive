@@ -94,6 +94,18 @@ fn a_new_folder_read_in_a_failed_round_still_loads_its_activity() {
     assert!(effects.calls.contains(&AccountCall::Recent), "{:?}", effects.calls);
 }
 
+/// A new folder read in a round that succeeds loads the lists once: every load counted is one
+/// sent, so the events that come meanwhile are let go when it is answered.
+#[test]
+fn a_new_folder_read_in_a_round_loads_the_lists_once() {
+    let mut record = available();
+    let loads = record.activity_loads;
+    record.fetch();
+    let effects = record.apply(fetched(2, &[("Path", Value::from("/home/u/Other"))]));
+    assert_eq!(effects.calls, vec![AccountCall::Recent, AccountCall::Conflicts]);
+    assert_eq!(record.activity_loads, loads + 1);
+}
+
 #[test]
 fn an_older_round_gives_its_values_but_does_not_decide() {
     let mut record = record();
