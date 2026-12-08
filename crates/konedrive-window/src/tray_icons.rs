@@ -302,7 +302,9 @@ impl TrayIcons {
                         }
                         None => {
                             let id = data.id.clone();
-                            match ksni::TrayMethods::spawn(Item::new(data, send)).await {
+                            // A tray that comes after the window, as at login, still gets the
+                            // item: it registers once the watcher is there.
+                            match ksni::TrayMethods::assume_sni_available(Item::new(data, send), true).spawn().await {
                                 Ok(handle) => kept.push((id, handle)),
                                 Err(error) => tracing::warn!("could not show the tray icon {id}: {error}"),
                             }

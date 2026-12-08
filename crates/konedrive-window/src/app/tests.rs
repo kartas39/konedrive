@@ -136,6 +136,9 @@ fn a_sign_in_given_up_goes_back_to_status() {
     app.action(Action::CancelAdd, Instant::now());
     app.message(Message::Bus(Event::Daemon(DaemonEvent::SignInCancelled { number: 3, answer: Err("gone".into()) })), Instant::now());
     assert_eq!(app.page, STATUS);
+    // The next question asked on Status stays open: the page was already Status.
+    app.action(Action::AddWithOwnApplication, Instant::now());
+    assert_eq!(app.dialog.as_ref().map(|dialog| dialog.kind.as_str()), Some(OWN_APPLICATION));
 }
 
 #[test]
@@ -152,11 +155,20 @@ fn a_folder_refused_opens_the_dialog_again_and_a_free_one_is_registered() {
     assert_eq!(app.refusal(), "");
 }
 
+/// A folder that stopped is forgotten before the new one, and cannot be the new one itself: its
+/// mount point, empty while it is down, would be forgotten and registered again.
 #[test]
 fn a_folder_that_stopped_is_forgotten_before_the_new_one() {
     let mut app = app(&[FIRST]);
-    app.list.record_mut(FIRST).unwrap().folder.overall_reason = "stopped".into();
+    let stopped = tempfile::tempdir().unwrap();
+    let stopped_path = stopped.path().to_str().unwrap().to_owned();
+    let record = app.list.record_mut(FIRST).unwrap();
+    record.folder.overall_reason = "stopped".into();
+    record.folder.path = stopped_path.clone();
     app.action(Action::ChooseFolder, Instant::now());
+    let commands = app.message(Message::FolderPicked(Some(stopped_path.clone())), Instant::now());
+    let refusal = format!("{stopped_path} is already this OneDrive's folder. Choose another empty folder.");
+    assert_eq!(commands, vec![Command::ChooseFolder(refusal)]);
     let commands = app.message(Message::FolderPicked(Some("/nonexistent/new".into())), Instant::now());
     assert!(calls(&commands).contains(&AccountCall::Unregister { register: "/nonexistent/new".into() }));
     assert!(!calls(&commands).iter().any(|call| matches!(call, AccountCall::Register(_))));

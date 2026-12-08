@@ -34,3 +34,14 @@ fn a_file_that_is_not_there_is_made() {
     assert_eq!(std::fs::read_to_string(dir.path().join("sub/konedriverc")).unwrap(), "[General]\nNotifiedRelease=\\s0.3.0\\s\n");
     assert_eq!(config.get(NOTIFIED_RELEASE).as_deref(), Some(" 0.3.0 "));
 }
+
+#[test]
+fn a_file_that_cannot_be_read_is_not_written_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("konedriverc");
+    let theirs = b"[General]\nShowInPlaces=true\n\n[Other]\nName=\xff\n".to_vec();
+    std::fs::write(&path, &theirs).unwrap();
+    let config = Konedriverc::at(path.clone());
+    assert!(config.set(CURRENT_ACCOUNT, "abc").is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), theirs);
+}

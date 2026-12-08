@@ -82,8 +82,17 @@ impl Konedriverc {
         Self { path }
     }
 
+    /// The file's lines; none when there is no file.
+    fn read_lines(&self) -> std::io::Result<Vec<String>> {
+        match std::fs::read_to_string(&self.path) {
+            Ok(text) => Ok(text.lines().map(str::to_owned).collect()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(error) => Err(error),
+        }
+    }
+
     fn lines(&self) -> Vec<String> {
-        std::fs::read_to_string(&self.path).map(|text| text.lines().map(str::to_owned).collect()).unwrap_or_default()
+        self.read_lines().unwrap_or_default()
     }
 
     /// The value of `key` in `[General]`.
@@ -117,8 +126,9 @@ impl Konedriverc {
     }
 
     /// Writes `key` into `[General]`, the rest of the file as it was.
+    /// A file that is there but cannot be read is not written: what else it holds would be lost.
     pub fn set(&self, key: &str, value: &str) -> std::io::Result<()> {
-        let mut lines = self.lines();
+        let mut lines = self.read_lines()?;
         let entry = format!("{key}={}", escape(value));
         let group = lines.iter().position(|line| line.trim() == GROUP);
         match group {

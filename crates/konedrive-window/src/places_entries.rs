@@ -288,20 +288,37 @@ impl PlacesEntries {
         }
         let (enabled, wanted) = &now;
         // KDE's: only where it exists.
-        if let Ok(text) = std::fs::read_to_string(&self.xbel) {
-            if let Some(new) = xbel(&text, *enabled, wanted.as_deref(), self.icon) {
-                if let Err(error) = replace(&self.xbel, &new) {
-                    tracing::warn!("could not write {}: {error}", self.xbel.display());
-                }
-            }
+        if let Ok(Some(text)) = read(&self.xbel) {
+            write(&self.xbel, xbel(&text, *enabled, wanted.as_deref(), self.icon));
         }
-        let text = std::fs::read_to_string(&self.gtk).unwrap_or_default();
-        if let Some(new) = gtk(&text, *enabled, wanted.as_deref()) {
-            if let Err(error) = replace(&self.gtk, &new) {
-                tracing::warn!("could not write {}: {error}", self.gtk.display());
-            }
+        if let Ok(text) = read(&self.gtk) {
+            write(&self.gtk, gtk(&text.unwrap_or_default(), *enabled, wanted.as_deref()));
         }
+        // Not tried again until the accounts or the setting change, or the next start: this
+        // runs at every change of the window.
         self.last = Some(now);
+    }
+}
+
+/// The file's text; `None` when there is no file. A file that is there but cannot be read is
+/// left alone: written over, the user's own entries in it would be lost.
+fn read(path: &Path) -> Result<Option<String>, ()> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => {
+            tracing::warn!("could not read {}: {error}", path.display());
+            Err(())
+        }
+    }
+}
+
+/// Writes `new` over `path` when there is something to change.
+fn write(path: &Path, new: Option<String>) {
+    if let Some(new) = new {
+        if let Err(error) = replace(path, &new) {
+            tracing::warn!("could not write {}: {error}", path.display());
+        }
     }
 }
 

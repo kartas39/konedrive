@@ -316,8 +316,14 @@ fn a_onedrive_is_added_with_an_app_registration_typed_in_its_dialog() {
     );
     assert_eq!(live.app.borrow().page, "signIn");
 
+    // Given up as the daemon tells it: the sign-in it started, then cancelled.
+    let told = |event: DaemonEvent| {
+        let message = crate::app::Message::Bus(crate::daemon_connection::Event::Daemon(event));
+        live.app.borrow_mut().message(message, std::time::Instant::now());
+    };
+    told(DaemonEvent::SignInStarted { attempt: 1, answer: Ok((3, "https://login".into())) });
     live.act(Action::CancelAdd);
-    live.app.borrow_mut().list.adding = None;
+    told(DaemonEvent::SignInCancelled { number: 3, answer: Err("gone".into()) });
     live.act(Action::AddWithOwnApplication);
     assert_eq!(field(&window, "Application (client) ID").accessible_value().unwrap_or_default(), OWN);
     assert_eq!(field(&window, "Directory (tenant) ID").accessible_value().unwrap_or_default(), "consumers");

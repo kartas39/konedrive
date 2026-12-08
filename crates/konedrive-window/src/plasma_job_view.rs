@@ -73,10 +73,12 @@ impl PlasmaJobView {
                         .and_then(|reply| reply.body().deserialize::<OwnedObjectPath>());
                     views.insert(id, view.ok());
                 }
-                let Some(Some(view)) = views.get(&id).cloned() else { continue };
+                // A job ends here even where it got no view (no Plasma): nothing of it is kept.
+                let ends = matches!(command, JobCommand::Finish { .. } | JobCommand::Kill { .. });
+                let view = if ends { views.remove(&id) } else { views.get(&id).cloned() };
+                let Some(Some(view)) = view else { continue };
                 let answer = match &command {
                     JobCommand::Finish { error, .. } => {
-                        views.remove(&id);
                         let (code, text) = match error {
                             Some(text) => (USER_DEFINED, text.as_str()),
                             None => (0, ""),
@@ -85,7 +87,6 @@ impl PlasmaJobView {
                         connection.call_method(Some(SERVER), &view, Some(VIEW_INTERFACE), "terminate", &(code, text, hints)).await
                     }
                     JobCommand::Kill { .. } => {
-                        views.remove(&id);
                         let hints: HashMap<&str, Value<'_>> = HashMap::new();
                         connection.call_method(Some(SERVER), &view, Some(VIEW_INTERFACE), "terminate", &(KILLED, "", hints)).await
                     }

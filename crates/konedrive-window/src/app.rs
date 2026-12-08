@@ -505,8 +505,10 @@ impl App {
     fn folder_picked(&mut self, account: OwnedObjectPath, replace: bool, folder: String, commands: &mut Vec<Command>) {
         let Some(record) = self.list.record(account.as_str()) else { return };
         let has_folder = !record.folder.path.is_empty();
-        // The folder it leaves is still there, synced, while the next one is picked.
-        let own = (replace && has_folder).then_some(record.folder.path.as_str());
+        // Forgotten once another is picked: a folder that stopped, and the one Use Another Folder
+        // leaves. Neither can be the one picked, which would forget it; Try Again is for that.
+        let forget = has_folder && (replace || record.folder.overall_reason == "stopped");
+        let own = forget.then_some(record.folder.path.as_str());
         let taken: Vec<String> = self
             .list
             .records()
@@ -521,10 +523,8 @@ impl App {
             return;
         }
         self.refusal = None;
-        // Forgotten first: a folder that stopped, and the one Use Another Folder leaves. Any
-        // other that works, registered while the dialog was open, stays: the daemon refuses
-        // another, and the error says so.
-        let forget = has_folder && (replace || record.folder.overall_reason == "stopped");
+        // Forgotten first. Any other folder that works, registered while the dialog was open,
+        // stays: the daemon refuses another, and the error says so.
         self.on_account(&account, commands, |record| if forget { record.move_to(folder) } else { record.register(folder) });
     }
 
@@ -784,6 +784,17 @@ impl App {
         if self.dialog.as_ref().is_some_and(|dialog| dialog.account.is_some() && dialog.account != current) {
             self.dialog = None;
         }
+        // A sign-in given up or ended with nothing added while there is an account: its Status
+        // again. One that failed stays, saying why. Before the page is recorded below, so that
+        // the next change compares with the page shown.
+        if self.loads.as_ref().is_some_and(|before| before.adding)
+            && self.list.adding.is_none()
+            && self.list.add_error.is_empty()
+            && self.page == SIGN_IN
+            && current.is_some()
+        {
+            self.show_page(STATUS);
+        }
         let record = self.list.current();
         let loads = Loads {
             page: self.page,
@@ -806,16 +817,6 @@ impl App {
                     record.close_files();
                 }
             }
-        }
-        // A sign-in given up or ended with nothing added while there is an account: its Status
-        // again. One that failed stays, saying why.
-        if before.is_some_and(|before| before.adding)
-            && !loads.adding
-            && self.list.add_error.is_empty()
-            && self.page == SIGN_IN
-            && current.is_some()
-        {
-            self.show_page(STATUS);
         }
         let page_changed = before.is_none_or(|before| before.page != loads.page);
         if page_changed {

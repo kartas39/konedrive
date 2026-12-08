@@ -77,8 +77,9 @@ async fn a_call_is_answered_or_refused_and_the_change_comes_after() {
 
     assert_eq!(AccountCall::SetLabel(String::new()).run(&connections, &path).await, AccountEvent::AccountCallDone(Err("A name is needed.".into())));
     assert_eq!(AccountCall::SetLabel("Home".into()).run(&connections, &path).await, AccountEvent::AccountCallDone(Ok(())));
+    let mut changed = false;
     for _ in 0..500 {
-        let changed = changes.lock().unwrap().iter().any(|event| {
+        changed = changes.lock().unwrap().iter().any(|event| {
             matches!(event, Event::Account(at, AccountEvent::Changed { interface, properties, .. })
                 if *at == path && interface == konedrive_dbus::ACCOUNT_INTERFACE_NAME
                     && crate::properties::get::<String>(properties, "Label").as_deref() == Some("Home"))
@@ -88,7 +89,7 @@ async fn a_call_is_answered_or_refused_and_the_change_comes_after() {
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert!(changes.lock().unwrap().iter().any(|event| matches!(event, Event::Account(_, AccountEvent::Changed { .. }))), "no change told");
+    assert!(changed, "the new label was not told");
 
     let refused = AccountCall::SetMode { mode: "read-write".into(), force: false, call: 4 }.run(&connections, &path).await;
     assert_eq!(

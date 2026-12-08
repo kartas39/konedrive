@@ -446,8 +446,10 @@ impl AccountRecord {
                     return effects;
                 }
                 if failed {
+                    // What the interfaces read did ask for still goes: an activity reload counted
+                    // and never sent would hold back every later event.
                     self.sync_available = false;
-                    return Effects::none();
+                    return effects;
                 }
                 self.sync_available = true;
                 Effects { calls: self.load_lists(), open: None }

@@ -80,6 +80,20 @@ fn one_interface_failing_leaves_the_folder_unavailable() {
     assert!(effects.calls.is_empty());
 }
 
+/// A new folder read in a round where another interface failed still loads its activity: the
+/// load counted is sent, so the events that come meanwhile are not held back for good.
+#[test]
+fn a_new_folder_read_in_a_failed_round_still_loads_its_activity() {
+    let mut record = available();
+    record.fetch();
+    let AccountEvent::SyncFetched { round, mut interfaces } = fetched(2, &[("Path", Value::from("/home/u/Other"))]) else { unreachable!() };
+    let other = interfaces.iter().position(|(interface, _)| interface != konedrive_dbus::FOLDER_INTERFACE_NAME).unwrap();
+    interfaces[other].1 = None;
+    let effects = record.apply(AccountEvent::SyncFetched { round, interfaces });
+    assert!(!record.sync_available);
+    assert!(effects.calls.contains(&AccountCall::Recent), "{:?}", effects.calls);
+}
+
 #[test]
 fn an_older_round_gives_its_values_but_does_not_decide() {
     let mut record = record();

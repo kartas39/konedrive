@@ -97,3 +97,32 @@ fn the_files_are_written_only_where_and_when_they_must_be() {
     assert!(!places.xbel.exists());
     assert!(!places.gtk.exists());
 }
+
+#[test]
+fn a_bookmarks_file_that_cannot_be_read_is_left_alone() {
+    use zbus::zvariant::{OwnedObjectPath, Value};
+    let dir = tempfile::tempdir().unwrap();
+    let mut places = PlacesEntries::at(dir.path().join("user-places.xbel"), dir.path().join("gtk-3.0/bookmarks"), "folder-cloud");
+    let mut list = AccountList::new(String::new(), "1", "c");
+    list.service_available = true;
+    let path = "/org/konedrive/Accounts/aaaaaaaaaaaa";
+    let paths = vec![OwnedObjectPath::try_from(path).unwrap()];
+    list.apply_daemon(crate::daemon_connection::DaemonEvent::Fetched(Ok(crate::properties::testing::of([("List", Value::from(paths))]))));
+    let record = list.record_mut(path).unwrap();
+    record.account_available = true;
+    record.sync_available = true;
+    record.folder.path = "/home/u/OneDrive".into();
+    // Not text: read as nothing, it would be written over with our entry alone.
+    std::fs::create_dir_all(places.gtk.parent().unwrap()).unwrap();
+    let theirs = b"file:///home/u/Music Musik\nfile:///home/u/\xff\n".to_vec();
+    std::fs::write(&places.gtk, &theirs).unwrap();
+    places.reconcile(&list, true);
+    assert_eq!(std::fs::read(&places.gtk).unwrap(), theirs);
+    // Readable again: the next start adds the entry after the user's own.
+    std::fs::write(&places.gtk, "file:///home/u/Music Musik\n").unwrap();
+    let mut places = PlacesEntries::at(places.xbel.clone(), places.gtk.clone(), "folder-cloud");
+    places.reconcile(&list, true);
+    let text = std::fs::read_to_string(&places.gtk).unwrap();
+    assert!(text.starts_with("file:///home/u/Music Musik\n"), "{text}");
+    assert!(text.contains("file:///home/u/OneDrive"), "{text}");
+}
