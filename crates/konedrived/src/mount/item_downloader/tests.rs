@@ -533,6 +533,31 @@ fn a_download_a_read_joined_goes_on_after_the_plans_cancel() {
     fixture.assert_rows_and_disk_agree();
 }
 
+/// The plan's step is taken off (a stop, a pin taken off) and the download it alone asked
+/// for comes to its landing before the guard of the step's task cancels it: nothing lands,
+/// by the plan's condition or by the content alone.
+#[test]
+fn a_download_the_plan_alone_asked_for_lands_nothing_once_its_step_is_taken_off() {
+    let fixture = ItemFixture::new();
+    let shown = fixture.show_onedrive_file("pinned.txt", b"pinned");
+    let source = HeldSource::held(&fixture);
+    let downloader = make_downloader(&fixture, &source);
+    begin_download_step(&fixture, &shown);
+    let (plans, file) = (Arc::clone(&downloader), to_download(&shown));
+    let planned_from = ItemVersions::of(&shown);
+    let step = fixture.runtime().spawn(async move { plans.download_and_land(file, planned_from).await });
+    wait_until_it_writes(&fixture, &shown);
+
+    assert_eq!(fixture.running_steps.abort_requests(), [shown.local_item_id]);
+    source.let_go();
+
+    assert_eq!(fixture.runtime().block_on(step).expect("the step's task"), Ok(ItemLandingOutcome::StepStopped));
+    assert_eq!(fixture.read_disk_file("pinned.txt"), None);
+    assert_eq!(presence_of(&fixture, &shown), ContentPresence::NotOnDisk);
+    assert!(!fixture.download_states.is_downloading(shown.local_item_id));
+    fixture.assert_rows_and_disk_agree();
+}
+
 #[test]
 fn a_plan_that_joins_a_reads_download_is_answered_that_the_rows_changed() {
     let fixture = ItemFixture::new();

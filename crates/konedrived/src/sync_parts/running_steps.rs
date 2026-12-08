@@ -14,7 +14,8 @@
 //! below it too, a merge of both rows. Each of them has a running step.
 //!
 //! **Answers for:** the plan's `items_with_running_step` (one step per item at a time:
-//! `docs/design/sync.md` §8.3); `Transfers.Uploads`; the stop of a folder's sync.
+//! `docs/design/sync.md` §8.3); `Transfers.Uploads`; the stop of a folder's sync, and the
+//! downloads the plan gives up when a pin is taken off.
 //!
 //! **Tested without the rest:**
 // test: every_row_a_step_carries_has_a_running_step_until_it_ends
@@ -23,6 +24,7 @@
 // test: the_requests_are_aborted_at_a_stop_and_the_steps_towards_the_folder_are_left_running
 // test: a_step_whose_commit_has_begun_is_left_to_a_stop_and_settled
 // test: a_stop_aborts_a_request_in_flight_of_every_class_but_the_one_towards_the_folder
+// test: the_downloads_of_the_items_named_are_aborted_and_every_other_step_is_left
 // test: the_directories_the_running_steps_send_into_are_listed_once_each
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -214,9 +216,25 @@ impl RunningSteps {
     /// ([`count_steps_to_settle`](Self::count_steps_to_settle)). Called by the plan's
     /// loop when its stop comes.
     pub(crate) fn abort_requests(&self) -> Vec<LocalItemId> {
+        self.abort_steps(|_| true)
+    }
+
+    /// Aborts the task of the download of each of `items` that a stop would abort
+    /// ([`decide_is_aborted_at_stop`]): a step of the class `StepClass::Download` whose
+    /// landing has not begun to commit. Its rows have no running step afterwards, and the
+    /// guard its task holds gives the download up (`ItemDownloader::cancel`). Every other
+    /// step is left. The items of the steps aborted, in their order. Called by the plan's
+    /// loop for the files no pin holds any more.
+    pub(crate) fn abort_downloads(&self, items: &BTreeSet<LocalItemId>) -> Vec<LocalItemId> {
+        self.abort_steps(|step| step.class == StepClass::Download && items.contains(&step.item))
+    }
+
+    /// Aborts the task of every step `is_chosen` answers yes for, of those a stop may abort,
+    /// and takes their rows off; the items of the steps aborted, in their order.
+    fn abort_steps(&self, is_chosen: impl Fn(&RunningStep) -> bool) -> Vec<LocalItemId> {
         let aborted: Vec<Running> = {
             let mut steps = crate::panic::lock(&self.steps);
-            let items: Vec<LocalItemId> = steps.by_item.values().filter(|running| decide_is_aborted_at_stop(running.step.class, running.phase)).map(|running| running.step.item).collect();
+            let items: Vec<LocalItemId> = steps.by_item.values().filter(|running| decide_is_aborted_at_stop(running.step.class, running.phase) && is_chosen(&running.step)).map(|running| running.step.item).collect();
             items.into_iter().filter_map(|item| steps.remove(item)).collect()
         };
         let items = aborted.iter().map(|running| running.step.item).collect();

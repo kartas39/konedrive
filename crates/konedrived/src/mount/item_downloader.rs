@@ -77,10 +77,11 @@
 //! fetches nothing (`ItemDownloadStates::stop`).
 //!
 //! **The plan and another asker of one download.** The landing's condition is the
-//! starter's. Where the plan started it and a stop aborted the plan's step, the landing
-//! answers `StepStopped`; the download, when it still runs then, was asked for by
-//! somebody else too (the plan's cancel aborts one it alone asked for), and its file is
-//! landed for them, as a read's is: by the content alone. Where a read started it and
+//! starter's. Where the plan started it and a stop, or a pin taken off, aborted the plan's
+//! step, the landing answers `StepStopped`; a download somebody else asked for too goes on
+//! (the plan's cancel aborts one it alone asked for), and its file is landed for them, as
+//! a read's is: by the content alone. One the plan alone asked for lands nothing, also
+//! where it got to its landing before the plan's cancel came. Where a read started it and
 //! the plan joined, the landing does not commit as the plan's step: the plan's step is
 //! answered that the rows changed, which they did — the row says on disk — and the next
 //! plan has no download to plan.
@@ -102,6 +103,7 @@
 // test: a_sign_out_a_throttle_and_a_missing_item_of_the_source_are_answered_as_such
 // test: the_plans_download_is_cancelled_when_the_plan_alone_asked_for_it
 // test: a_download_a_read_joined_goes_on_after_the_plans_cancel
+// test: a_download_the_plan_alone_asked_for_lands_nothing_once_its_step_is_taken_off
 // test: a_download_aborted_and_asked_again_is_not_ended_by_the_aborted_tasks_guard
 // test: the_pools_class_is_open_for_every_asker_but_the_plans_pin
 // test: the_landing_asks_every_version_for_the_plans_pin_and_the_content_alone_for_anyone_else
@@ -575,9 +577,11 @@ impl ItemDownloader {
             Err(_) => return Ok(ItemLandingOutcome::Failed { errno: libc::EIO }),
         }
         let mut outcome = self.land(&staged, decide_landing_condition(file, asker)).await;
-        if outcome == ItemLandingOutcome::StepStopped {
-            // The plan's step was stopped and this download still runs: somebody else
-            // asked for it too. Their file lands as a read's does.
+        // The plan's step was stopped or given up: a download somebody else asked for too
+        // lands for them, as a read's does. One the plan alone asked for lands nothing,
+        // also where the guard of the step's task has not cancelled it yet: a job once
+        // queued lands whatever becomes of this task.
+        if outcome == ItemLandingOutcome::StepStopped && self.download_states.is_asked_beyond_plan(run) {
             outcome = self.land(&staged, LandingCondition::ContentUnchanged { item: file.item, downloaded: file.content.clone() }).await;
         }
         if matches!(outcome, ItemLandingOutcome::Landed { .. }) {
@@ -635,11 +639,11 @@ impl ItemDownloader {
     }
 
     /// The plan gives the download of `item`'s `content` up — a pause, a sign-out, a stop
-    /// of the sync: aborted when the plan's pin alone asked for it
+    /// of the sync, or no pin holds for the file any more: aborted when the plan's pin alone asked for it
     /// (`ItemDownloadStates::abort_if_plan_alone_asked`); one a read, an open for writing
     /// or `Files.Hydrate` asked for too goes on. Called when the task that awaits
-    /// `download_and_land` is aborted (`RunningSteps::abort_requests`): by a guard that
-    /// task holds.
+    /// `download_and_land` is aborted (`RunningSteps::abort_requests`,
+    /// `RunningSteps::abort_downloads`): by a guard that task holds.
     pub(crate) fn cancel(&self, item: LocalItemId, content: &ContentVersion) {
         self.download_states.abort_if_plan_alone_asked(&DownloadKey { item, content: content.clone() });
     }

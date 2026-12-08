@@ -507,6 +507,10 @@ At the stop's token the loop ends its own steps and returns: sending is held; re
 flight are aborted, none having written anything; a step whose commit has begun, and every step
 towards the folder, is let finish and settled. Nobody else ends a step.
 
+Besides the stop, the loop gives up one kind of step itself: a round woken by a pin taken off
+first aborts, as the stop does, the running downloads whose file no pin holds any more
+([pinning.md](pinning.md) §3).
+
 ## 9. A folder's start and stop
 
 ### 9.1 Who owns them

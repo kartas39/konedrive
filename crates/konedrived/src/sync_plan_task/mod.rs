@@ -66,6 +66,12 @@
 //! taking and settling the outcomes of the steps that still run, until none does
 //! (`RunningSteps::count_steps_to_settle`). Nobody else ends a step.
 //!
+//! **A pin taken off.** A round woken by the user's answer (`WakeCause::UserAnswered`:
+//! an unpin, a free-up, which unpins first) gives up the running downloads whose file no
+//! pin holds any more, before its plan is made, as the stop gives up a download
+//! ([`give_up_unpinned_downloads`](SyncPlanTask::give_up_unpinned_downloads)); the
+//! steps of it that are left to start are replaced by that plan's.
+//!
 //! **Tested without the rest**, over the fixture (`mount::item_fixture`) with its stand-in
 //! for the runners (`step_runners_stand_in`), its poll handle and a clock the test
 //! holds:
@@ -313,8 +319,9 @@ pub(crate) fn decide_round(causes: &BTreeSet<WakeCause>, settled: SettledSteps, 
 }
 
 /// What the end of a step's task that answered no outcome is settled as: nothing for a
-/// task that was aborted (a stop: `RunningSteps::abort_requests` took its step off
-/// already), a failure for any other end — a panic of the runner —, so that the step
+/// task that was aborted (a stop, `RunningSteps::abort_requests`, or a download of a file
+/// no pin holds any more, `RunningSteps::abort_downloads`, took its step off already), a
+/// failure for any other end — a panic of the runner —, so that the step
 /// ends, counts a try and waits. Pure.
 pub(crate) fn decide_outcome_of_ended_task(is_cancelled: bool, detail: String) -> Option<StepOutcome> {
     (!is_cancelled).then_some(StepOutcome::Failed(StepFailure::RunnerPanicked { detail }))
@@ -506,9 +513,11 @@ impl SyncPlanTask {
     /// what OneDrive refused as not allowed may be allowed now,
     /// `StepMemory::forget_refusals_for(&Reason::Forbidden)`, then
     /// `StepMemory::clear_next_tries`, and `LocalStepTries::clear_next_tries` of the
-    /// task's own); a listing ended (`SendingHolds::set_listing_ended`, the count of
-    /// logged events to 0, and the full listings asked for forgotten once the store's
-    /// request has begun). And, when sending is not held: the upload sessions left to
+    /// task's own); the user's answer (`WakeCause::UserAnswered`: the downloads of files no
+    /// pin holds any more given up,
+    /// [`give_up_unpinned_downloads`](Self::give_up_unpinned_downloads)); a listing ended
+    /// (`SendingHolds::set_listing_ended`, the count of logged events to 0, and the full
+    /// listings asked for forgotten once the store's request has begun). And, when sending is not held: the upload sessions left to
     /// cancel and the items uploads left are asked for, off the loop
     /// ([`start_session_cancellations`](Self::start_session_cancellations)).
     async fn apply_wake_causes(self: &Arc<Self>, causes: &BTreeSet<WakeCause>, stop: &CancellationToken) {
@@ -544,6 +553,9 @@ impl SyncPlanTask {
             }
             crate::panic::lock(&self.local_step_tries).clear_next_tries();
         }
+        if causes.contains(&WakeCause::UserAnswered) {
+            self.give_up_unpinned_downloads().await;
+        }
         if causes.contains(&WakeCause::ListingEnded) {
             parts.sending_holds.set_listing_ended();
             self.note_first_filling(FirstFillingFact::ListingEnded).await;
@@ -556,6 +568,43 @@ impl SyncPlanTask {
             }
         }
         self.start_session_cancellations(stop);
+    }
+
+    /// Gives up the downloads of the plan whose file no pin holds any more: after an unpin,
+    /// and a free-up, which unpins first (`WakeCause::UserAnswered`). Which files of the
+    /// running downloads a pin still holds is read in one read of the store
+    /// (`ItemReader::is_pinned`); the steps of the others are aborted
+    /// (`RunningSteps::abort_downloads`), and the guard each step's task holds gives its
+    /// download up (`ItemDownloader::cancel`): aborted where the plan alone asked for it,
+    /// and gone on with where a read, an open for writing or `Files.Hydrate` asked for it
+    /// too, which then lands for them. A download waiting at the pool is a running step
+    /// too; one whose landing has begun to commit is left, as at a stop. The steps of the
+    /// last plan not started yet are replaced by the plan this round makes, which plans no
+    /// download of these files. A read that fails gives up nothing.
+    async fn give_up_unpinned_downloads(&self) {
+        let parts = &self.parts;
+        let downloads: Vec<LocalItemId> = parts.running_steps.list_steps().into_iter().filter(|step| step.class == StepClass::Download).map(|step| step.item).collect();
+        if downloads.is_empty() {
+            return;
+        }
+        let read = move |items: &konedrive_tree::ItemReader<'_>| {
+            let mut unpinned = BTreeSet::new();
+            for item in downloads {
+                if !items.is_pinned(item)? {
+                    unpinned.insert(item);
+                }
+            }
+            Ok(unpinned)
+        };
+        match parts.store.read_items(read).await {
+            Ok(unpinned) => {
+                let given_up = parts.running_steps.abort_downloads(&unpinned);
+                if !given_up.is_empty() {
+                    tracing::info!("{}: {} download(s) of files no pin holds any more are given up", parts.folder.display(), given_up.len());
+                }
+            }
+            Err(error) => tracing::warn!("cannot read which downloads of {} a pin still holds: {error}", parts.folder.display()),
+        }
     }
 
     /// Cancels the upload sessions left to cancel, removes the items uploads left with

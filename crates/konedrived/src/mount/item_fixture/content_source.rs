@@ -1,7 +1,8 @@
 //! The content source of the fixture: the bytes of each OneDrive item as the test gave
-//! them, and what the source answers in their place when the test asks for a refusal.
+//! them, what the source answers in their place when the test asks for a refusal, and the
+//! items whose fetches wait until the test lets them go.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -33,11 +34,14 @@ struct ServedContent {
     version: Option<Version>,
 }
 
-/// The source: what it serves by OneDrive item id, what it refuses, and what it was asked.
+/// The source: what it serves by OneDrive item id, what it refuses, what it holds, and
+/// what it was asked.
 #[derive(Default)]
 pub(crate) struct FixtureContentSource {
     served: Mutex<BTreeMap<String, ServedContent>>,
     refusals: Mutex<BTreeMap<String, ContentRefusal>>,
+    /// The items whose fetches wait, once they are told, until the test lets them go.
+    held: tokio::sync::watch::Sender<BTreeSet<String>>,
     fetches: Mutex<Vec<ContentFetch>>,
     forgotten: Mutex<Vec<String>>,
 }
@@ -57,6 +61,22 @@ impl FixtureContentSource {
             Some(refusal) => refusals.insert(onedrive_item_id.to_owned(), refusal),
             None => refusals.remove(onedrive_item_id),
         };
+    }
+
+    /// Every fetch of `onedrive_item_id` waits from now on, once it is told among the
+    /// fetches, until [`let_go`](Self::let_go): a download that is under way for as long as
+    /// the test needs it.
+    pub(crate) fn hold(&self, onedrive_item_id: &str) {
+        self.held.send_modify(|held| {
+            held.insert(onedrive_item_id.to_owned());
+        });
+    }
+
+    /// The fetches of `onedrive_item_id` that wait go on, and none waits from now on.
+    pub(crate) fn let_go(&self, onedrive_item_id: &str) {
+        self.held.send_modify(|held| {
+            held.remove(onedrive_item_id);
+        });
     }
 
     /// The bytes the source serves for `onedrive_item_id`.
@@ -79,6 +99,8 @@ impl FixtureContentSource {
 impl ContentSource for FixtureContentSource {
     async fn fetch(&self, item_id: &str, from: u64, end: Option<u64>) -> Result<Fetched, SourceError> {
         crate::panic::lock(&self.fetches).push(ContentFetch { onedrive_item_id: item_id.to_owned(), from, end });
+        // The sender is the source's own: the wait ends only when the item is let go.
+        let _ = self.held.subscribe().wait_for(|held| !held.contains(item_id)).await;
         match crate::panic::lock(&self.refusals).get(item_id) {
             Some(ContentRefusal::NotFound) => return Err(SourceError::NotFound(format!("the test said {item_id} is gone"))),
             Some(ContentRefusal::Transient) => return Err(SourceError::Transient(format!("the test said {item_id} cannot be fetched now"))),

@@ -138,6 +138,30 @@ async fn a_step_whose_commit_has_begun_is_left_to_a_stop_and_settled() {
     tasks.iter().for_each(|task| task.abort());
 }
 
+/// What the plan's loop gives up when a pin is taken off: the downloads of the items it
+/// names whose landing has not begun to commit, and nothing else.
+#[tokio::test]
+async fn the_downloads_of_the_items_named_are_aborted_and_every_other_step_is_left() {
+    let running_steps = RunningSteps::new();
+    let mut tasks = Vec::new();
+    for (number, class) in (1..).zip([StepClass::Download, StepClass::Download, StepClass::Download, StepClass::Content]) {
+        assert!(running_steps.begin(step(class, number, &[])));
+        let task = tokio::spawn(std::future::pending::<()>());
+        running_steps.keep_abort_handle(item(number), task.abort_handle());
+        tasks.push(task);
+    }
+    // The landing of the third download has begun to commit.
+    assert!(running_steps.begin_commit(item(3)));
+
+    assert_eq!(running_steps.abort_downloads(&items(&[1, 3, 4])), [item(1)], "the second is not named, the third commits, the fourth is no download");
+    assert!(tasks.remove(0).await.unwrap_err().is_cancelled());
+    tokio::task::yield_now().await;
+    assert!(tasks.iter().all(|task| !task.is_finished()), "every other step runs on");
+    assert_eq!(running_steps.list_items(), items(&[2, 3, 4]));
+    assert!(running_steps.abort_downloads(&items(&[1])).is_empty(), "a download aborted is aborted once");
+    tasks.iter().for_each(|task| task.abort());
+}
+
 #[test]
 fn a_stop_aborts_a_request_in_flight_of_every_class_but_the_one_towards_the_folder() {
     for class in [StepClass::Content, StepClass::Metadata, StepClass::Download, StepClass::Row] {

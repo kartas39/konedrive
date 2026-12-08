@@ -123,6 +123,18 @@ pub(super) async fn stage_running_sync(service: &Arc<SyncService>, fixture: &Ite
     service.publish(&folder, |_| {});
 }
 
+/// Waits until the mount of the folder `service` has up answers that a download of the file
+/// at `path` runs, or that none does, as `is_downloading` says; ten seconds at most.
+pub(super) async fn wait_for_download(service: &SyncService, path: &Path, is_downloading: bool) {
+    let mount = service.mount().expect("the folder is mounted");
+    let waited = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while mount.files_interface().find_path_status(path).await.expect("the path's status").is_downloading != is_downloading {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    });
+    waited.await.unwrap_or_else(|_| panic!("a download of {} never {}", path.display(), if is_downloading { "began" } else { "ended" }));
+}
+
 /// The end of a scene with a folder staged by [`stage_running_sync`]: its sync is stopped
 /// through the owner's own door, and what the folder keeps is let go of where a thread may
 /// be joined.

@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use super::*;
 use crate::account_folder::folder::{Sync, View, Why};
-use crate::account_folder::staged_folder::{make_kept_parts, make_service, stage_folder};
+use crate::account_folder::staged_folder::{end_running_sync, make_kept_parts, make_service, make_service_with_drive, stage_folder, stage_running_sync, wait_for_download};
+use crate::sync_tasks::tests::wait_until;
 use crate::mount::item_fixture::ItemFixture;
 use crate::mount::ItemMount;
 
@@ -124,5 +125,37 @@ fn a_file_in_a_pinned_folder_is_freed_up_and_the_folder_stays_pinned() {
         assert_eq!([is_pinned("docs").await, is_pinned("docs/kept.txt").await, is_on_disk("docs/kept.txt")], [false, false, false]);
         assert_eq!(service.state().get().local.pinned_count, 0);
         end_scene(&service, mount).await;
+    });
+}
+
+/// `FreeUp` of a file the plan downloads for its pin alone: the pin comes off, the plan
+/// gives the download up, and the file is not on disk afterwards; nothing was freed, and
+/// nothing is counted as left.
+#[test]
+fn a_free_up_of_a_file_the_pin_alone_was_downloading_leaves_it_not_on_disk() {
+    let fixture = ItemFixture::new();
+    let pinned = fixture.show_onedrive_file("big.iso", b"a large file");
+    let onedrive_id = pinned.onedrive_item.as_ref().expect("an item of OneDrive").item_id.as_str().to_owned();
+    let source = fixture.fixture_content_source();
+    source.hold(&onedrive_id);
+    let path = fixture.disk_path("big.iso");
+    fixture.runtime().block_on(async {
+        let graph = fixture.start_fake_onedrive().await;
+        let (service, _clock) = make_service_with_drive(&fixture, graph.client());
+        stage_running_sync(&service, &fixture, graph.client()).await;
+        service.pin(&[path.clone()]).await.unwrap();
+        wait_until("the plan's download fetches", || source.list_fetches().iter().any(|fetch| fetch.onedrive_item_id == onedrive_id)).await;
+
+        let freed = service.free_up(&[path.clone()]).await.unwrap();
+        assert_eq!((freed.files, freed.bytes, freed.pinned), (0, 0, 0));
+        wait_for_download(&service, &path, false).await;
+        assert!(!fixture.running_steps.has_running_step(pinned.local_item_id), "the plan gave its step up");
+        source.let_go(&onedrive_id);
+        // An aborted download is dropped by the runtime in its own time: given that time, nothing of it lands.
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert_eq!(fixture.read_disk_file("big.iso"), None);
+        assert_eq!(fixture.find_item(pinned.local_item_id).unwrap().content_presence, konedrive_tree::ContentPresence::NotOnDisk);
+        assert_eq!(service.state().get().local.pinned_count, 0, "the pin came off");
+        end_running_sync(&service).await;
     });
 }

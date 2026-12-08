@@ -102,8 +102,9 @@ pub(crate) enum ItemLandingOutcome {
     /// The disk or the store refused: the errno.
     Failed { errno: i32 },
     /// The plan's step this landing commits as runs no more: a stop of the sync aborted
-    /// it before the landing began. Nothing was recorded, linked or written; the next run
-    /// of the sync plans the download again.
+    /// it before the landing began, or the plan gave it up when no pin held for the file
+    /// any more. Nothing was recorded, linked or written; after a stop the next run of the
+    /// sync plans the download again.
     StepStopped,
 }
 
@@ -186,8 +187,9 @@ impl ItemDownloadLanding {
     /// Lands the unnamed file `file`, whole, checked and synced, as the copy of the item
     /// of `condition`. For the plan's download (`VersionsUnchanged`), first of all: its
     /// commit begins (`RunningSteps::begin_commit` of the step's item) — a stop of the
-    /// sync aborts the step's task no more, and the plan's loop settles what this landing
-    /// answers; told that the step runs no more (a stop aborted it before this job),
+    /// sync, or a pin taken off, aborts the step's task no more, and the plan's loop
+    /// settles what this landing answers; told that the step runs no more (either aborted
+    /// it before this job),
     /// nothing is recorded, linked or written: `StepStopped`. Then: one job of the store
     /// reads the row and its path now (the item may
     /// have been renamed during the download, `ItemReader::find_path_with_marks`) and
