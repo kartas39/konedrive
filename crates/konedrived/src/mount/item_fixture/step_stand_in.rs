@@ -247,6 +247,7 @@ impl StepStandIn {
                 let stand_in = Arc::clone(&for_show_steps);
                 Box::pin(async move { stand_in.run_show_steps(items).await })
             }),
+            forget_unpinned_unfinished_files: Arc::new(|| Box::pin(async {})),
         }
     }
 }

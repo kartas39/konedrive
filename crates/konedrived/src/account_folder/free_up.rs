@@ -81,7 +81,8 @@ impl SyncService {
 
     /// `FreeUp(paths)`, the menu's "Free up space": no pin holds for each path from now
     /// on, as after [`unpin`](Self::unpin) — a path a folder above it pins gets an
-    /// exception, and a folder is let go whole — and then everything under it is freed up.
+    /// exception, a folder is let go whole, and the plan gives up its downloads of the
+    /// files no pin holds any more — and then everything under it is freed up.
     ///
     /// Every path is checked before anything changes. The marks are written first; one
     /// that cannot be stops the call with that failure, before anything is freed; the

@@ -783,7 +783,8 @@ answer a user already knows, it is followed.
 ### 6.11 Pinning: unchecking only unpins; "Free up space" works on any folder
 
 - **Decision.** Unchecking "Always Keep on This Device" only removes the pin: files already
-  downloaded stay downloaded, as on Windows. It calls the daemon's `Unpin`, never `FreeUp`. "Free Up
+  downloaded stay downloaded, as on Windows, and the downloads the pin started and no program
+  asked for too stop. It calls the daemon's `Unpin`, never `FreeUp`. "Free Up
   Space" is offered for any folder inside the root, not only a pinned or downloaded one, again as on
   Windows ([pinning.md](pinning.md)).
 - **Why.** It matches what a Windows user expects of "Always Keep on This Device", and keeps the two

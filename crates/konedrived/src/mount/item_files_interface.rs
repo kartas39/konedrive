@@ -243,8 +243,9 @@ impl ItemFilesInterface {
     /// `Files.Pin` / `Unpin` / `FreeUp`: `ItemStore::set_item_pin` as one job of the
     /// store — a pin holds for the item from now on, or does not, whatever a directory
     /// above it has, and every mark below a directory is off — then the plan woken
-    /// (`WakeCause::UserAnswered`), which downloads what the pin holds, and the change
-    /// announced to whoever watches the folder (`ItemInotifyBridge::announce` with
+    /// (`WakeCause::UserAnswered`), which downloads what the pin holds and gives up its
+    /// downloads of what no pin holds any more (`SyncPlanTask::give_up_unpinned_downloads`),
+    /// and the change announced to whoever watches the folder (`ItemInotifyBridge::announce` with
     /// `ItemAnnouncement::MarksChanged` of the item at its place, and of each directory
     /// above it: the emblem is read from `user.konedrive.pin`, and a directory's says
     /// whether an exception is below it). Answers whether a mark changed: `false` where a

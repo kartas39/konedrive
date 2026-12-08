@@ -14,7 +14,8 @@ freed up, is [mount.md](mount.md) §5 and §6; the plan itself is [sync.md](sync
   in OneDrive or here, is downloaded too.
 - A pinned item has an emblem of its own; so has a folder a pin holds for.
 - Unchecking "Always keep on this device" only removes the pin; what it kept stays downloaded, as
-  on Windows. "Free up space" is the action that frees anything.
+  on Windows, and what it was still downloading stops, unless a program asked for that file too.
+  "Free up space" is the action that frees anything.
 - Unchecking it for something inside a pinned folder lets that one thing go and keeps the folder
   pinned. "Free up space" on it does the same and frees it.
 - A pinned file is not downloaded while its download would leave less free space on the disk than
@@ -90,6 +91,49 @@ streams ([mount.md](mount.md) §5). Only its landing is a job of the write-opera
 download that fails is tried again later, as any failed step ([sync.md](sync.md) §7); OneDrive
 answering another content than the row's asks for a listing, and the next download asks anew.
 
+**A pin taken off gives the download up.** The plan's task starts as many downloads as the pool
+has slots and a few more, which wait at the pool. Every round that makes a plan first reads which
+files of the running downloads a pin still holds, and withdraws the downloads of the others
+(`SyncPlanTask::give_up_unpinned_downloads`, `RunningSteps::withdraw_downloads` for
+`WithdrawalCause::PinTakenOff`), before anything else it does and before its plan, which plans no
+download of them; the steps of the last plan not started yet are replaced by it. An unpin, and a
+free-up, wake such a round at once (`WakeCause::UserAnswered`); a read of the store that fails
+withdraws nothing, and the next round reads again. The stop of the sync withdraws every download
+the same way (`WithdrawalCause::SyncStopped`, [sync.md](sync.md) §8.5): a download step is
+withdrawn, never aborted.
+
+**One decision gives the plan's asking up.** The plan's step waits for its withdrawal beside its
+download (`ItemDownloader::download_and_land`), and gives up the plan's asking in the download
+states, in one decision under their lock (`ItemDownloadStates::withdraw_plan`): a download the plan
+alone asked for is aborted, waiting at the pool or under way, and its waiters are answered; one a
+read, an open for writing or `Files.Hydrate` asked for too goes on without the plan and lands for
+them by its content alone, as a read's does. A download whose landing has begun is not given up:
+the step waits for the landing and is settled as it landed. A step given up ends at once
+(`StepStopped`, settled as not run) and stays among the running steps until the plan's loop
+settles it.
+
+**What a download given up leaves.** The file it was written into is kept, as after a failure, to
+be gone on from, after a stop — known as one the plan alone left; after a pin taken off nothing is
+kept and its space is given back at once. Every round that makes a plan also lets go the
+unfinished files the plan alone left of files no pin holds any more
+(`FolderSteps::forget_unpinned_unfinished_files`), so an unpin after a pause keeps nothing either;
+one a program's download left is kept as a read's is. A file pinned again is downloaded from its
+start. Either way the file's change is announced, so that a file manager shows it as not being
+downloaded.
+
+**The landing decides once.** A download lands in one job of the write-operation thread. The job
+first says the landing has begun and takes its condition from who started the download
+(`ItemDownloadStates::begin_landing`): every version the plan planned from where the plan started
+it, the content alone where a program did ([mount.md](mount.md) §5.4). A landing for the plan asks
+a pin too, before anything is recorded or linked. When no pin holds for the file any more, nothing
+lands where the plan alone asked for it: the download is closed in that same job
+(`ItemDownloadStates::close_unless_asked_beyond_plan`), and a program that asks after it starts
+another. Where a program asked too, the file lands for it by its content alone. A landing that read
+a pin before the unpin goes on to its end: its file was whole before the pin came off. A free-up's
+own jobs come after the landing's on the write-operation thread: one that comes before it finds
+the file not landed for good; one that comes while that download finishes finds a file a download
+is busy with and leaves it (§4.1), and the next free-up frees it.
+
 **What holds it back:**
 
 | What | Owner | |
@@ -122,8 +166,8 @@ into an item (`ItemReader::find_item_by_path`).
 | Member | Signature | What it does |
 |---|---|---|
 | `Pin(paths)` | `as → u` | A pin holds for each path from now on. A directory is pinned whole: a pin or an exception below it comes off. A path a directory above pins gets no mark of its own and loses an exception it had. The plan is woken, and downloads what the pin holds. Answers how many paths a mark changed for |
-| `Unpin(paths)` | `as → u` | No pin holds for each path from now on, and nothing else changes: what is downloaded stays. A path a directory above pins gets an exception. A directory is let go whole. Answers how many paths a mark changed for |
-| `FreeUp(paths)` | `as → (u files, t bytes, u skipped_pinned)` | As `Unpin`, and then everything at and below each path is freed up |
+| `Unpin(paths)` | `as → u` | No pin holds for each path from now on: what is downloaded stays, and the plan gives up its downloads of the files no pin holds any more, but those a program asked for too (§3). A path a directory above pins gets an exception. A directory is let go whole. Answers how many paths a mark changed for |
+| `FreeUp(paths)` | `as → (u files, t bytes, u skipped_pinned)` | As `Unpin`, and then everything at and below each path is freed up (§4.1) |
 | `Menu(paths)` | `as → a{sv}` | What a context menu may offer for a selection (§4.2) |
 | `Folder.PinnedCount` | `u` | How many pins there are, the exceptions not among them, of bindings rows still have (`ItemReader::count_pins`) |
 | `Folder.PinnedBytes` | `t` | The sizes the folder shows of the files a pin holds for, a file made here among them (`ItemReader::sum_pinned_file_sizes`); published with `PinnedCount` |
@@ -141,14 +185,18 @@ says not on disk first, then the copy goes. Its decision (`decide_item_free_up`)
 holds: a file a pin holds for is left; a file changed here, or open for writing, or that a
 download or a step is busy with, is left; a clean copy is freed.
 
-- **`FreeUp(paths)`** takes the pins off first (as `Unpin`), then frees each path, a directory
-  file by file, each in its own job of the write-operation thread, so that a program's write
-  waits for one file of a long free-up and not for all of them. A file named itself that holds a
-  change not uploaded yet, or is open for writing, refuses the whole call `NotUploaded` before
-  anything changes; one inside a directory is left and counted. A pin below a freed directory
-  comes off with it: the directory is let go whole. `skipped_pinned` counts every downloaded file
-  left — one a download or a step is busy with, one changed here or open for writing. One
-  `freed` event per path that freed anything.
+- **`FreeUp(paths)`** takes the pins off first (as `Unpin`, which has the plan give up its
+  downloads of the files no pin holds any more, §3), then frees each path, a directory file by
+  file, each in its own job of the write-operation thread, so that a program's write waits for
+  one file of a long free-up and not for all of them. A file the plan alone was downloading is
+  not on disk and has nothing to free: it does not land any more, and what its download wrote is
+  given back (§3); one whose landing had begun as the pin came off lands and is left. A file named
+  itself
+  that holds a change not uploaded yet, or is open for writing, refuses the whole call
+  `NotUploaded` before anything changes; one inside a directory is left and counted. A pin below
+  a freed directory comes off with it: the directory is let go whole. `skipped_pinned` counts
+  every downloaded file left — one a download or a step is busy with, one changed here or open for
+  writing. One `freed` event per path that freed anything.
 - **`Files.Dehydrate(path)`**, the single file, is refused `NotAllowed` for a file a pin holds
   for, with the message `<path> is pinned: unpin it first`, which `konedrivectl` reads back.
 - **`Folder.FreeUpSpace()`** frees every downloaded file of the folder and leaves every file a

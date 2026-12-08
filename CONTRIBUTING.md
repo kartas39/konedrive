@@ -195,6 +195,11 @@ something the project chose to keep. It is written for whoever implements.
 
 ## Pull requests
 
+Before you start on something, look at its issue. If it is assigned to someone, or someone has said
+there that they are on it, pick something else or ask them. If not, say there that you are taking
+it; if there is no issue, open one first and say so in it. Then two people do not build the same
+thing at once. A comment is enough: only maintainers can assign an issue on GitHub.
+
 `main` is the one branch: open a pull request into `main`, from a branch of your own. The checks
 above ("What runs by itself") run on it, and it is merged with squash once they pass. A release
 is a tag on `main` (`docs/releasing.md`), not a branch.
