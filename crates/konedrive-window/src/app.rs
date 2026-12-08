@@ -10,12 +10,13 @@ use zbus::zvariant::OwnedObjectPath;
 use crate::account_connection::{AccountEvent, UnsentPurpose};
 use crate::account_list::{AccountList, ListEffects};
 use crate::account_record::{AccountRecord, Effects, READ_ONLY, READ_WRITE};
+use crate::app_registration::{self, AppRegistration};
 use crate::daemon_connection::{Call, Event};
 use crate::settings_view::{DesktopSettings, ON_BATTERY};
 use crate::notifier::{Notice, Notifier};
 use crate::transfer_jobs::{Direction, JobCommand, JobIds, TransferJobs};
 use crate::tray_icons::TrayDeed;
-use crate::window_view::{self, Presence, ISSUES, SIGN_IN, STATUS};
+use crate::window_view::{self, Presence, APP_REGISTRATION, ISSUES, OWN_APPLICATION, SIGN_IN, STATUS};
 use crate::{folder_choice, issues_view, settings_view, status_view};
 
 /// The title of the dialog that picks an account's folder.
@@ -48,11 +49,16 @@ pub enum Action {
     ShowPage(String),
     SelectAccount(usize),
     AddOneDrive,
+    /// Add OneDrive with Own Application, and Sign In with Own Application: the dialog that asks
+    /// for the app registration; while an adding waits for its browser, its page instead.
+    AddWithOwnApplication,
     OpenUrl(String),
     OpenDialog(String),
     CloseDialog,
     AcceptDialog,
     Rename(String),
+    /// Sign In… of the dialog of an app registration: an adding with it, or a change to it.
+    SignInWith(AppRegistration),
 
     SyncNow,
     Pause(u32),
@@ -79,6 +85,7 @@ pub enum Action {
     RefreshAccountInfo,
     SetTwoWay(bool),
     CancelModeSwitch,
+    CancelRegistrationChange,
     SwitchToReadOnlyNow,
     KeepTwoWay,
     SetThumbnails(bool),
@@ -532,18 +539,29 @@ impl App {
                     self.list_effects(effects, &mut commands);
                 }
             }
-            Action::AddOneDrive => {
-                if self.list.adding.is_none() {
-                    self.list.clear_add_error();
-                    let effects = self.list.add_account();
-                    self.list_effects(effects, &mut commands);
+            Action::AddOneDrive => self.add_onedrive(&AppRegistration::default(), &mut commands),
+            Action::AddWithOwnApplication => {
+                if self.list.adding.is_some() {
+                    self.show_page(SIGN_IN);
+                } else {
+                    self.dialog = Some(Dialog { kind: OWN_APPLICATION.to_owned(), account: None });
                 }
-                self.show_page(SIGN_IN);
             }
             Action::OpenUrl(url) => commands.push(Command::OpenUrl(url)),
             Action::OpenDialog(kind) => self.open_dialog(kind, &mut commands),
             Action::CloseDialog => self.dialog = None,
             Action::AcceptDialog => self.accept_dialog(&mut commands),
+            Action::SignInWith(typed) => {
+                if self.registration_check(&typed).ready {
+                    match self.dialog.take() {
+                        Some(dialog) if dialog.kind == OWN_APPLICATION => self.add_onedrive(&typed, &mut commands),
+                        Some(Dialog { kind, account: Some(path) }) if kind == APP_REGISTRATION => {
+                            self.on_account(&path, &mut commands, |record| record.set_app_registration(&typed));
+                        }
+                        other => self.dialog = other,
+                    }
+                }
+            }
             Action::Rename(label) => {
                 if let Some(path) = self.dialog.as_ref().filter(|dialog| dialog.kind == "rename").and_then(|dialog| dialog.account.clone()) {
                     if self.rename_ready(&label) {
@@ -612,6 +630,7 @@ impl App {
             Action::RefreshAccountInfo => self.on_current(&mut commands, AccountRecord::refresh_account_info),
             Action::SetTwoWay(on) => self.on_current(&mut commands, |record| record.set_mode(if on { READ_WRITE } else { READ_ONLY }, false)),
             Action::CancelModeSwitch => self.on_current(&mut commands, AccountRecord::cancel_mode_switch),
+            Action::CancelRegistrationChange => self.on_current(&mut commands, AccountRecord::cancel_registration_change),
             Action::SwitchToReadOnlyNow => self.on_current(&mut commands, |record| record.set_mode(READ_ONLY, true)),
             Action::KeepTwoWay => self.on_current(&mut commands, |record| record.set_mode(READ_WRITE, false)),
             Action::SetThumbnails(on) => self.on_current(&mut commands, |record| record.set_thumbnails(on)),
@@ -658,7 +677,7 @@ impl App {
 
             Action::SignIn => {
                 self.list.clear_add_error();
-                let effects = self.list.add_account();
+                let effects = self.list.add_account(&AppRegistration::default());
                 self.list_effects(effects, &mut commands);
             }
             Action::CancelAdd => {
@@ -673,6 +692,17 @@ impl App {
         }
         self.settle(now, &mut commands);
         commands
+    }
+
+    /// Adding a OneDrive with `registration`: Microsoft's sign-in in the browser at once, and the
+    /// page that waits for it. While another adding waits, its page.
+    fn add_onedrive(&mut self, registration: &AppRegistration, commands: &mut Vec<Command>) {
+        if self.list.adding.is_none() {
+            self.list.clear_add_error();
+            let effects = self.list.add_account(registration);
+            self.list_effects(effects, commands);
+        }
+        self.show_page(SIGN_IN);
     }
 
     fn save(&mut self, commands: &mut Vec<Command>, change: impl FnOnce(&mut DesktopSettings)) {
@@ -725,6 +755,21 @@ impl App {
         self.renamed().is_some_and(|record| {
             self.list.label_problem(label, record.path.as_str()).is_empty() && label.trim() != record.account.label
         })
+    }
+
+    /// What the dialog of an app registration says of what is typed in it: for an adding, or for
+    /// a change of the registration of the account it was opened for. Nothing is ready with no
+    /// such dialog open.
+    pub fn registration_check(&self, typed: &AppRegistration) -> app_registration::Check {
+        let Some(dialog) = &self.dialog else { return app_registration::Check::default() };
+        match dialog.kind.as_str() {
+            OWN_APPLICATION => app_registration::check(typed, None),
+            APP_REGISTRATION => match dialog.account.as_ref().and_then(|path| self.list.record(path.as_str())) {
+                Some(record) => app_registration::check(typed, Some(&record.account.registration)),
+                None => app_registration::Check::default(),
+            },
+            _ => app_registration::Check::default(),
+        }
     }
 
     /// What follows any change: the page that has nothing left to show gives way, a dialog of

@@ -6,6 +6,7 @@ use zbus::zvariant::{OwnedObjectPath, Value};
 
 use super::*;
 use crate::account_connection::{AccountCall, AccountEvent, CallError, UnsentPurpose, SYNC_INTERFACES};
+use crate::app_registration::AppRegistration;
 use crate::properties::testing::of;
 
 const PATH: &str = "/org/konedrive/Accounts/0123456789ab";
@@ -434,4 +435,136 @@ fn files_moving_keep_the_order_they_were_first_seen_in() {
     let mut shown = vec![row("/a", 1), row("/b", 1)];
     in_seen_order(&mut shown, vec![row("/c", 0), row("/b", 5)]);
     assert_eq!(shown, vec![row("/b", 5), row("/c", 0)]);
+}
+
+const OWN: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+fn own() -> AppRegistration {
+    AppRegistration { client_id: OWN.into(), tenant: "contoso.onmicrosoft.com".into() }
+}
+
+/// Asks for a change of app registration to `to`, and answers it with `url`.
+fn change(record: &mut AccountRecord, to: &AppRegistration, url: Result<&str, &str>) -> Effects {
+    let call = match record.set_app_registration(to).calls.as_slice() {
+        [AccountCall::SetAppRegistration { call, .. }] => *call,
+        calls => panic!("{calls:?}"),
+    };
+    record.apply(AccountEvent::AppRegistrationSet { call, answer: url.map(str::to_owned).map_err(str::to_owned) })
+}
+
+/// Asks for a switch to `mode`, and answers it with the page of its sign-in.
+fn switch(record: &mut AccountRecord, mode: &str) {
+    let call = match record.set_mode(mode, false).calls.as_slice() {
+        [AccountCall::SetMode { call, .. }] => *call,
+        calls => panic!("{calls:?}"),
+    };
+    record.apply(AccountEvent::ModeSet { call, mode: mode.into(), answer: Ok("https://mode".into()) });
+}
+
+/// A change of app registration opens its sign-in and waits for it, as the command line does:
+/// until ClientId and Tenant are the new ones, LastError says why not, the account is signed
+/// out, or it is given up. What it asked for is what the dialog opens with until a change goes
+/// through.
+#[test]
+fn a_change_of_app_registration_waits_for_its_sign_in() {
+    let mut record = available();
+    assert_eq!(record.registration_to_edit(), &AppRegistration::default());
+
+    // Refused in the browser: LastError says why, and the registration stays. Asked for, it is
+    // under way before its answer comes; trimmed, as the daemon trims it.
+    let typed = AppRegistration { client_id: format!(" {OWN}"), tenant: "contoso.onmicrosoft.com ".into() };
+    let effects = record.set_app_registration(&typed);
+    assert_eq!(
+        effects.calls,
+        vec![AccountCall::SetAppRegistration { client_id: OWN.into(), tenant: "contoso.onmicrosoft.com".into(), call: 1 }]
+    );
+    assert!(record.changing_registration());
+    assert!(!record.registration_sign_in_pending());
+    let effects = record.apply(AccountEvent::AppRegistrationSet { call: 1, answer: Ok("https://login.example/x".into()) });
+    assert_eq!(effects.open.as_deref(), Some("https://login.example/x"));
+    assert_eq!(effects.calls, vec![AccountCall::FetchAccount { then_mode_call: None }]);
+    assert!(record.registration_sign_in_pending());
+    assert!(record.changing_to_own_registration());
+    // Read again while the browser waits, with LastError cleared: the change goes on.
+    record.apply(AccountEvent::AccountFetched { then_mode_call: None, properties: Ok(of([("LastError", Value::from(""))])) });
+    assert!(record.registration_sign_in_pending());
+    record.apply(changed(konedrive_dbus::ACCOUNT_INTERFACE_NAME, [("LastError", Value::from("another OneDrive"))]));
+    assert!(!record.changing_registration());
+    assert!(record.sign_in_url.is_empty());
+    assert_eq!(record.registration_to_edit(), &own());
+
+    // Given up here: the daemon's sign-in is cancelled.
+    change(&mut record, &own(), Ok("https://x"));
+    assert_eq!(record.cancel_registration_change().calls, vec![AccountCall::CancelSignIn]);
+    assert!(!record.changing_registration());
+    assert!(record.sign_in_url.is_empty());
+    assert_eq!(record.cancel_registration_change(), Effects::default());
+
+    // Signed out meanwhile: the sign-out gave it up.
+    change(&mut record, &own(), Ok("https://x"));
+    record.apply(changed(konedrive_dbus::ACCOUNT_INTERFACE_NAME, [("State", Value::from("signed-out"))]));
+    assert!(!record.changing_registration());
+    assert!(record.sign_in_url.is_empty());
+    record.apply(changed(konedrive_dbus::ACCOUNT_INTERFACE_NAME, [("State", Value::from(SIGNED_IN))]));
+
+    // Through: the new registration, and the dialog opens with it.
+    change(&mut record, &own(), Ok("https://x"));
+    record.apply(changed(
+        konedrive_dbus::ACCOUNT_INTERFACE_NAME,
+        [("ClientId", Value::from(OWN)), ("Tenant", Value::from("contoso.onmicrosoft.com"))],
+    ));
+    assert_eq!(record.account.registration, own());
+    assert!(!record.changing_registration());
+    assert!(record.sign_in_url.is_empty());
+    assert_eq!(record.registration_to_edit(), &own());
+
+    // The registration it has already: no sign-in. A refused call says so.
+    assert_eq!(change(&mut record, &own(), Ok("")), Effects::default());
+    assert!(!record.changing_registration());
+    change(&mut record, &AppRegistration { client_id: "bad".into(), tenant: String::new() }, Err("invalid client ID"));
+    assert!(!record.changing_registration());
+    assert_eq!(record.account_error, "The app registration was not changed: invalid client ID");
+}
+
+/// One sign-in of the account at a time: a change of app registration, a switch to two-way and
+/// Sign In Again each give up the one waiting before them, and an answer to one given up is
+/// dropped.
+#[test]
+fn one_sign_in_of_the_account_waits_at_a_time() {
+    let mut record = available();
+    switch(&mut record, READ_WRITE);
+    assert!(record.mode_sign_in_pending());
+    let call = match record.set_app_registration(&own()).calls.as_slice() {
+        [AccountCall::SetAppRegistration { call, .. }] => *call,
+        calls => panic!("{calls:?}"),
+    };
+    assert!(record.switching_to.is_empty());
+    assert!(record.sign_in_url.is_empty());
+    record.apply(AccountEvent::AppRegistrationSet { call, answer: Ok("https://registration".into()) });
+    assert!(record.registration_sign_in_pending());
+
+    switch(&mut record, READ_WRITE);
+    assert!(!record.changing_registration());
+    assert_eq!(record.sign_in_url, "https://mode");
+    // The change's answer, come late, is dropped.
+    assert_eq!(record.apply(AccountEvent::AppRegistrationSet { call, answer: Ok("https://late".into()) }), Effects::default());
+
+    record.sign_in();
+    record.apply(AccountEvent::SignInUrl(Ok("https://again".into())));
+    assert!(record.switching_to.is_empty());
+    assert_eq!(record.sign_in_url, "https://again");
+
+    // A switch to read-only that waits for what is unsent is no sign-in, and stays.
+    record.set_mode(READ_ONLY, false);
+    record.set_app_registration(&own());
+    assert_eq!(record.switching_to, READ_ONLY);
+}
+
+#[test]
+fn the_service_gone_ends_a_change_of_app_registration() {
+    let mut record = available();
+    change(&mut record, &own(), Ok("https://x"));
+    record.service_gone();
+    assert!(!record.changing_registration());
+    assert!(record.sign_in_url.is_empty());
 }

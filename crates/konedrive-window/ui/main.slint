@@ -4,15 +4,15 @@
 // The program decides what each page shows and which page is shown (the Store).
 
 import { K, Icons } from "theme.slint";
-import { Store, AccountEntry, WindowData, CardData, TransferRow, HistoryRow, ServiceData, StatusData, ReasonRow, FileRow, PerFileRow, ConflictRow, IssuesData, AccountSettingsData, AppSettingsData, SignInData } from "store.slint";
+import { Store, AccountEntry, WindowData, CardData, TransferRow, HistoryRow, ServiceData, StatusData, ReasonRow, FileRow, PerFileRow, ConflictRow, IssuesData, AccountSettingsData, AppSettingsData, SignInData, RegistrationCheck } from "store.slint";
 import { KIcon, ToolButton, VSeparator, HSeparator } from "controls.slint";
 import { Sidebar } from "sidebar.slint";
 import { StatusPage } from "status.slint";
 import { IssuesPage } from "issues.slint";
 import { OneDriveSettingsPage, SettingsPage, SignInPage } from "settings.slint";
-import { FolderDialogSmoke, PromptDialog, RenameDialog, ServiceLogDialog } from "dialogs.slint";
+import { AppRegistrationDialog, FolderDialogSmoke, PromptDialog, RenameDialog, ServiceLogDialog } from "dialogs.slint";
 
-export { K, Icons, Store, AccountEntry, WindowData, CardData, TransferRow, HistoryRow, ServiceData, StatusData, ReasonRow, FileRow, PerFileRow, ConflictRow, IssuesData, AccountSettingsData, AppSettingsData, SignInData }
+export { K, Icons, Store, AccountEntry, WindowData, CardData, TransferRow, HistoryRow, ServiceData, StatusData, ReasonRow, FileRow, PerFileRow, ConflictRow, IssuesData, AccountSettingsData, AppSettingsData, SignInData, RegistrationCheck }
 
 export component MainWindow inherits Window {
     // A narrow window folds the sidebar into a drawer behind a menu button.
@@ -83,6 +83,9 @@ export component MainWindow inherits Window {
             }
             add-requested => {
                 Store.add-onedrive();
+            }
+            add-own-application-requested => {
+                Store.add-own-application();
             }
         }
         if root.sidebar-fits: VSeparator { }
@@ -236,6 +239,10 @@ export component MainWindow inherits Window {
                 root.drawer-open = false;
                 Store.add-onedrive();
             }
+            add-own-application-requested => {
+                root.drawer-open = false;
+                Store.add-own-application();
+            }
         }
     }
 
@@ -284,6 +291,25 @@ export component MainWindow inherits Window {
         }
     }
     if Store.window.dialog == "rename": RenameDialog {
+        rejected => {
+            Store.close-dialog();
+        }
+    }
+    // What is typed to add a OneDrive stays in the Store for the next try.
+    if Store.window.dialog == "ownApplication": AppRegistrationDialog {
+        client-id <=> Store.own-client-id;
+        tenant <=> Store.own-tenant;
+        rejected => {
+            Store.close-dialog();
+        }
+    }
+    if Store.window.dialog == "appRegistration": AppRegistrationDialog {
+        change: true;
+        // Set once: what is typed is not put back as the window's data comes again.
+        init => {
+            self.client-id = Store.window.registration-client-id;
+            self.tenant = Store.window.registration-tenant;
+        }
         rejected => {
             Store.close-dialog();
         }

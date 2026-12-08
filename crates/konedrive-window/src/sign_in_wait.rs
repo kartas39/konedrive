@@ -49,6 +49,8 @@ pub struct SignInWait {
     awaited: Option<String>,
     /// The sign-in page, to copy.
     pub url: String,
+    /// It signs in with an app registration of the user's own.
+    pub own_application: bool,
 }
 
 /// Why an adding failed with no word of its own.
@@ -56,7 +58,15 @@ const NOT_ADDED: &str = "The account could not be added.";
 
 impl SignInWait {
     pub fn new(attempt: u64) -> Self {
-        Self { attempt, number: None, early: HashMap::new(), cancel_requested: false, awaited: None, url: String::new() }
+        Self {
+            attempt,
+            number: None,
+            early: HashMap::new(),
+            cancel_requested: false,
+            awaited: None,
+            url: String::new(),
+            own_application: false,
+        }
     }
 
     /// `SignIn` answered with the sign-in's number and its page.

@@ -1,6 +1,7 @@
 use zbus::zvariant::{OwnedObjectPath, Value};
 
 use super::*;
+use crate::app_registration::AppRegistration;
 use crate::daemon_connection::DaemonEvent;
 use crate::properties::testing::of;
 
@@ -106,7 +107,46 @@ fn settings_show_the_daemons_choices() {
 fn adding_a_onedrive_shows_its_intro_only_with_none() {
     let mut list = AccountList::new(String::new(), "1", "c");
     assert!(sign_in(&list).intro);
-    list.add_account();
+    list.add_account(&AppRegistration::default());
     let data = sign_in(&list);
     assert!(!data.intro && data.adding && !data.copy_link_enabled);
+}
+
+/// The app registration in words, and no other sign-in of the account offered while a change
+/// of it is under way.
+#[test]
+fn the_app_registration_and_its_change() {
+    let mut list = list();
+    let data = account_settings(&list, list.record(PATH), "/home/u");
+    assert_eq!(data.registration, "KOneDrive's own");
+    assert!(data.change_registration_enabled && !data.registration_sign_in_pending);
+
+    let own = AppRegistration { client_id: "0f8fad5b-d9cb-469f-a165-70867728950e".into(), tenant: String::new() };
+    list.record_mut(PATH).unwrap().set_app_registration(&own);
+    let data = account_settings(&list, list.record(PATH), "/home/u");
+    assert!(!data.change_registration_enabled && !data.two_way_enabled && !data.registration_sign_in_pending);
+    list.record_mut(PATH).unwrap().sign_in_url = "https://login".into();
+    let data = account_settings(&list, list.record(PATH), "/home/u");
+    assert!(data.registration_sign_in_pending && data.copy_link_enabled);
+    assert!(data.registration_hint.starts_with("If Microsoft shows an error"));
+
+    // Not while a switch to two-way waits, nor while the account signs in.
+    let record = list.record_mut(PATH).unwrap();
+    record.cancel_registration_change();
+    record.switching_to = READ_WRITE.into();
+    assert!(!account_settings(&list, list.record(PATH), "/home/u").change_registration_enabled);
+    let record = list.record_mut(PATH).unwrap();
+    record.switching_to.clear();
+    record.account.state = SIGNING_IN.into();
+    assert!(!account_settings(&list, list.record(PATH), "/home/u").change_registration_enabled);
+}
+
+#[test]
+fn adding_with_an_app_registration_of_the_users_own_says_what_to_do_when_it_does_not_fit() {
+    let mut list = AccountList::new(String::new(), "1", "c");
+    list.add_account(&AppRegistration::default());
+    assert_eq!(sign_in(&list).wait_description, "If no browser opened, copy the link and open it in one.");
+    list.adding = None;
+    list.add_account(&AppRegistration { client_id: "0f8fad5b-d9cb-469f-a165-70867728950e".into(), tenant: String::new() });
+    assert!(sign_in(&list).wait_description.ends_with("see “Your own app registration” in the user guide, then Cancel."));
 }

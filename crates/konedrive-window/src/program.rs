@@ -13,6 +13,7 @@ use slint::{ComponentHandle, Timer, TimerMode};
 
 use crate::account_list::AccountList;
 use crate::app::{Action, App, Command, Message};
+use crate::app_registration::{self, AppRegistration};
 use crate::autostart::Autostart;
 use crate::daemon_connection::{Call, Connections, DaemonConnection, Event};
 use crate::icons::IconCache;
@@ -98,6 +99,10 @@ impl callbacks::Handler for ToProgram {
 
     fn rename_ready(&self, label: &str) -> bool {
         with_program(|program| program.rename_ready(label)).unwrap_or_default()
+    }
+
+    fn registration_check(&self, typed: &AppRegistration) -> app_registration::Check {
+        with_program(|program| program.registration_check(typed)).unwrap_or_default()
     }
 }
 
@@ -261,6 +266,10 @@ impl Program {
 
     fn rename_ready(&self, label: &str) -> bool {
         self.app.try_borrow().is_ok_and(|app| app.rename_ready(label))
+    }
+
+    fn registration_check(&self, typed: &AppRegistration) -> app_registration::Check {
+        self.app.try_borrow().map(|app| app.registration_check(typed)).unwrap_or_default()
     }
 
     fn connected(&self, daemon: DaemonConnection) {

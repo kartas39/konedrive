@@ -5,6 +5,7 @@ mod account_list;
 mod account_record;
 mod account_status;
 mod app;
+mod app_registration;
 mod app_status;
 mod autostart;
 mod build_version;

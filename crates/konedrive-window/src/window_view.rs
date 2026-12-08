@@ -15,6 +15,11 @@ pub const ISSUES: &str = "issues";
 pub const ONEDRIVE_SETTINGS: &str = "oneDriveSettings";
 pub const SETTINGS: &str = "settings";
 
+/// The dialog that adds a OneDrive with an app registration of the user's own.
+pub const OWN_APPLICATION: &str = "ownApplication";
+/// The dialog that changes the app registration of the account shown.
+pub const APP_REGISTRATION: &str = "appRegistration";
+
 /// What there is to show: the service, an account chosen, a folder of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Presence {
@@ -160,6 +165,18 @@ pub fn dialog_texts(kind: &str, record: Option<&AccountRecord>, journal: &str) -
                 .to_owned(),
         ),
         ("unpinAll", Some(record)) => ("Unpin All?".to_owned(), unpin_question(record)),
+        (OWN_APPLICATION, _) => (
+            "Add OneDrive with Own Application".to_owned(),
+            "Sign in with an app registration of your own in Microsoft Entra, for example one your organization made. This OneDrive \
+             keeps it until you change it on its OneDrive Settings page; your other OneDrives are not affected."
+                .to_owned(),
+        ),
+        (APP_REGISTRATION, _) => (
+            "Change App Registration".to_owned(),
+            "Sign in again with another app registration, to this same OneDrive: its folder, its files and its changes not yet \
+             uploaded stay as they are. Leave the Application (client) ID empty to go back to KOneDrive's own."
+                .to_owned(),
+        ),
         ("rename", _) => {
             ("Rename".to_owned(), "The name KOneDrive shows for this OneDrive, in the sidebar, the tray and Places.".to_owned())
         }

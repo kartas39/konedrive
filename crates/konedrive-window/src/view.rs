@@ -91,6 +91,8 @@ impl View {
             dialog_title: dialog_title.into(),
             dialog_text: dialog_text.into(),
             rename_name: record.map(|record| record.account.label.as_str()).unwrap_or_default().into(),
+            registration_client_id: record.map(|record| record.registration_to_edit().client_id.as_str()).unwrap_or_default().into(),
+            registration_tenant: record.map(|record| record.registration_to_edit().tenant.as_str()).unwrap_or_default().into(),
             section: app.section.as_str().into(),
             section_request: app.section_request,
         };

@@ -5,7 +5,8 @@ use std::rc::Rc;
 use slint::ComponentHandle;
 
 use crate::app::Action;
-use crate::{MainWindow, Store};
+use crate::app_registration::{self, AppRegistration};
+use crate::{MainWindow, RegistrationCheck, Store};
 
 /// What the window's callbacks go to: the program, or a test.
 pub trait Handler {
@@ -14,6 +15,8 @@ pub trait Handler {
     fn rename_problem(&self, label: &str) -> String;
     /// Whether Rename can take `label`.
     fn rename_ready(&self, label: &str) -> bool;
+    /// What the dialog of an app registration says of `typed`.
+    fn registration_check(&self, typed: &AppRegistration) -> app_registration::Check;
 }
 
 /// Hands every callback of `window`'s `Store` to `handler`.
@@ -34,6 +37,22 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
     store.on_rename_ready({
         let h = handler.clone();
         move |label| h.rename_ready(&label)
+    });
+    store.on_add_own_application({ let h = handler.clone(); move || h.act(Action::AddWithOwnApplication) });
+    store.on_sign_in_with({
+        let h = handler.clone();
+        move |client_id, tenant| h.act(Action::SignInWith(AppRegistration { client_id: client_id.into(), tenant: tenant.into() }))
+    });
+    store.on_registration_check({
+        let h = handler.clone();
+        move |client_id, tenant| {
+            let check = h.registration_check(&AppRegistration { client_id: client_id.into(), tenant: tenant.into() });
+            RegistrationCheck {
+                client_id_problem: check.client_id_problem.into(),
+                tenant_problem: check.tenant_problem.into(),
+                ready: check.ready,
+            }
+        }
     });
 
     store.on_sync_now({ let h = handler.clone(); move || h.act(Action::SyncNow) });
@@ -61,6 +80,7 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
     store.on_refresh_account_info({ let h = handler.clone(); move || h.act(Action::RefreshAccountInfo) });
     store.on_set_two_way({ let h = handler.clone(); move |on| h.act(Action::SetTwoWay(on)) });
     store.on_cancel_mode_switch({ let h = handler.clone(); move || h.act(Action::CancelModeSwitch) });
+    store.on_cancel_registration_change({ let h = handler.clone(); move || h.act(Action::CancelRegistrationChange) });
     store.on_switch_to_read_only_now({ let h = handler.clone(); move || h.act(Action::SwitchToReadOnlyNow) });
     store.on_keep_two_way({ let h = handler.clone(); move || h.act(Action::KeepTwoWay) });
     store.on_set_thumbnails({ let h = handler.clone(); move |on| h.act(Action::SetThumbnails(on)) });

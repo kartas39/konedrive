@@ -5,6 +5,7 @@ use zbus::zvariant::{OwnedObjectPath, Value};
 
 use super::*;
 use crate::account_connection::{AccountCall, AccountEvent};
+use crate::app_registration::AppRegistration;
 use crate::daemon_connection::{DaemonCall, DaemonEvent};
 use crate::properties::testing::of;
 
@@ -63,7 +64,7 @@ fn with_no_service_status_shows_and_with_no_account_adding_one() {
 fn an_account_added_is_shown_with_the_dialog_that_picks_its_folder() {
     let mut app = app(&[FIRST]);
     let commands = app.action(Action::AddOneDrive, Instant::now());
-    assert!(commands.contains(&Command::Call(Call::Daemon(DaemonCall::SignIn { attempt: 1 }))));
+    assert!(commands.contains(&Command::Call(Call::Daemon(DaemonCall::SignIn { attempt: 1, registration: AppRegistration::default() }))));
     assert_eq!(app.page, SIGN_IN);
     app.message(Message::Bus(Event::Daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Ok((3, "https://login".into())) })), Instant::now());
     app.message(
@@ -74,6 +75,57 @@ fn an_account_added_is_shown_with_the_dialog_that_picks_its_folder() {
     assert_eq!(app.page, STATUS);
     assert!(commands.contains(&Command::ChooseFolder(FOLDER_DIALOG_TITLE.into())));
     assert!(commands.contains(&Command::Remember("bbbbbbbbbbbb".into())));
+}
+
+const OWN: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+fn own(tenant: &str) -> AppRegistration {
+    AppRegistration { client_id: OWN.into(), tenant: tenant.into() }
+}
+
+/// Add OneDrive with Own Application asks for the registration, and its Sign In… adds the
+/// OneDrive with it; while an adding waits for its browser, it shows that adding's page.
+#[test]
+fn a_onedrive_is_added_with_an_app_registration_of_the_users_own() {
+    let mut app = app(&[FIRST]);
+    app.action(Action::AddWithOwnApplication, Instant::now());
+    assert_eq!(app.dialog, Some(Dialog { kind: OWN_APPLICATION.into(), account: None }));
+    assert_eq!(app.page, STATUS);
+    // Nothing typed, or a client ID that is none: no sign-in.
+    assert!(!app.registration_check(&AppRegistration::default()).ready);
+    assert!(app.action(Action::SignInWith(own("contoso/x")), Instant::now()).is_empty());
+    assert!(app.dialog.is_some());
+
+    let commands = app.action(Action::SignInWith(own(" contoso.onmicrosoft.com")), Instant::now());
+    assert_eq!(
+        commands,
+        vec![Command::Call(Call::Daemon(DaemonCall::SignIn { attempt: 1, registration: own("contoso.onmicrosoft.com") }))]
+    );
+    assert_eq!(app.dialog, None);
+    assert_eq!(app.page, SIGN_IN);
+    assert!(app.list.adding.as_ref().is_some_and(|wait| wait.own_application));
+
+    app.action(Action::ShowPage(STATUS.into()), Instant::now());
+    app.action(Action::AddWithOwnApplication, Instant::now());
+    assert_eq!(app.dialog, None);
+    assert_eq!(app.page, SIGN_IN);
+}
+
+/// Change App Registration changes the registration of the account it was opened for, to
+/// another than the one it has.
+#[test]
+fn the_app_registration_of_the_account_shown_is_changed_to_another() {
+    let mut app = app(&[FIRST]);
+    app.list.record_mut(FIRST).unwrap().account.registration = own("");
+    app.action(Action::OpenDialog(APP_REGISTRATION.into()), Instant::now());
+    assert!(!app.registration_check(&own("common")).ready);
+    assert!(app.registration_check(&AppRegistration::default()).ready);
+    let commands = app.action(Action::SignInWith(own("organizations")), Instant::now());
+    assert_eq!(calls(&commands), vec![AccountCall::SetAppRegistration { client_id: OWN.into(), tenant: "organizations".into(), call: 1 }]);
+    assert_eq!(app.dialog, None);
+    // No dialog open: nothing is ready, and nothing is asked.
+    assert!(!app.registration_check(&AppRegistration::default()).ready);
+    assert!(app.action(Action::SignInWith(AppRegistration::default()), Instant::now()).is_empty());
 }
 
 #[test]

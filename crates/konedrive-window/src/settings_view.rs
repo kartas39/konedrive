@@ -2,8 +2,9 @@
 //! [`account_settings`], [`app_settings`] and [`sign_in`].
 
 use crate::account_list::AccountList;
-use crate::account_record::{AccountRecord, FREE_SPACE_RESERVE_LIMIT, READ_ONLY, READ_WRITE, SIGNED_IN};
+use crate::account_record::{AccountRecord, FREE_SPACE_RESERVE_LIMIT, READ_ONLY, READ_WRITE, SIGNED_IN, SIGNING_IN};
 use crate::account_status::plural;
+use crate::app_registration::{self, OWN_REGISTRATION_HINT};
 use crate::{folder_text, AccountSettingsData, AppSettingsData, SignInData};
 
 /// The whole app's own settings, kept by the window.
@@ -61,6 +62,9 @@ pub fn account_settings(list: &AccountList, record: Option<&AccountRecord>, home
     } else {
         "Switching to read-only…".to_owned()
     };
+    // One sign-in of the account at a time: no other while a change of app registration is
+    // asked for or waits.
+    let changing_registration = record.changing_registration();
     let error = if record.account_error.is_empty() { &account.last_error } else { &record.account_error };
     AccountSettingsData {
         available,
@@ -75,14 +79,18 @@ pub fn account_settings(list: &AccountList, record: Option<&AccountRecord>, home
         label: record.label().into(),
         person: if account.display_name.is_empty() { "Microsoft account" } else { &account.display_name }.into(),
         email: account.email.as_str().into(),
+        registration: app_registration::line(&account.registration).into(),
+        change_registration_enabled: !changing_registration && !toward_two_way && account.state != SIGNING_IN,
+        registration_sign_in_pending: record.registration_sign_in_pending(),
+        registration_hint: if record.changing_to_own_registration() { OWN_REGISTRATION_HINT } else { "" }.into(),
         two_way: shown,
         two_way_description: two_way_description.into(),
-        two_way_enabled: signed_in && !toward_two_way && !toward_read_only,
+        two_way_enabled: signed_in && !toward_two_way && !toward_read_only && !changing_registration,
         mode_line: mode_line.into(),
         mode_sign_in_pending: record.mode_sign_in_pending(),
         copy_link_enabled: !record.sign_in_url.is_empty(),
         read_only_pending: account.read_only_wanted,
-        read_only_buttons_enabled: record.switching_to.is_empty(),
+        read_only_buttons_enabled: record.switching_to.is_empty() && !changing_registration,
         folder_text: folder_text::text(&folder.path, home).into(),
         another_folder: folder.overall_reason != "stopped",
         thumbnails: folder.thumbnails,
@@ -121,10 +129,16 @@ pub fn app_settings(list: &AccountList, desktop: &DesktopSettings) -> AppSetting
 
 /// The page that adds a OneDrive.
 pub fn sign_in(list: &AccountList) -> SignInData {
+    let no_browser = "If no browser opened, copy the link and open it in one.";
     SignInData {
         intro: list.records().is_empty() && list.adding.is_none(),
         add_error: list.add_error.as_str().into(),
         adding: list.adding.is_some(),
+        wait_description: match &list.adding {
+            Some(wait) if wait.own_application => format!("{no_browser} {OWN_REGISTRATION_HINT}"),
+            _ => no_browser.to_owned(),
+        }
+        .into(),
         copy_link_enabled: list.adding.as_ref().is_some_and(|wait| !wait.url.is_empty()),
     }
 }

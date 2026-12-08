@@ -18,6 +18,7 @@ use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 use zbus::{MatchRule, MessageStream};
 
 use crate::account_connection::{get_all, AccountCall, AccountEvent};
+use crate::app_registration::AppRegistration;
 use crate::properties::Properties;
 
 /// The two connections to the session bus: on `limited` every call fails after
@@ -62,8 +63,8 @@ pub fn error_text(error: &zbus::Error) -> String {
 pub enum DaemonCall {
     /// `GetAll` of `Accounts`.
     Fetch,
-    /// `SignIn`, for the adding numbered `attempt`.
-    SignIn { attempt: u64 },
+    /// `SignIn` with `registration`, for the adding numbered `attempt`.
+    SignIn { attempt: u64, registration: AppRegistration },
     CancelSignIn { number: u32 },
     SetPauseOnMetered(bool),
     SetOnBattery(String),
@@ -115,9 +116,10 @@ impl DaemonCall {
                 let path = OwnedObjectPath::try_from(ACCOUNTS_PATH).expect("a valid path");
                 DaemonEvent::Fetched(text(get_all(limited, &path, ACCOUNTS_INTERFACE_NAME).await))
             }
-            Self::SignIn { attempt } => {
-                DaemonEvent::SignInStarted { attempt, answer: text(async { manager(limited).await?.sign_in().await }.await) }
-            }
+            Self::SignIn { attempt, registration } => DaemonEvent::SignInStarted {
+                attempt,
+                answer: text(async { manager(limited).await?.sign_in(&registration.client_id, &registration.tenant).await }.await),
+            },
             Self::CancelSignIn { number } => DaemonEvent::SignInCancelled {
                 number,
                 answer: text(async { manager(limited).await?.cancel_sign_in(number).await }.await),

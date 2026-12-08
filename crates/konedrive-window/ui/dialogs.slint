@@ -3,7 +3,7 @@
 
 import { Button, LineEdit, TextEdit } from "std-widgets.slint";
 import { K, Icons } from "theme.slint";
-import { Store } from "store.slint";
+import { Store, RegistrationCheck } from "store.slint";
 import { KIcon, Label, DimLabel, SmallLabel } from "controls.slint";
 
 // A content dialog: its title, what it asks, what else it holds (its children), and the
@@ -21,13 +21,16 @@ export component PromptDialog inherits Rectangle {
     // The dialog's child, a field, comes first among its controls and takes the focus itself as
     // the dialog opens; `focus-child` gives it the focus again.
     in property <bool> child-first;
+    // A child after the first has the focus: Shift+Tab goes back to the one before it.
+    in property <bool> later-child-focused;
     callback focus-child();
     callback accepted();
     callback rejected();
     background: K.dim-overlay;
     // Read as a key comes through the dialog: none of the dialog's own controls has the focus,
     // so its child has.
-    property <bool> child-focused: root.child-first && !keys.has-focus && !accept-button.has-focus && !reject-button.has-focus;
+    property <bool> child-focused: root.child-first && !root.later-child-focused && !keys.has-focus && !accept-button.has-focus
+        && !reject-button.has-focus;
     keys := FocusScope {
         focus-on-click: false;
         focus-on-tab-navigation: false;
@@ -150,6 +153,73 @@ export component RenameDialog inherits PromptDialog {
     if field.text != "" && root.problem != "": SmallLabel {
         text: root.problem;
         color: K.negative;
+        wrap: word-wrap;
+    }
+}
+
+// An app registration of the user's own in Microsoft Entra: its Application (client) ID and its
+// Directory (tenant) ID, checked by the daemon's rules as they are typed. For adding a OneDrive
+// with it, or for changing the registration of the OneDrive shown (`change`), which opens with
+// what it has, or with what its last change asked for until a change goes through. Sign In…
+// closes it, and the sign-in starts in the browser.
+export component AppRegistrationDialog inherits PromptDialog {
+    in property <bool> change;
+    in-out property <string> client-id;
+    in-out property <string> tenant;
+    property <RegistrationCheck> check: Store.registration-check(root.client-id, root.tenant);
+    title: Store.window.dialog-title;
+    text: Store.window.dialog-text;
+    accept-text: "Sign In…";
+    accept-enabled: root.check.ready;
+    child-first: true;
+    later-child-focused: tenant-field.has-focus;
+    focus-child => {
+        client-id-field.focus();
+    }
+    accepted => {
+        Store.sign-in-with(root.client-id, root.tenant);
+    }
+    Label {
+        text: "Application (client) ID";
+    }
+    client-id-field := LineEdit {
+        accessible-label: "Application (client) ID";
+        text <=> root.client-id;
+        placeholder-text: root.change ? "Empty: KOneDrive's own app registration" : "00000000-0000-0000-0000-000000000000";
+        init => {
+            self.focus();
+        }
+        accepted => {
+            Store.sign-in-with(root.client-id, root.tenant);
+        }
+    }
+    if root.check.client-id-problem != "": SmallLabel {
+        text: root.check.client-id-problem;
+        color: K.negative;
+        wrap: word-wrap;
+    }
+    Label {
+        text: "Directory (tenant) ID";
+    }
+    tenant-field := LineEdit {
+        accessible-label: "Directory (tenant) ID";
+        text <=> root.tenant;
+        placeholder-text: "Empty: any organization and personal accounts";
+        accepted => {
+            Store.sign-in-with(root.client-id, root.tenant);
+        }
+    }
+    if root.check.tenant-problem != "": SmallLabel {
+        text: root.check.tenant-problem;
+        color: K.negative;
+        wrap: word-wrap;
+    }
+    SmallLabel {
+        text: "Your organization's tenant ID or domain for an app made for one organization; organizations for one made for work or school accounts only; consumers for one made for personal accounts only.";
+        wrap: word-wrap;
+    }
+    Label {
+        text: "Microsoft asks for your email in the browser.";
         wrap: word-wrap;
     }
 }

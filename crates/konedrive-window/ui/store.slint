@@ -40,13 +40,19 @@ export struct WindowData {
     release-text: string,
     release-url: string,
     service-version-line: string,
-    // The dialog open: freeUp, unpinAll, rename, anotherFolder, disconnect, serviceLog; or
-    // chooseFolder, the desktop's dialog that picks a folder, over the window; or none.
+    // The dialog open: freeUp, unpinAll, rename, anotherFolder, disconnect, serviceLog,
+    // ownApplication (adding a OneDrive with the user's own app registration), appRegistration
+    // (changing it); or chooseFolder, the desktop's dialog that picks a folder, over the window;
+    // or none.
     dialog: string,
     dialog-title: string,
     dialog-text: string,
     // Rename's name when it opened.
     rename-name: string,
+    // What Change App Registration opens with: what the last change asked for, until a change
+    // goes through; the account's own registration otherwise.
+    registration-client-id: string,
+    registration-tenant: string,
     // A part of the page to bring to the top, each time `section-request` changes: history,
     // cantUpload, keptBothVersions or notInFolder.
     section: string,
@@ -207,6 +213,12 @@ export struct AccountSettingsData {
     label: string,
     person: string,
     email: string,
+    // The app registration it signs in with, in words; and its change.
+    registration: string,
+    change-registration-enabled: bool,
+    registration-sign-in-pending: bool,
+    // What to do when Microsoft refuses the user's own registration; empty for KOneDrive's.
+    registration-hint: string,
 
     // What the switch shows: the mode asked for while a switch is under way.
     two-way: bool,
@@ -247,7 +259,15 @@ export struct SignInData {
     intro: bool,
     add-error: string,
     adding: bool,
+    wait-description: string,
     copy-link-enabled: bool,
+}
+
+// What the dialog of an app registration says of what is typed in it.
+export struct RegistrationCheck {
+    client-id-problem: string,
+    tenant-problem: string,
+    ready: bool,
 }
 
 export global Store {
@@ -283,6 +303,14 @@ export global Store {
     callback rename(string);
     pure callback rename-problem(string) -> string;
     pure callback rename-ready(string) -> bool;
+    callback add-own-application();
+    // Sign In… of the dialog of an app registration, with its client ID and its tenant.
+    callback sign-in-with(string, string);
+    pure callback registration-check(string, string) -> RegistrationCheck;
+    // What is typed in the dialog that adds a OneDrive with an app registration of the user's
+    // own: it stays for the next try while the window runs.
+    in-out property <string> own-client-id;
+    in-out property <string> own-tenant;
 
     // Status.
     callback sync-now();
@@ -312,6 +340,7 @@ export global Store {
     callback refresh-account-info();
     callback set-two-way(bool);
     callback cancel-mode-switch();
+    callback cancel-registration-change();
     callback switch-to-read-only-now();
     callback keep-two-way();
     callback set-thumbnails(bool);

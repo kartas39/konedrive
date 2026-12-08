@@ -38,6 +38,10 @@ impl Handler for Recorder {
     fn rename_ready(&self, _label: &str) -> bool {
         true
     }
+
+    fn registration_check(&self, _typed: &AppRegistration) -> app_registration::Check {
+        app_registration::Check { ready: true, ..Default::default() }
+    }
 }
 
 /// The window showing `app`.
@@ -153,6 +157,10 @@ impl Handler for Live {
 
     fn rename_ready(&self, label: &str) -> bool {
         self.app.borrow().rename_ready(label)
+    }
+
+    fn registration_check(&self, typed: &AppRegistration) -> app_registration::Check {
+        self.app.borrow().registration_check(typed)
     }
 }
 
@@ -275,6 +283,70 @@ fn rename_takes_the_name_typed() {
     click(&window, "Rename");
     assert_eq!(live.calls(), [account_call(crate::account_connection::AccountCall::SetLabel("Home".into()))]);
     assert!(labelled(&window, "Rename").is_empty(), "the dialog stays open");
+}
+
+/// The field named `label` in a dialog.
+fn field(window: &MainWindow, label: &str) -> ElementHandle {
+    labelled(window, label)
+        .into_iter()
+        .find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::TextInput))
+        .unwrap_or_else(|| panic!("no field is labelled {label}"))
+}
+
+const OWN: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+/// Add OneDrive with Own Application: the dialog checks what is typed, signs in with it, and
+/// keeps it for the next try.
+#[test]
+fn a_onedrive_is_added_with_an_app_registration_typed_in_its_dialog() {
+    let (window, live) = live(one_account());
+    click(&window, &window.global::<crate::Store>().get_window().switcher_label);
+    click(&window, "Add OneDrive with Own Application…");
+    field(&window, "Application (client) ID").set_accessible_value("0f8fad5b");
+    assert!(!labelled(&window, "An Application (client) ID looks like 00000000-0000-0000-0000-000000000000.").is_empty());
+    click(&window, "Sign In…");
+    assert_eq!(live.calls(), [], "a client ID that is none signs in with nothing");
+    field(&window, "Application (client) ID").set_accessible_value(OWN);
+    field(&window, "Directory (tenant) ID").set_accessible_value("consumers");
+    click(&window, "Sign In…");
+    let registration = AppRegistration { client_id: OWN.into(), tenant: "consumers".into() };
+    assert_eq!(
+        live.calls(),
+        [crate::daemon_connection::Call::Daemon(crate::daemon_connection::DaemonCall::SignIn { attempt: 1, registration })]
+    );
+    assert_eq!(live.app.borrow().page, "signIn");
+
+    live.act(Action::CancelAdd);
+    live.app.borrow_mut().list.adding = None;
+    live.act(Action::AddWithOwnApplication);
+    assert_eq!(field(&window, "Application (client) ID").accessible_value().unwrap_or_default(), OWN);
+    assert_eq!(field(&window, "Directory (tenant) ID").accessible_value().unwrap_or_default(), "consumers");
+}
+
+/// OneDrive Settings: the app registration in words, Change… to another, and the wait for its
+/// sign-in with Cancel.
+#[test]
+fn the_app_registration_is_changed_from_onedrive_settings() {
+    let mut app = one_account();
+    app.show_page("oneDriveSettings");
+    let (window, live) = live(app);
+    assert!(!labelled(&window, "KOneDrive's own").is_empty());
+    click(&window, "Change…");
+    field(&window, "Application (client) ID").set_accessible_value(OWN);
+    click(&window, "Sign In…");
+    assert_eq!(
+        live.calls(),
+        [account_call(crate::account_connection::AccountCall::SetAppRegistration { client_id: OWN.into(), tenant: String::new(), call: 1 })]
+    );
+    let path = OwnedObjectPath::try_from(PATH).unwrap();
+    let answer = crate::account_connection::AccountEvent::AppRegistrationSet { call: 1, answer: Ok("https://login".into()) };
+    let commands = live.app.borrow_mut().message(crate::app::Message::Bus(crate::daemon_connection::Event::Account(path, answer)), std::time::Instant::now());
+    assert!(commands.contains(&crate::app::Command::OpenUrl("https://login".into())));
+    live.show();
+    assert!(!labelled(&window, "Waiting for you to sign in with the new app registration in your browser…").is_empty());
+    click(&window, "Cancel");
+    assert_eq!(live.calls(), [account_call(crate::account_connection::AccountCall::CancelSignIn)]);
+    assert!(labelled(&window, "Waiting for you to sign in with the new app registration in your browser…").is_empty());
 }
 
 #[test]
@@ -463,8 +535,18 @@ fn the_switcher_lists_the_accounts_as_radio_buttons() {
     press(&window, Key::DownArrow);
     press(&window, Key::Return);
     open();
+    assert!(!labelled(&window, "Add OneDrive with Own Application…").is_empty());
+    press(&window, Key::DownArrow);
+    press(&window, Key::DownArrow);
+    press(&window, Key::DownArrow);
+    press(&window, Key::Return);
+    open();
+    press(&window, Key::UpArrow);
     press(&window, Key::UpArrow);
     press(&window, Key::UpArrow);
     press(&window, Key::Return);
-    assert_eq!(*recorder.actions.borrow(), [Action::SelectAccount(0), Action::AddOneDrive, Action::SelectAccount(0)]);
+    assert_eq!(
+        *recorder.actions.borrow(),
+        [Action::SelectAccount(0), Action::AddOneDrive, Action::AddWithOwnApplication, Action::SelectAccount(0)]
+    );
 }

@@ -53,6 +53,8 @@ pub enum AccountCall {
     RefreshInfo,
     /// `SetMode`, as the switch numbered `call`.
     SetMode { mode: String, force: bool, call: u64 },
+    /// `SetAppRegistration`, as the change numbered `call`.
+    SetAppRegistration { client_id: String, tenant: String, call: u64 },
     Register(String),
     /// `Unregister`; then `Register` of `register`, the folder in its place.
     Unregister { register: String },
@@ -104,6 +106,9 @@ pub enum AccountEvent {
     AccountCallDone(Result<(), String>),
     SignInUrl(Result<String, String>),
     ModeSet { call: u64, mode: String, answer: Result<String, CallError> },
+    /// `SetAppRegistration` answered: the page of its sign-in, empty for the registration the
+    /// account has already.
+    AppRegistrationSet { call: u64, answer: Result<String, String> },
     /// A call of the folder answered whose answer only says whether it failed.
     SyncCallDone(Result<(), String>),
     /// `Unregister` answered; `register` is the folder to register next.
@@ -187,6 +192,10 @@ impl AccountCall {
                 let answer = async { account(limited, path).await?.set_mode(&mode, force).await }.await;
                 AccountEvent::ModeSet { call, mode, answer: answer.map_err(|error| CallError::of(&error)) }
             }
+            Self::SetAppRegistration { client_id, tenant, call } => AccountEvent::AppRegistrationSet {
+                call,
+                answer: text(async { account(limited, path).await?.set_app_registration(&client_id, &tenant).await }.await),
+            },
             Self::Register(folder_path) => {
                 AccountEvent::SyncCallDone(text(async { folder(unlimited, path).await?.register(&folder_path).await }.await))
             }

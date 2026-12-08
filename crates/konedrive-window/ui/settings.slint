@@ -125,6 +125,45 @@ export component OneDriveSettingsPage inherits Rectangle {
                         }
                     }
                 }
+                // The app registration it signs in with, and its change.
+                FormSeparator { }
+                FormTextRow {
+                    text: "App registration";
+                    description: Store.account-settings.registration;
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: "Change…";
+                            icon: Icons.get("edit", 16, K.dark);
+                            colorize-icon: true;
+                            // Not while another sign-in of this account is asked for or waits.
+                            enabled: Store.account-settings.change-registration-enabled;
+                            clicked => {
+                                Store.open-dialog("appRegistration");
+                            }
+                        }
+                    }
+                }
+                if Store.account-settings.registration-sign-in-pending: FormTextRow {
+                    text: "Waiting for you to sign in with the new app registration in your browser…";
+                    description: Store.account-settings.registration-hint;
+                    icon: "arrow_sync";
+                }
+                if Store.account-settings.registration-sign-in-pending: FormButtonRow {
+                    text: "Copy Sign-In Link";
+                    icon: "copy";
+                    enabled: Store.account-settings.copy-link-enabled;
+                    clicked => {
+                        Store.copy-sign-in-link();
+                    }
+                }
+                if Store.account-settings.registration-sign-in-pending: FormButtonRow {
+                    text: "Cancel";
+                    icon: "dismiss";
+                    clicked => {
+                        Store.cancel-registration-change();
+                    }
+                }
             }
             // How the folder syncs: the account's mode. While a switch is under way the switch
             // shows the mode asked for, and what it waits for is below it with its ways out.
@@ -444,10 +483,11 @@ export component SettingsPage inherits Rectangle {
 }
 
 // Adding a OneDrive. With no account yet, what adding one means, and Sign In, which opens
-// Microsoft's sign-in in the browser; one more is added from the switcher, which opens it at
-// once. While it waits, its link can be copied and the sign-in given up; a sign-in that adds
-// nothing says why, with Sign In to try again. Once the account is added, the window shows its
-// Status and the dialog that picks its folder.
+// Microsoft's sign-in in the browser, or Sign In with Own Application, which asks for the user's
+// own app registration first; one more is added from the switcher, which opens it at once. While
+// it waits, its link can be copied and the sign-in given up; a sign-in that adds nothing says
+// why, with both to try again. Once the account is added, the window shows its Status and the
+// dialog that picks its folder.
 export component SignInPage inherits Rectangle {
     background: K.page;
     ScrollView {
@@ -473,9 +513,16 @@ export component SignInPage inherits Rectangle {
                         Store.start-sign-in();
                     }
                 }
+                if !Store.sign-in.adding: FormButtonRow {
+                    text: "Sign In with Own Application…";
+                    icon: "arrow_right";
+                    clicked => {
+                        Store.add-own-application();
+                    }
+                }
                 if Store.sign-in.adding: FormTextRow {
                     text: "Waiting for you to sign in in your browser…";
-                    description: "If no browser opened, copy the link and open it in one.";
+                    description: Store.sign-in.wait-description;
                     icon: "arrow_sync";
                 }
                 if Store.sign-in.adding: FormButtonRow {

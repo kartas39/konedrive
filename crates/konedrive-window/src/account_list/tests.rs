@@ -76,8 +76,8 @@ fn the_account_shown_stays_else_the_first_is() {
 #[test]
 fn adding_signs_in_opens_the_page_and_shows_the_account_once_listed() {
     let mut list = running(&[FIRST]);
-    assert_eq!(list.add_account().calls, vec![Call::Daemon(DaemonCall::SignIn { attempt: 1 })]);
-    assert_eq!(list.add_account(), ListEffects::default());
+    assert_eq!(list.add_account(&AppRegistration::default()).calls, vec![Call::Daemon(DaemonCall::SignIn { attempt: 1, registration: AppRegistration::default() })]);
+    assert_eq!(list.add_account(&AppRegistration::default()), ListEffects::default());
     let effects = list.apply_daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Ok((4, "https://login".into())) });
     assert_eq!(effects.open.as_deref(), Some("https://login"));
     list.apply_daemon(DaemonEvent::SignInFinished {
@@ -97,11 +97,11 @@ fn adding_signs_in_opens_the_page_and_shows_the_account_once_listed() {
 #[test]
 fn an_answer_for_an_adding_that_ended_is_dropped() {
     let mut list = running(&[]);
-    list.add_account();
+    list.add_account(&AppRegistration::default());
     list.apply_daemon(DaemonEvent::OwnerChanged(false));
     assert!(list.adding.is_none());
     assert!(list.add_error.starts_with("The KOneDrive service stopped"));
-    list.add_account();
+    list.add_account(&AppRegistration::default());
     let effects = list.apply_daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Ok((4, "https://old".into())) });
     assert_eq!(effects, ListEffects::default());
     assert!(list.adding.is_some());
@@ -110,7 +110,7 @@ fn an_answer_for_an_adding_that_ended_is_dropped() {
 #[test]
 fn cancel_asks_the_daemon_and_a_failed_cancel_ends_the_adding() {
     let mut list = running(&[]);
-    list.add_account();
+    list.add_account(&AppRegistration::default());
     list.apply_daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Ok((4, "https://login".into())) });
     assert_eq!(list.cancel_add().calls, vec![Call::Daemon(DaemonCall::CancelSignIn { number: 4 })]);
     list.apply_daemon(DaemonEvent::SignInCancelled { number: 4, answer: Err("no answer".into()) });
@@ -121,7 +121,7 @@ fn cancel_asks_the_daemon_and_a_failed_cancel_ends_the_adding() {
 #[test]
 fn the_add_error_is_cleared_only_while_nothing_is_added() {
     let mut list = running(&[]);
-    list.add_account();
+    list.add_account(&AppRegistration::default());
     list.apply_daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Err("no listener".into()) });
     assert_eq!(list.add_error, "no listener");
     list.clear_add_error();

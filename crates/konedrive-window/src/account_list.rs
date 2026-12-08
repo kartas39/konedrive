@@ -6,6 +6,7 @@ use zbus::zvariant::OwnedObjectPath;
 
 use crate::account_connection::AccountEvent;
 use crate::account_record::{AccountRecord, Effects};
+use crate::app_registration::AppRegistration;
 use crate::daemon_connection::{Call, DaemonCall, DaemonEvent};
 use crate::properties::{take, Properties};
 use crate::sign_in_wait::{SignInEnd, SignInStep, SignInWait};
@@ -359,15 +360,20 @@ impl AccountList {
         }
     }
 
-    /// Adding a OneDrive: Microsoft's sign-in in the browser, and a wait for it.
-    pub fn add_account(&mut self) -> ListEffects {
+    /// Adding a OneDrive with `registration`, KOneDrive's own when its client ID is empty:
+    /// Microsoft's sign-in in the browser, and a wait for it.
+    pub fn add_account(&mut self, registration: &AppRegistration) -> ListEffects {
         if self.adding.is_some() {
             return ListEffects::default();
         }
         self.attempt += 1;
-        self.adding = Some(SignInWait::new(self.attempt));
+        let registration =
+            AppRegistration { client_id: registration.client_id.trim().to_owned(), tenant: registration.tenant.trim().to_owned() };
+        let mut wait = SignInWait::new(self.attempt);
+        wait.own_application = !registration.client_id.is_empty();
+        self.adding = Some(wait);
         self.add_error.clear();
-        ListEffects::call(DaemonCall::SignIn { attempt: self.attempt })
+        ListEffects::call(DaemonCall::SignIn { attempt: self.attempt, registration })
     }
 
     /// Cancel of the adding.

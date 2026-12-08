@@ -9,6 +9,7 @@ use konedrive_dbus::rows::{Conflict, Event, KeptBackFiles, KeptBackReason, Trans
 use zbus::zvariant::OwnedObjectPath;
 
 use crate::account_connection::{AccountCall, AccountEvent, CallError, UnsentPurpose, ACTIVITY_ROWS, SYNC_INTERFACES};
+use crate::app_registration::AppRegistration;
 use crate::data_size;
 use crate::properties::{get, has, take, Properties};
 use crate::skip_reason;
@@ -49,6 +50,8 @@ impl Effects {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AccountProperties {
     pub label: String,
+    /// The app registration it signs in with.
+    pub registration: AppRegistration,
     pub mode: String,
     pub state: String,
     pub last_error: String,
@@ -64,6 +67,7 @@ impl Default for AccountProperties {
     fn default() -> Self {
         Self {
             label: String::new(),
+            registration: AppRegistration::default(),
             mode: READ_ONLY.to_owned(),
             state: "signed-out".to_owned(),
             last_error: String::new(),
@@ -221,7 +225,8 @@ pub struct AccountRecord {
     /// `Account`'s properties, and whether its `GetAll` answered.
     pub account: AccountProperties,
     pub account_available: bool,
-    /// The page of a sign-in under way (Sign In Again, or two-way sync's).
+    /// The page of a sign-in under way (Sign In Again, two-way sync's, or a change of app
+    /// registration's).
     pub sign_in_url: String,
     /// Sign In Again was asked and has not answered yet: asked again, it would be refused.
     beginning_sign_in: bool,
@@ -229,6 +234,15 @@ pub struct AccountRecord {
     pub switching_to: String,
     /// The number of the last mode switch: an answer to an older one is dropped.
     mode_call: u64,
+    /// A change of app registration is under way: asked for, or waiting for its sign-in.
+    changing_registration: bool,
+    /// The registration the account had when the change under way was asked for.
+    registration_before: AppRegistration,
+    /// What the last change asked for, until a change goes through: what the dialog that changes
+    /// it opens with.
+    tried_registration: Option<AppRegistration>,
+    /// The number of the last change of app registration: an answer to an older one is dropped.
+    registration_call: u64,
     /// What the last call to `Account` could not do.
     pub account_error: String,
 
@@ -275,6 +289,10 @@ impl AccountRecord {
             beginning_sign_in: false,
             switching_to: String::new(),
             mode_call: 0,
+            changing_registration: false,
+            registration_before: AppRegistration::default(),
+            tried_registration: None,
+            registration_call: 0,
             account_error: String::new(),
             folder: FolderProperties::default(),
             transfers: TransfersProperties::default(),
@@ -317,6 +335,30 @@ impl AccountRecord {
         self.switching_to == READ_WRITE && !self.sign_in_url.is_empty()
     }
 
+    /// A change of app registration waits for the user in the browser: until the account has
+    /// another registration, LastError says why not, the account is signed out, or it is given
+    /// up. The account's state does not change while it waits.
+    pub fn registration_sign_in_pending(&self) -> bool {
+        self.changing_registration && !self.sign_in_url.is_empty()
+    }
+
+    /// A change of app registration was asked for and has not ended: its answer is on its way,
+    /// or its sign-in waits. OneDrive Settings starts no other sign-in of the account meanwhile.
+    pub fn changing_registration(&self) -> bool {
+        self.changing_registration
+    }
+
+    /// The change under way is to an app registration of the user's own.
+    pub fn changing_to_own_registration(&self) -> bool {
+        self.changing_registration && self.tried_registration.as_ref().is_some_and(|tried| !tried.client_id.is_empty())
+    }
+
+    /// What the dialog that changes the app registration opens with: what the last change asked
+    /// for, until a change goes through; the registration the account has otherwise.
+    pub fn registration_to_edit(&self) -> &AppRegistration {
+        self.tried_registration.as_ref().unwrap_or(&self.account.registration)
+    }
+
     /// Reads everything again: at the start, when the service came, and for Try Again.
     pub fn fetch(&mut self) -> Effects {
         self.round += 1;
@@ -326,12 +368,14 @@ impl AccountRecord {
         }
     }
 
-    /// The daemon left the bus: nothing it said moves any more, and a mode switch under way
-    /// is gone with it.
+    /// The daemon left the bus: nothing it said moves any more, and a mode switch or a change of
+    /// app registration under way is gone with it.
     pub fn service_gone(&mut self) {
         self.account_available = false;
         self.mode_call += 1;
         self.end_mode_switch();
+        self.registration_call += 1;
+        self.end_registration_change();
         self.sync_available = false;
         self.transfers.downloads.clear();
         self.transfers.uploads.clear();
@@ -350,6 +394,26 @@ impl AccountRecord {
             self.sign_in_url.clear();
         }
         self.switching_to.clear();
+    }
+
+    fn end_registration_change(&mut self) {
+        if !self.changing_registration {
+            return;
+        }
+        if self.registration_sign_in_pending() {
+            self.sign_in_url.clear();
+        }
+        self.changing_registration = false;
+    }
+
+    /// The daemon gave up a sign-in still waiting for its browser for another one of the account.
+    fn end_sign_ins(&mut self) {
+        if self.mode_sign_in_pending() {
+            self.mode_call += 1;
+            self.end_mode_switch();
+        }
+        self.registration_call += 1;
+        self.end_registration_change();
     }
 
     /// Takes one event of the account.
@@ -427,6 +491,7 @@ impl AccountRecord {
             AccountEvent::SignInUrl(answer) => match answer {
                 Ok(url) => {
                     self.beginning_sign_in = false;
+                    self.end_sign_ins();
                     self.sign_in_url = url.clone();
                     Effects { calls: Vec::new(), open: Some(url) }
                 }
@@ -455,6 +520,30 @@ impl AccountRecord {
                         // What SetMode left is read again now, rather than waiting for its
                         // PropertiesChanged.
                         Effects { calls: vec![AccountCall::FetchAccount { then_mode_call: Some(call) }], open }
+                    }
+                }
+            }
+            AccountEvent::AppRegistrationSet { call, answer } => {
+                if call != self.registration_call {
+                    // Given up, or another change asked for since.
+                    return Effects::none();
+                }
+                match answer {
+                    Err(error) => {
+                        self.end_registration_change();
+                        self.account_error = format!("The app registration was not changed: {error}");
+                        Effects::none()
+                    }
+                    Ok(url) if url.is_empty() => {
+                        // The registration the account has already.
+                        self.tried_registration = None;
+                        self.end_registration_change();
+                        Effects::none()
+                    }
+                    // LastError, which SetAppRegistration cleared, read again now.
+                    Ok(url) => {
+                        self.sign_in_url = url.clone();
+                        Effects { calls: vec![AccountCall::FetchAccount { then_mode_call: None }], open: Some(url) }
                     }
                 }
             }
@@ -562,6 +651,8 @@ impl AccountRecord {
         let previous_state = self.account.state.clone();
         let account = &mut self.account;
         take(properties, "Label", &mut account.label);
+        take(properties, "ClientId", &mut account.registration.client_id);
+        take(properties, "Tenant", &mut account.registration.tenant);
         take(properties, "Mode", &mut account.mode);
         take(properties, "State", &mut account.state);
         take(properties, "LastError", &mut account.last_error);
@@ -581,6 +672,21 @@ impl AccountRecord {
             if self.account.mode == READ_WRITE || refused || self.account.state != SIGNED_IN {
                 self.mode_call += 1;
                 self.end_mode_switch();
+            }
+        }
+        // A change of app registration ends as the command line's does: the account on another
+        // registration, or LastError saying why not (SetAppRegistration cleared it before it
+        // answered). A sign-out gives it up too; a signed-out account's change keeps waiting.
+        if self.registration_sign_in_pending() {
+            let refused = has(properties, "LastError") && !self.account.last_error.is_empty();
+            let changed = self.account.registration != self.registration_before;
+            let signed_out = previous_state == SIGNED_IN && self.account.state != SIGNED_IN;
+            if changed || refused || signed_out {
+                if changed {
+                    self.tried_registration = None;
+                }
+                self.registration_call += 1;
+                self.end_registration_change();
             }
         }
     }
@@ -748,6 +854,10 @@ impl AccountRecord {
     pub fn set_mode(&mut self, mode: &str, force: bool) -> Effects {
         self.mode_call += 1;
         self.end_mode_switch();
+        // OneDrive Settings offers no switch while a change of app registration is under way:
+        // one sign-in at a time. One asked for anyway ends it here, as the two share the link.
+        self.registration_call += 1;
+        self.end_registration_change();
         self.switching_to = mode.to_owned();
         self.account_call(AccountCall::SetMode { mode: mode.to_owned(), force, call: self.mode_call })
     }
@@ -759,6 +869,35 @@ impl AccountRecord {
         }
         self.mode_call += 1;
         self.end_mode_switch();
+        self.account_call(AccountCall::CancelSignIn)
+    }
+
+    /// Changes the app registration to `to`, KOneDrive's own when its client ID is empty: the
+    /// page of the sign-in it answers is opened, and the change waits for it.
+    pub fn set_app_registration(&mut self, to: &AppRegistration) -> Effects {
+        self.registration_call += 1;
+        self.end_registration_change();
+        // Its sign-in takes the place of a switch to two-way's, whether that waits for its
+        // browser or for SetMode's answer; a switch to read-only that waits for what is unsent is
+        // no sign-in, and stays.
+        if self.switching_to == READ_WRITE {
+            self.mode_call += 1;
+            self.end_mode_switch();
+        }
+        let to = AppRegistration { client_id: to.client_id.trim().to_owned(), tenant: to.tenant.trim().to_owned() };
+        self.changing_registration = true;
+        self.registration_before = self.account.registration.clone();
+        self.tried_registration = Some(to.clone());
+        self.account_call(AccountCall::SetAppRegistration { client_id: to.client_id, tenant: to.tenant, call: self.registration_call })
+    }
+
+    /// Cancel of a change of app registration that waits in the browser.
+    pub fn cancel_registration_change(&mut self) -> Effects {
+        if !self.registration_sign_in_pending() {
+            return Effects::none();
+        }
+        self.registration_call += 1;
+        self.end_registration_change();
         self.account_call(AccountCall::CancelSignIn)
     }
 
