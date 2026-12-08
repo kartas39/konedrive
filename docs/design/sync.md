@@ -58,9 +58,10 @@ An item is one row of `items` (`Item`, `crates/konedrive-tree/src/model.rs`):
 
 The row also keeps each name folded as OneDrive compares names (`FoldedName`: lower case and
 Unicode's composed form), whether a directory above it in the folder has an ignored name and no
-binding, and on a directory's row how many online-only files and how many unsent items that are
-not left here the folder shows below it at any depth (`online_only_below`, `unsent_below`): what a
-folder's emblem is answered from ([desktop.md](desktop.md) §11.1).
+binding, and on a directory's row how many files of OneDrive, how many online-only files and how
+many unsent items that are not left here the folder shows below it at any depth (`files_below`,
+`online_only_below`, `unsent_below`): what a folder's emblem is answered from
+([desktop.md](desktop.md) §11.1).
 
 ### 2.2 The three versions
 
@@ -135,7 +136,7 @@ Everything in a row is written through `ItemStore`, each change one transaction.
 | `is_name_ignored` | every write of a local place, and `give_up_binding`; all rows once when the ignored names change |
 | `is_executable` | `set_executable_bit` alone |
 | `unsent_since` | the schema's triggers alone |
-| `online_only_below`, `unsent_below` | the schema's triggers alone (`item_store/counts_below.rs`), after every write of what a row counts for or of its local place |
+| `files_below`, `online_only_below`, `unsent_below` | the schema's triggers alone (`item_store/counts_below.rs`), after every write of what a row counts for or of its local place |
 | the binding | given to an item OneDrive confirmed as new (`bind_item`), to a row made for an item a listing brought (`make_onedrive_item`, also at a parent's first mention) and to the root; moved by the operations of §4 alone |
 
 The listing writes OneDrive versions only, so it takes no tree lock: a `mkdir` never waits behind a

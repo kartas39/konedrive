@@ -26,6 +26,8 @@ const QStringList Cloud{QStringLiteral(":/konedrive/overlays/online-only.svg")};
 const QStringList Syncing{QStringLiteral(":/konedrive/overlays/syncing.svg")};
 const QStringList CheckOutline{QStringLiteral(":/konedrive/overlays/locally-available.svg")};
 const QStringList CheckFilled{QStringLiteral(":/konedrive/overlays/kept-on-device.svg")};
+const QStringList CheckHalf{QStringLiteral(":/konedrive/overlays/partly-kept.svg")};
+const QStringList CloudHalf{QStringLiteral(":/konedrive/overlays/partly-kept-online-only.svg")};
 const QStringList Error{QStringLiteral(":/konedrive/overlays/upload-blocked.svg")};
 } // namespace
 
@@ -71,6 +73,8 @@ private Q_SLOTS:
         QTest::newRow("online-only") << Cloud.first();
         QTest::newRow("locally-available") << CheckOutline.first();
         QTest::newRow("kept-on-device") << CheckFilled.first();
+        QTest::newRow("partly-kept") << CheckHalf.first();
+        QTest::newRow("partly-kept-online-only") << CloudHalf.first();
         QTest::newRow("syncing") << Syncing.first();
         QTest::newRow("upload-blocked") << Error.first();
     }
@@ -211,24 +215,29 @@ private Q_SLOTS:
     void emblemForEachFolderState_data()
     {
         QTest::addColumn<QByteArray>("state"); // what the mount answers by what is below the folder
-        QTest::addColumn<bool>("pinned");
+        QTest::addColumn<QByteArray>("pin"); // empty: none
         QTest::addColumn<QStringList>("expected");
-        QTest::newRow("a file below is being downloaded: syncing") << QByteArray("hydrating") << false << Syncing;
-        QTest::newRow("a file below is being downloaded, pinned: syncing") << QByteArray("hydrating") << true << Syncing;
-        QTest::newRow("a file below is not on disk: cloud") << QByteArray("online-only") << false << Cloud;
-        QTest::newRow("a file below is not on disk, pinned: filled check (it may be excepted)") << QByteArray("online-only") << true << CheckFilled;
-        QTest::newRow("every file below is on disk: outline check") << QByteArray("hydrated") << false << CheckOutline;
-        QTest::newRow("every file below is on disk, pinned: filled check") << QByteArray("hydrated") << true << CheckFilled;
-        QTest::newRow("no state: none") << QByteArray() << false << QStringList();
-        QTest::newRow("no state, pinned: filled check") << QByteArray() << true << CheckFilled;
-        QTest::newRow("a value we do not know: none") << QByteArray("downloaded") << false << QStringList();
+        const QByteArray whole("1"), partial("partial");
+        QTest::newRow("a file below is being downloaded: syncing") << QByteArray("hydrating") << QByteArray() << Syncing;
+        QTest::newRow("a file below is being downloaded, pinned: syncing") << QByteArray("hydrating") << whole << Syncing;
+        QTest::newRow("a file below is being downloaded, pinned in part: syncing") << QByteArray("hydrating") << partial << Syncing;
+        QTest::newRow("a file below is not on disk: cloud") << QByteArray("online-only") << QByteArray() << Cloud;
+        QTest::newRow("a file below is not on disk, pinned: syncing (the sweep will fill it)") << QByteArray("online-only") << whole << Syncing;
+        QTest::newRow("a file below is not on disk, pinned in part: half-green cloud") << QByteArray("online-only") << partial << CloudHalf;
+        QTest::newRow("every file below is on disk: outline check") << QByteArray("hydrated") << QByteArray() << CheckOutline;
+        QTest::newRow("every file below is on disk, pinned: filled check") << QByteArray("hydrated") << whole << CheckFilled;
+        QTest::newRow("every file below is on disk, pinned in part: half-filled check") << QByteArray("hydrated") << partial << CheckHalf;
+        QTest::newRow("a pin of a value we do not know: whole") << QByteArray("hydrated") << QByteArray("kept") << CheckFilled;
+        QTest::newRow("no state: none") << QByteArray() << QByteArray() << QStringList();
+        QTest::newRow("no state, pinned: filled check") << QByteArray() << whole << CheckFilled;
+        QTest::newRow("a value we do not know: none") << QByteArray("downloaded") << QByteArray() << QStringList();
     }
 
-    /// A folder's state says what is below it; no file below is read.
+    /// A folder's state and pin say what is below it; no file below is read.
     void emblemForEachFolderState()
     {
         QFETCH(QByteArray, state);
-        QFETCH(bool, pinned);
+        QFETCH(QByteArray, pin);
         QFETCH(QStringList, expected);
         Tree tree;
         QVERIFY(tree.root(QStringLiteral("OneDrive")));
@@ -237,8 +246,8 @@ private Q_SLOTS:
         if (!state.isEmpty()) {
             QVERIFY(setState(folder, state));
         }
-        if (pinned) {
-            QVERIFY(testsupport::pin(folder));
+        if (!pin.isEmpty()) {
+            QVERIFY(testsupport::pin(folder, pin));
         }
         QCOMPARE(overlays(folder), expected);
     }

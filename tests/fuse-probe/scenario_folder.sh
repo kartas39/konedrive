@@ -59,6 +59,17 @@ except OSError:
     print('none')" "$F/$1"
 }
 
+# pin_of <path in the folder>: what the mount's `user.konedrive.pin` says; `none` where no pin
+# holds.
+pin_of() {
+    $U python3 -c "
+import os, sys
+try:
+    print(os.getxattr(sys.argv[1], 'user.konedrive.pin').decode())
+except OSError:
+    print('none')" "$F/$1"
+}
+
 # listing: every name of the folder, below it, sorted, on one line.
 listing() { user "find . -mindepth 1 | sort | sed 's|^\./||' | tr '\n' ' ' | sed 's/ $//'"; }
 

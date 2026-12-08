@@ -80,11 +80,16 @@ pub(crate) fn assert_counts_below_hold(store: &mut TreeStore) {
 /// `None` when every row's are.
 pub(crate) fn find_counts_below_not_kept(store: &mut TreeStore) -> Option<String> {
     let sql = format!(
-        "SELECT counted.id, items.online_only_below, items.unsent_below, counted.online_only, counted.unsent FROM ({}) AS counted JOIN items ON items.local_item_id = counted.id
-         WHERE items.online_only_below != counted.online_only OR items.unsent_below != counted.unsent",
+        "SELECT counted.id, items.files_below, items.online_only_below, items.unsent_below, counted.files, counted.online_only, counted.unsent
+         FROM ({}) AS counted JOIN items ON items.local_item_id = counted.id
+         WHERE items.files_below != counted.files OR items.online_only_below != counted.online_only OR items.unsent_below != counted.unsent",
         counted_anew()
     );
     let mut statement = store.conn.prepare(&sql).unwrap();
-    let wrong: Vec<(i64, i64, i64, i64, i64)> = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))).unwrap().collect::<Result<_, _>>().unwrap();
-    (!wrong.is_empty()).then(|| format!("the counts below are not kept (item, online-only and unsent kept, online-only and unsent counted anew): {wrong:?}"))
+    let wrong: Vec<(i64, [i64; 3], [i64; 3])> = statement
+        .query_map([], |row| Ok((row.get(0)?, [row.get(1)?, row.get(2)?, row.get(3)?], [row.get(4)?, row.get(5)?, row.get(6)?])))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    (!wrong.is_empty()).then(|| format!("the counts below are not kept (item, files, online-only and unsent kept, the same counted anew): {wrong:?}"))
 }

@@ -127,12 +127,20 @@ refreshes, pauses for 2, 8 or 24 hours or until resumed, resumes, and quits.
 
 ## Dolphin
 
-In the OneDrive folder every file and folder has an emblem:
+In the OneDrive folder every file and folder has an emblem. A check means it is all on this
+computer, a cloud that some of it is only in OneDrive, and green fill that it is always kept here. A
+folder's emblem tells about everything in it, at any depth:
 
-- a cloud — only in OneDrive, takes no space;
-- sync arrows — downloading or freeing up;
-- a check mark — downloaded;
-- a filled check — always kept on this device.
+- a cloud — only in OneDrive, takes no space; a folder with something only in OneDrive, or an empty
+  one;
+- a check mark — downloaded; a folder with everything in it downloaded;
+- a filled check — always kept on this device; for a folder, everything in it too;
+- a half-filled check — a folder always kept, with something in it that is not, all downloaded;
+- a cloud half filled green — a folder always kept, with something in it that is not and is only in
+  OneDrive;
+- sync arrows — downloading, uploading or freeing up, or waiting to; a folder with something in it
+  that is;
+- a red cross — cannot be uploaded; a folder with something in it that cannot.
 
 The right-click menu has, under **OneDrive**:
 

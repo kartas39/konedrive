@@ -26,7 +26,7 @@ pub use old_store::{decide_old_store, find_stored_version, list_old_store_upload
 /// A change of what a table holds, a column, an index, a trigger or a
 /// stored word is a new version and a new step: nothing is added to a store
 /// outside one.
-pub const SCHEMA_VERSION: &str = "32";
+pub const SCHEMA_VERSION: &str = "33";
 
 /// Every table and index of a store at [`SCHEMA_VERSION`]: what a new store
 /// is created with.
@@ -92,10 +92,10 @@ pub const SCHEMA_VERSION: &str = "32";
 ///   by the writers of a local place, of `is_name_ignored` and of a binding
 ///   ([`crate::item_store`]'s `item_row`), so that the index of what is unsent can leave out
 ///   what is left here without a walk up from each row. `is_executable` is the owner's
-///   executable bit of a file, this computer's alone. `online_only_below` and
-///   `unsent_below` say, on a directory's row, how many online-only files and how many
-///   unsent items that are not left here the folder shows below it at any depth (0 on a
-///   file's): three triggers keep them (`items_counts_below_insert`,
+///   executable bit of a file, this computer's alone. `files_below`, `online_only_below`
+///   and `unsent_below` say, on a directory's row, how many files OneDrive has, how many
+///   online-only files and how many unsent items that are not left here the folder shows
+///   below it at any depth (0 on a file's): three triggers keep them (`items_counts_below_insert`,
 ///   `items_counts_below_update`, `items_counts_below_delete`), run after a row is made,
 ///   after a statement writes what it counts for or its local place, and after it goes, so
 ///   that a folder's emblem is read from one row ([`crate::item_store`]'s `counts_below`). A row is made with, and moved to, only a local, an OneDrive and a synced parent that is
@@ -224,7 +224,7 @@ fn schema() -> String {
          CREATE TABLE activity (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL,
                                 path TEXT NOT NULL, detail TEXT NOT NULL);
          CREATE TABLE conflicts (kept_copy TEXT PRIMARY KEY, at INTEGER NOT NULL, original TEXT NOT NULL);",
-        counts_below_columns = COUNTS_BELOW_COLUMNS.join(", "),
+        counts_below_columns = COUNTS_BELOW_COLUMNS.map(|(_, column)| column).join(", "),
         counts_below = counts_below_schema(),
         step_memory = step_memory_schema(),
         place_change_records = place_change_records_schema(),

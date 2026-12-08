@@ -19,8 +19,9 @@ pub const XATTR_DRIVE: &str = "user.konedrive.drive";
 pub const XATTR_CTAG: &str = "user.konedrive.ctag";
 pub const XATTR_PROGRESS: &str = "user.konedrive.progress";
 /// "Always keep on this device": `"1"` on every item a pin holds for, its own or a
-/// directory's above it. The mount answers it from the store's pins and writes nothing on
-/// disk; the Dolphin plugin reads it by name (`docs/design/pinning.md` §2.2).
+/// directory's above it, and `"partial"` instead on such a directory with an exception from
+/// the pin below it. The mount answers it from the store's pins and writes nothing on disk;
+/// the Dolphin plugin reads it by name (`docs/design/pinning.md` §2.2).
 pub const XATTR_PIN: &str = "user.konedrive.pin";
 /// On an item with a change waiting to go up: `pending`, `uploading` or `blocked`. The
 /// mount answers it from the row and the plan and writes nothing on disk; Dolphin's

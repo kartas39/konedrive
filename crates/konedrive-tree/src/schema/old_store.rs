@@ -6,15 +6,15 @@
 //! that call with the origin left out.
 //!
 //! **Answers for:** `docs/design/decisions.md` §3.10: a store of any other version than
-//! this build's is rebuilt, as one that was lost is, but for the version just before,
-//! which is brought to this build's in place where the change between the two only adds or
+//! this build's is rebuilt, as one that was lost is, but for the versions just before,
+//! which are brought to this build's in place where the change between them only adds or
 //! makes an index anew — a rebuild loses the pins and the activity log, which an added
 //! column or an index made from the rows is no reason for.
 //! The cases, by what the file says of itself:
 //!
 //! - *this build's version*: used as it is.
 //! - *no file, or a database with no table*: the schema is made.
-//! - *the version before* (`MIGRATED_VERSION`): migrated in place, in one
+//! - *a version before* (`MIGRATED_VERSIONS`): migrated in place, in one
 //!   transaction with the new version's number; what it held is all there.
 //! - *any other version* — an older one (a folder of a version that kept placeholders
 //!   is refused before that, which is not this decision), a newer daemon's — *no
@@ -28,14 +28,16 @@
 //! (`sync_tasks::start_order::cancel_upload_sessions_of_old_store`), so that their empty
 //! files do not hold names in OneDrive. Here they are only counted.
 //!
-//! **The migration step**: version 32 adds the columns `online_only_below` and
-//! `unsent_below` of `items`, counted from the rows, and the triggers that keep them, to a
-//! store of version 31; a store of any older version is rebuilt.
+//! **The migration step**: version 33 adds the columns `files_below`, `online_only_below`
+//! and `unsent_below` of `items`, counted from the rows, and the triggers that keep them, to a
+//! store of version 31. Version 32, of development builds only, had the last two and triggers
+//! that kept them: it gets the first, every count anew and the triggers of this version. A
+//! store of any older version is rebuilt.
 //!
 //! **Tested without the rest:**
 // test: a_store_of_todays_version_is_used
 // test: a_store_of_an_older_version_is_rebuilt_and_never_migrated
-// test: a_store_of_the_version_before_is_migrated_in_place_and_keeps_what_it_held
+// test: a_store_of_a_version_before_is_migrated_in_place_and_keeps_what_it_held
 // test: a_store_of_an_unknown_version_is_rebuilt
 // test: a_file_that_is_no_database_is_rebuilt
 // test: a_store_that_cannot_be_read_for_another_reason_is_left_alone
@@ -51,11 +53,11 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension};
 
 use super::{at_version, SCHEMA_VERSION};
-use crate::item_store::{count_below_anew, counts_below_schema, COUNTS_BELOW_COLUMNS};
+use crate::item_store::{count_below_anew, counts_below_schema, COUNTS_BELOW_COLUMNS, COUNTS_BELOW_TRIGGERS};
 use crate::{meta, TreeError};
 
-/// The version before this build's: the one a store is brought from in place ([`migrate`]).
-const MIGRATED_VERSION: &str = "31";
+/// The versions before this build's: those a store is brought from in place ([`migrate`]).
+const MIGRATED_VERSIONS: [&str; 2] = ["31", "32"];
 
 /// What the file at the store's path says of itself, before anything is changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,7 +94,7 @@ pub enum OldStoreDecision {
     Use,
     /// No store: the schema is made.
     Make,
-    /// The version before this build's, which this build's differs from only by what it
+    /// A version before this build's, which this build's differs from only by what it
     /// adds and by an index made anew: the store is brought to this build's in place
     /// ([`migrate`]) and then used, with everything it held.
     Migrate,
@@ -121,19 +123,26 @@ pub fn decide_old_store(stored: &StoredVersion) -> OldStoreDecision {
     match stored {
         StoredVersion::NoStore => OldStoreDecision::Make,
         StoredVersion::Version(version) if version == SCHEMA_VERSION => OldStoreDecision::Use,
-        StoredVersion::Version(version) if version == MIGRATED_VERSION => OldStoreDecision::Migrate,
+        StoredVersion::Version(version) if MIGRATED_VERSIONS.contains(&version.as_str()) => OldStoreDecision::Migrate,
         StoredVersion::Version(_) | StoredVersion::NoVersion | StoredVersion::NotADatabase => OldStoreDecision::Rebuild,
     }
 }
 
-/// Brings the store behind `conn`, which is of [`MIGRATED_VERSION`], to this build's version:
-/// the columns of what each directory counts below it, counted from the rows, and then the
-/// triggers that keep them. One transaction with the version's number: a crash or an error
-/// leaves the store at the version it had.
+/// Brings the store behind `conn`, which is of one of [`MIGRATED_VERSIONS`], to this build's
+/// version: the columns of what each directory counts below it that it lacks, every count
+/// counted from the rows, and then the triggers that keep them, made anew. One transaction
+/// with the version's number: a crash or an error leaves the store at the version it had.
 fn migrate(conn: &Connection) -> Result<(), TreeError> {
-    let columns: String = COUNTS_BELOW_COLUMNS.iter().map(|column| format!("ALTER TABLE items ADD COLUMN {column};")).collect();
-    let step = format!("{columns} {}; {}", count_below_anew(), counts_below_schema());
-    at_version(conn, SCHEMA_VERSION, |tx| Ok(tx.execute_batch(&step)?))
+    at_version(conn, SCHEMA_VERSION, |tx| {
+        let has: Vec<String> = tx.prepare("SELECT name FROM pragma_table_info('items')")?.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?;
+        let columns: String = COUNTS_BELOW_COLUMNS
+            .iter()
+            .filter(|(name, _)| !has.iter().any(|has| has == name))
+            .map(|(_, column)| format!("ALTER TABLE items ADD COLUMN {column};"))
+            .collect();
+        let triggers: String = COUNTS_BELOW_TRIGGERS.iter().map(|trigger| format!("DROP TRIGGER IF EXISTS {trigger};")).collect();
+        Ok(tx.execute_batch(&format!("{triggers} {columns} {}; {}", count_below_anew(), counts_below_schema()))?)
+    })
 }
 
 /// Whether SQLite says of the file that it is no database, or is corrupt.
@@ -302,7 +311,7 @@ impl crate::TreeStore {
             OldStoreDecision::Migrate => {
                 migrate(&conn)?;
                 drop(conn);
-                tracing::info!("{} was of version {MIGRATED_VERSION} and is of version {SCHEMA_VERSION} now; what it held is kept", path.display());
+                tracing::info!("{} was {stored:?} and is of version {SCHEMA_VERSION} now; what it held is kept", path.display());
                 Ok((Self::open_file(path)?, StoreOrigin::Kept))
             }
             OldStoreDecision::Rebuild => {

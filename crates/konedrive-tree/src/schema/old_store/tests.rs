@@ -62,57 +62,67 @@ fn a_store_of_an_older_version_is_rebuilt_and_never_migrated() {
 }
 
 #[test]
-fn a_store_of_the_version_before_is_migrated_in_place_and_keeps_what_it_held() {
-    assert_eq!(decide_old_store(&StoredVersion::Version("31".to_owned())), OldStoreDecision::Migrate);
+fn a_store_of_a_version_before_is_migrated_in_place_and_keeps_what_it_held() {
+    // Version 31: this build's, without the columns of what a directory counts below it and
+    // without the triggers that keep them. Version 32, of development builds: with two of
+    // the columns and triggers that kept those.
+    let older_shapes = [
+        ("31", "ALTER TABLE items DROP COLUMN files_below; ALTER TABLE items DROP COLUMN online_only_below; ALTER TABLE items DROP COLUMN unsent_below;"),
+        (
+            "32",
+            "ALTER TABLE items DROP COLUMN files_below;
+             CREATE TRIGGER items_counts_below_insert AFTER INSERT ON items BEGIN SELECT 1; END;
+             CREATE TRIGGER items_counts_below_update AFTER UPDATE ON items BEGIN SELECT 1; END;
+             CREATE TRIGGER items_counts_below_delete AFTER DELETE ON items BEGIN SELECT 1; END;",
+        ),
+    ];
+    for (version, shape) in older_shapes {
+        assert_eq!(decide_old_store(&StoredVersion::Version(version.to_owned())), OldStoreDecision::Migrate, "version {version}");
 
-    // A store as version 31 had it: this build's, without the columns of what a directory
-    // counts below it and without the triggers that keep them.
-    let dir = tempfile::tempdir().unwrap();
-    let path = store_path(&dir);
-    let mut store = store_in_file_with_listed_root(&path);
-    let directory = show_listed_directory(&mut store, "D", "R", "d");
-    let file = show_listed_file(&mut store, "F", "D", "f", "h1");
-    let made = store.item_store().apply(&LocalVersionChange::Made { kind: ItemKind::File, place: ItemPlace { parent_local_item_id: directory, name: "new".into() }, content: Some(ContentVersion::ChangedHere { size: 0, mtime: 1, mtime_nsec: 0, change_count: 1 }), is_name_ignored: false, replaced: None }).unwrap();
-    let rows = [directory, file, made].map(|item| store.item_store().find_item(item).unwrap());
-    store.set_pin("F", true).unwrap();
-    drop(store);
-    Connection::open(&path)
-        .unwrap()
-        .execute_batch(
-            "DROP TRIGGER items_counts_below_insert; DROP TRIGGER items_counts_below_update; DROP TRIGGER items_counts_below_delete;
-             ALTER TABLE items DROP COLUMN online_only_below; ALTER TABLE items DROP COLUMN unsent_below;",
-        )
-        .unwrap();
-    set_stored_version(&path, "31");
+        let dir = tempfile::tempdir().unwrap();
+        let path = store_path(&dir);
+        let mut store = store_in_file_with_listed_root(&path);
+        let directory = show_listed_directory(&mut store, "D", "R", "d");
+        let file = show_listed_file(&mut store, "F", "D", "f", "h1");
+        let made = store.item_store().apply(&LocalVersionChange::Made { kind: ItemKind::File, place: ItemPlace { parent_local_item_id: directory, name: "new".into() }, content: Some(ContentVersion::ChangedHere { size: 0, mtime: 1, mtime_nsec: 0, change_count: 1 }), is_name_ignored: false, replaced: None }).unwrap();
+        let rows = [directory, file, made].map(|item| store.item_store().find_item(item).unwrap());
+        store.set_pin("F", true).unwrap();
+        drop(store);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("DROP TRIGGER items_counts_below_insert; DROP TRIGGER items_counts_below_update; DROP TRIGGER items_counts_below_delete;").unwrap();
+        conn.execute_batch(shape).unwrap();
+        drop(conn);
+        set_stored_version(&path, version);
 
-    let (mut store, origin) = TreeStore::open_with_origin(&path).unwrap();
-    assert_eq!(origin, StoreOrigin::Kept, "nothing is rebuilt: no full listing follows");
-    assert_eq!(store.meta("schema_version").unwrap().as_deref(), Some(SCHEMA_VERSION));
-    assert_eq!([directory, file, made].map(|item| store.item_store().find_item(item).unwrap()), rows, "the rows are as they were");
-    assert_eq!(store.delta_link().unwrap().as_deref(), Some("link"), "the listing goes on from where it was");
-    assert_eq!(store.pins().unwrap(), ["F".to_owned()], "the pins are kept");
-    let counts = store.item_store().reader().find_counts_below(directory).unwrap();
-    assert_eq!((counts.online_only_files, counts.unsent_items), (1, 1), "counted from the rows");
-    assert_counts_below_hold(&mut store);
-    store.item_store().set_content_presence(file, ContentPresence::OnDisk).unwrap();
-    assert_counts_below_hold(&mut store);
-    assert_eq!(store.item_store().reader().find_counts_below(LocalItemId::ROOT).unwrap().online_only_files, 0, "and kept by the triggers from then on");
+        let (mut store, origin) = TreeStore::open_with_origin(&path).unwrap();
+        assert_eq!(origin, StoreOrigin::Kept, "version {version}: nothing is rebuilt, no full listing follows");
+        assert_eq!(store.meta("schema_version").unwrap().as_deref(), Some(SCHEMA_VERSION));
+        assert_eq!([directory, file, made].map(|item| store.item_store().find_item(item).unwrap()), rows, "the rows are as they were");
+        assert_eq!(store.delta_link().unwrap().as_deref(), Some("link"), "the listing goes on from where it was");
+        assert_eq!(store.pins().unwrap(), ["F".to_owned()], "the pins are kept");
+        let counts = store.item_store().reader().find_counts_below(directory).unwrap();
+        assert_eq!((counts.files, counts.online_only_files, counts.unsent_items), (1, 1, 1), "version {version}: counted from the rows");
+        assert_counts_below_hold(&mut store);
+        store.item_store().set_content_presence(file, ContentPresence::OnDisk).unwrap();
+        assert_counts_below_hold(&mut store);
+        assert_eq!(store.item_store().reader().find_counts_below(LocalItemId::ROOT).unwrap().online_only_files, 0, "and kept by the triggers from then on");
 
-    // The columns and the triggers are those of a store made at this version.
-    let made = TreeStore::in_memory().unwrap();
-    let trigger_sql = |conn: &Connection| -> Vec<String> {
-        let mut statement = conn.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'items_counts_below_%' ORDER BY name").unwrap();
-        statement.query_map([], |row| row.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
-    };
-    assert_eq!(trigger_sql(&store.conn), trigger_sql(&made.conn));
-    assert_eq!(trigger_sql(&made.conn).len(), 3);
-    let item_columns = |conn: &Connection| -> Vec<(String, String, bool, Option<String>)> {
-        let mut statement = conn.prepare("SELECT name, type, \"notnull\", dflt_value FROM pragma_table_info('items')").unwrap();
-        statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).unwrap().collect::<Result<_, _>>().unwrap()
-    };
-    assert_eq!(item_columns(&store.conn), item_columns(&made.conn));
-    drop(store);
-    assert_eq!(TreeStore::open_with_origin(&path).unwrap().1, StoreOrigin::Kept, "migrated once, then used");
+        // The columns and the triggers are those of a store made at this version.
+        let made = TreeStore::in_memory().unwrap();
+        let trigger_sql = |conn: &Connection| -> Vec<String> {
+            let mut statement = conn.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'items_counts_below_%' ORDER BY name").unwrap();
+            statement.query_map([], |row| row.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
+        };
+        assert_eq!(trigger_sql(&store.conn), trigger_sql(&made.conn), "version {version}");
+        assert_eq!(trigger_sql(&made.conn).len(), 3);
+        let item_columns = |conn: &Connection| -> Vec<(String, String, bool, Option<String>)> {
+            let mut statement = conn.prepare("SELECT name, type, \"notnull\", dflt_value FROM pragma_table_info('items') ORDER BY name").unwrap();
+            statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).unwrap().collect::<Result<_, _>>().unwrap()
+        };
+        assert_eq!(item_columns(&store.conn), item_columns(&made.conn), "version {version}");
+        drop(store);
+        assert_eq!(TreeStore::open_with_origin(&path).unwrap().1, StoreOrigin::Kept, "migrated once, then used");
+    }
 }
 
 #[test]

@@ -608,8 +608,9 @@ progress, changing nothing:
   the old content from the cache.
 
 A program's own requests are never announced. `MarksChanged` tells a file manager to read the
-attributes of §3.5's last paragraph again: after a pin, after the plan changed what the sync mark
-says ([desktop.md](desktop.md)), and of a directory when what is below it turns — a count of its
+attributes of §3.5's last paragraph again: after a pin, on the item and on each directory above
+it, after the plan changed what the sync mark says ([desktop.md](desktop.md)), and of a directory
+when what is below it turns — a count of its
 row to or from 0, told by the store's thread after the job that wrote it
 (`TreeStore::watch_counts_below`), the first download below it begun or the last ended
 (`DirectoriesWithDownloads`), an item below it blocked or no longer (the plan's task).

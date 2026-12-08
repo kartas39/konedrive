@@ -21,8 +21,9 @@ inline constexpr char StateAttribute[] = "user.konedrive.state";
 inline constexpr char RootAttribute[] = "user.konedrive.root";
 /// "Always keep on this device": the mount answers it on every item a pin
 /// holds for -- the pinned file or folder and everything below it, but an
-/// item excepted from a folder's pin (`docs/design/pinning.md`). The item's
-/// own answer is the whole of it: nothing above the item is read.
+/// item excepted from a folder's pin (`docs/design/pinning.md`): `1`, and
+/// `partial` on a folder with such an exception below it. The item's own
+/// answer is the whole of it: nothing above or below the item is read.
 inline constexpr char PinAttribute[] = "user.konedrive.pin";
 /// Written by the daemon on an item with changes waiting to be uploaded
 /// (an unsent change, `docs/design/writes.md` §7): "pending", "uploading" or "blocked";
@@ -59,18 +60,32 @@ enum class UploadState {
     Blocked,
 };
 
-/// Windows-like, following the design: a cloud for online-only, an outline
-/// check for a hydrated file nobody asked to keep, a filled check for one
-/// that a pin holds for, and the syncing glyph for a file moving
-/// between states, for one pinned but not yet downloaded, and for one
-/// waiting to be uploaded; an error sign for one whose upload is blocked.
-/// A folder shows the same by what is below it.
+/// What `user.konedrive.pin` says.
+enum class Pin {
+    /// No attribute: no pin holds for the item.
+    None,
+    /// A pin holds for the item and, for a folder, for everything below it.
+    Whole,
+    /// A pin holds for the folder, and something below it is excepted from it.
+    Partial,
+};
+
+/// Following the design (`docs/design/desktop.md` §11.1): the shape says
+/// whether everything is on disk -- a check -- or not -- a cloud --, and the
+/// green fill whether a pin holds: whole, or with something below excepted.
+/// The syncing glyph for an item moving between states, for one pinned but
+/// not yet downloaded and for one waiting to be uploaded; an error sign for
+/// one whose upload is blocked. A folder shows the same by what is below it.
 enum class Emblem {
     None,
     Cloud,
     Syncing,
     CheckOutline,
     CheckFilled,
+    /// A folder alone: a pin with something below excepted, all on disk.
+    CheckHalf,
+    /// A folder alone: a pin with something below excepted, and not on disk.
+    CloudHalf,
     Error,
 };
 
@@ -105,11 +120,11 @@ QString physicalDirectory(const QString &dir);
 /// it does not.
 std::optional<QString> rootOf(const QString &dir, const RootMarkReader &hasMark = hasRootMark);
 
-/// Whether `path` itself -- a file or a folder, never following a symbolic
-/// link -- carries `user.konedrive.pin`.
-bool hasPinMark(const QString &path);
+/// What `user.konedrive.pin` on `path` itself -- a file or a folder, never
+/// following a symbolic link -- says. Any value but `partial` is a whole pin.
+Pin readPin(const QString &path);
 
-using PinMarkReader = std::function<bool(const QString &path)>;
+using PinReader = std::function<Pin(const QString &path)>;
 
 /// A file's emblem by `state`, following `pinned` (whether a pin holds for
 /// it) for the two hydrated cases and for an online-only file the sweep has
@@ -123,16 +138,17 @@ bool isDirectory(const QString &path);
 /// under way shows the syncing glyph and a blocked one the error sign,
 /// whatever else holds; for a folder, an upload below it does too. Otherwise
 /// a directory shows the syncing glyph while a file below it is being
-/// downloaded, else the filled check when a pin holds for it -- a file below
-/// may be excepted from the pin, and is not downloaded then --, else the
-/// cloud while a file below it is not on disk, else the outline check; one
-/// with no state shows the filled check when pinned, and nothing else. A file
-/// follows `emblemFor`.
-Emblem emblemForItem(ItemState state, bool isDir, bool pinned, UploadState upload = UploadState::None);
+/// downloaded. Then, while a file below it is not on disk: the cloud without
+/// a pin, the half-green cloud with a partial one, and the syncing glyph with
+/// a whole one, which downloads it. With every file below on disk: the
+/// outline check without a pin, the half-filled check with a partial one and
+/// the filled check with a whole one. One with no state shows a check by its
+/// pin alone, and nothing without one. A file follows `emblemFor`.
+Emblem emblemForItem(ItemState state, bool isDir, Pin pin, UploadState upload = UploadState::None);
 
 /// `path`'s emblem, from its own attributes alone: its upload state first,
 /// and only without one its state and pin.
-Emblem itemEmblem(const QString &path, const PinMarkReader &hasPin = hasPinMark);
+Emblem itemEmblem(const QString &path, const PinReader &readPin = konedrive::readPin);
 
 /// The overlay icon names Dolphin draws for `emblem`; empty for `Emblem::None`.
 QStringList overlayNames(Emblem emblem);

@@ -655,40 +655,51 @@ on this device shows it too. The mount answers them (`mount/item_lookup.rs`,
 - `user.konedrive.sync`: `blocked` when the folder or an item below it is blocked; else the
   folder's own `uploading` or `pending`; else `pending` while an item below it is unsent;
 - `user.konedrive.state`: `hydrating` while a file below it is being downloaded; else
-  `online-only` while a file below it is not on disk; else `hydrated`, an empty folder too; none
-  for a folder OneDrive does not have yet.
+  `online-only` while a file below it is not on disk; else `hydrated`. An empty folder, with no
+  file of OneDrive below it, keeps nothing on this device: `online-only`, but `hydrated` where a
+  pin holds for it, which keeps whatever comes. None for a folder OneDrive does not have yet;
+- `user.konedrive.pin`: `1` where a pin holds for the folder and everything below it, `partial`
+  where a pin holds for it and an item below it is excepted from the pin
+  ([pinning.md](pinning.md) §2.2).
 
-The plugin draws them as for a file, but for the pin, which comes before what is below a folder
-that is not downloading: a file below may be excepted from the folder's pin
-([pinning.md](pinning.md) §2.1).
+A folder's emblem answers two things of the folder itself: whether everything below it is on
+disk — a check — or not — a cloud —, and whether a pin holds for it — the green fill: whole, or
+half where something below is excepted from the pin. A folder that a whole pin holds for and that
+has a file below not on disk is being filled by the pin's downloads: the arrows.
 
-| A folder's state | Pinned | Emblem |
+| A folder's state | Pin | Emblem |
 |---|---|---|
-| `hydrating` | either | White circular arrows in a solid blue circle |
-| `online-only` | no | Blue cloud |
-| `hydrated` | no | Green check in an outlined circle |
-| `online-only`, `hydrated` or none | yes | White check in a solid green circle |
-| none | no | none |
+| `hydrating` | any | White circular arrows in a solid blue circle |
+| `online-only` | none | Blue cloud |
+| `online-only` | `partial` | Blue cloud, its left half filled green |
+| `online-only` | `1` (its downloads are queued) | White circular arrows in a solid blue circle |
+| `hydrated` | none | Green check in an outlined circle |
+| `hydrated` | `partial` | Check in a circle filled green on its left half |
+| `hydrated` | `1` | White check in a solid green circle |
+| none | none | none |
+| none | `partial`, `1` | the check of `hydrated` |
 
 What a folder's attributes are answered from is read without a walk of what it holds: how many
-online-only files and how many unsent items are below each directory is kept on the directory's
-row of the store by triggers (`item_store/counts_below.rs`), a download below it is the mount's
+files, how many online-only files and how many unsent items are below each directory is kept on
+the directory's row of the store by triggers (`item_store/counts_below.rs`), an exception below it
+is found from the few exceptions up (`ItemReader::has_exception_below`), a download below it is the mount's
 count (`mount/directories_with_downloads.rs`), and a blocked item below it the plan's last answers
 (`PublishedPlan::is_blocked_below`). The folder of an account itself has no emblem: Dolphin asks
 the plugin about an item by its parent, which is in no folder.
 
-All five emblems are SVGs bundled into the overlay plugin.
+All seven emblems are SVGs bundled into the overlay plugin.
 
 "Pinned" is `user.konedrive.pin` on the item itself, read fresh at every call: the mount answers
 it on every item a pin holds for, and not on an item excepted from a directory's pin
-([pinning.md](pinning.md) §2.2), so nothing above the item is read. A file is inside a folder when a directory above it carries
+([pinning.md](pinning.md) §2.2), so nothing above or below the item is read. A file is inside a folder when a directory above it carries
 `user.konedrive.root`; ancestors are resolved with `lstat` and `readlink` per component, so a
 symbolic link out of the folder does not count as inside. The root answer is cached per directory
 while an inotify watch on that directory stays in place, for the 256 most recently shown
 directories. `IN_ATTRIB` on a watched directory reports a change of a child's attributes, which the
 mount's announcements make ([mount.md](mount.md) §9), so the emblems update live; a folder's is
 announced when what is below it turns: a count to or from 0, the first download below it begun or
-the last ended, an item below it blocked or no longer. Emblems need no
+the last ended, an item below it blocked or no longer, a pin or an exception set or taken off below
+it. Emblems need no
 call to the daemon. With the daemon stopped the folder is the backing directory, whose downloaded
 copies carry the marks the mount's steps leave on them ([mount.md](mount.md) §3.5): they show as
 downloaded, and the user's own files show none.

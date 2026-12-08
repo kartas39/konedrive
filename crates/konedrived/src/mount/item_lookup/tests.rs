@@ -507,15 +507,20 @@ fn the_state_attribute_per_case() {
 
 #[test]
 fn the_state_attribute_of_a_directory_per_case() {
-    for is_downloading_below in [false, true] {
-        for online_only_files_below in [0, 3] {
-            assert_eq!(decide_directory_state(false, is_downloading_below, online_only_files_below), None, "a directory OneDrive has not yet has none");
+    let below = |files, online_only_files| CountsBelow { files, online_only_files, unsent_items: 0 };
+    let (empty, on_disk, online_only) = (below(0, 0), below(3, 0), below(3, 2));
+    for is_pinned in [false, true] {
+        for is_downloading_below in [false, true] {
+            for counts in [empty, on_disk, online_only] {
+                assert_eq!(decide_directory_state(false, is_pinned, is_downloading_below, counts), None, "a directory OneDrive has not yet has none");
+                assert_eq!(decide_directory_state(true, is_pinned, true, counts), Some(State::Hydrating), "a download below comes first");
+            }
         }
+        assert_eq!(decide_directory_state(true, is_pinned, false, online_only), Some(State::OnlineOnly));
+        assert_eq!(decide_directory_state(true, is_pinned, false, on_disk), Some(State::Hydrated), "every file below is on disk");
     }
-    assert_eq!(decide_directory_state(true, true, 0), Some(State::Hydrating));
-    assert_eq!(decide_directory_state(true, true, 3), Some(State::Hydrating), "a download below comes first");
-    assert_eq!(decide_directory_state(true, false, 3), Some(State::OnlineOnly));
-    assert_eq!(decide_directory_state(true, false, 0), Some(State::Hydrated), "every file below is on disk, or there is none");
+    assert_eq!(decide_directory_state(true, false, false, empty), Some(State::OnlineOnly), "an empty one keeps nothing on this device");
+    assert_eq!(decide_directory_state(true, true, false, empty), Some(State::Hydrated), "unless a pin holds for it");
 }
 
 #[test]
@@ -543,7 +548,9 @@ fn a_directory_is_answered_by_what_is_below_it() {
     let state = |node| find_xattr(&fixture, &lookup, node, XATTR_STATE);
     let sync_mark = |node| find_xattr(&fixture, &lookup, node, XATTR_SYNC);
     assert_eq!([state(docs), state(inner)].map(Result::unwrap), ["online-only", "online-only"], "a file below is not on disk, at any depth");
-    assert_eq!(state(empty).unwrap(), "hydrated");
+    assert_eq!(state(empty).unwrap(), "online-only", "no file below it");
+    fixture.write_rows(move |store| store.item_store().set_item_pin(empty, true));
+    assert_eq!(state(empty).unwrap(), "hydrated", "a pin holds for it");
     assert_eq!(errno_of(sync_mark(docs)), Some(Errno::ENODATA), "nothing below is unsent");
 
     let place = |node, parent, name: &str| (node, Some(ItemPlace { parent_local_item_id: parent, name: name.into() }));
@@ -591,6 +598,25 @@ fn the_pin_attribute_is_the_rows_pin() {
     assert_eq!(find_xattr(&fixture, &lookup, docs.local_item_id, XATTR_PIN).unwrap(), "1");
     assert_eq!(find_xattr(&fixture, &lookup, inside.local_item_id, XATTR_PIN).unwrap(), "1", "a directory's pin holds for what is in it");
     assert_eq!(errno_of(find_xattr(&fixture, &lookup, outside.local_item_id, XATTR_PIN)), Some(Errno::ENODATA));
+}
+
+#[test]
+fn the_pin_attribute_of_a_directory_says_an_exception_below_it() {
+    let fixture = ItemFixture::new();
+    let lookup = lookup(&fixture);
+    let docs = fixture.show_onedrive_directory("docs").local_item_id;
+    let inner = fixture.show_onedrive_directory("docs/inner").local_item_id;
+    let file = fixture.show_onedrive_file("docs/inner/a.txt", b"hello").local_item_id;
+    let beside = fixture.show_onedrive_directory("docs/beside").local_item_id;
+    let pin = |node| find_xattr(&fixture, &lookup, node, XATTR_PIN);
+    fixture.write_rows(move |store| store.item_store().set_item_pin(docs, true));
+    fixture.write_rows(move |store| store.item_store().set_item_pin(file, false));
+    assert_eq!([pin(docs), pin(inner), pin(beside)].map(Result::unwrap), ["partial", "partial", "1"], "every directory above the exception");
+    assert_eq!(errno_of(pin(file)), Some(Errno::ENODATA), "no pin holds for the excepted file");
+    assert_eq!(errno_of(pin(ROOT)), Some(Errno::ENODATA), "nor for the root, whatever is below it");
+
+    fixture.write_rows(move |store| store.item_store().set_item_pin(file, true));
+    assert_eq!([pin(docs), pin(inner)].map(Result::unwrap), ["1", "1"], "pinned again: whole");
 }
 
 #[test]

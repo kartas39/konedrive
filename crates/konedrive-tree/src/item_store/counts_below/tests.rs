@@ -34,6 +34,28 @@ fn each_directory_counts_what_is_below_it_at_any_depth() {
 }
 
 #[test]
+fn a_file_counts_below_once_onedrive_has_it_and_until_it_goes() {
+    let mut store = store_with_listed_root();
+    let a = show_listed_directory(&mut store, "A", "R", "a");
+    let b = show_listed_directory(&mut store, "B", "R", "b");
+    let files = |store: &mut TreeStore| [a, b, ROOT].map(|directory| store.item_store().reader().find_counts_below(directory).unwrap().files);
+    assert_eq!(files(&mut store), [0, 0, 0], "an empty directory has none");
+
+    make_file(&mut store, a, "new");
+    assert_eq!(files(&mut store), [0, 0, 0], "a file OneDrive has not yet");
+    let file = show_listed_file(&mut store, "F", "A", "f", "h1");
+    assert_eq!(files(&mut store), [1, 0, 1]);
+    store.item_store().set_content_presence(file, ContentPresence::OnDisk).unwrap();
+    assert_eq!(files(&mut store), [1, 0, 1], "on disk or not");
+
+    store.item_store().apply(&LocalVersionChange::Moved { item: file, place: place(b, "f"), is_name_ignored: false }).unwrap();
+    assert_eq!(files(&mut store), [0, 1, 1], "moved");
+    store.item_store().apply(&LocalVersionChange::Removed { item: file }).unwrap();
+    assert_eq!(files(&mut store), [0, 0, 0], "removed: the folder does not show it");
+    assert_counts_below_hold(&mut store);
+}
+
+#[test]
 fn a_file_downloaded_freed_up_or_removed_changes_the_count_of_every_directory_above_it() {
     let mut store = store_with_listed_root();
     let a = show_listed_directory(&mut store, "A", "R", "a");

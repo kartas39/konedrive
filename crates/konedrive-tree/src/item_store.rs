@@ -112,7 +112,7 @@ pub(crate) use item_row::find_item;
 pub(crate) use item_row::find_bound_item as find_item_bound_to;
 pub(crate) use onedrive_versions::confirm_onedrive_version_of_item;
 pub use counts_below::{CountsBelow, CountsBelowWatcher};
-pub(crate) use counts_below::{count_anew as count_below_anew, schema as counts_below_schema, COLUMNS as COUNTS_BELOW_COLUMNS};
+pub(crate) use counts_below::{count_anew as count_below_anew, schema as counts_below_schema, COLUMNS as COUNTS_BELOW_COLUMNS, TRIGGERS as COUNTS_BELOW_TRIGGERS};
 pub use step_commit::{ConfirmedItem, StepCommitOutcome};
 pub use full_listing_request::FullListingCause;
 pub use item_pins::PinChange;

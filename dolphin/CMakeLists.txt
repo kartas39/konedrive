@@ -44,6 +44,8 @@ qt_add_resources(konedriveoverlay overlay_badges
         icons/online-only.svg
         icons/locally-available.svg
         icons/kept-on-device.svg
+        icons/partly-kept.svg
+        icons/partly-kept-online-only.svg
         icons/syncing.svg
         icons/upload-blocked.svg)
 
