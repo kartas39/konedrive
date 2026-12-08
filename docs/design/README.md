@@ -157,7 +157,7 @@ setuid program involved, and it is the system's.
 |---|---|
 | The folders | one per account, anywhere the user owns, on a filesystem that passes the probe; chosen when the account is added; never one inside another |
 | The backing directory | the folder itself, under its mount: reached by the daemon through a descriptor opened before the mount; a plain directory showing the downloaded files, without its write bits, while no daemon runs |
-| Daemon configuration | `~/.config/konedrive/config.toml`: the client id, the transfer and pause settings, and each account with its label, mode, drive and folder ([accounts.md](accounts.md)) |
+| Daemon configuration | `~/.config/konedrive/config.toml`: the transfer and pause settings, and each account with its label, mode, drive, folder and, when it has one, its own app registration ([accounts.md](accounts.md)) |
 | The store: the rows, what the steps remember, the pins, the activity log, the conflicts | `$XDG_STATE_HOME/konedrive/accounts/<account id>/fuse.sqlite` |
 | Cached account name and quota | `$XDG_STATE_HOME/konedrive/accounts/<account id>/account.json` |
 | Refresh tokens | the Secret Service (KWallet), one item per account; never written anywhere else |

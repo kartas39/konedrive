@@ -2,8 +2,7 @@
  "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
 <node>
   <!-- /org/konedrive/Accounts/<id>: one Microsoft account, its sign-in state
-       and account info. Tokens are never exposed. The client id every
-       account signs in with is Accounts.ClientId. -->
+       and account info. Tokens are never exposed. -->
   <interface name="org.konedrive.Account">
     <!-- A sign-in as a different Microsoft account than this one's, or as one
          already connected as another account, ends in State "signed-out"
@@ -47,11 +46,48 @@
       <arg name="force" type="b" direction="in"/>
       <arg name="sign_in_url" type="s" direction="out"/>
     </method>
+    <!-- Changes the app registration the account signs in with, as SetMode
+         switches to read-write: answers the URL of a sign-in with the new
+         registration, which the caller opens, as for BeginSignIn, and nothing
+         changes until that sign-in has reached the drive config.toml records
+         for the account. client_id and tenant are as Accounts.SignIn takes
+         them: two empty strings for KOneDrive's own. The tenant goes with the
+         registration, not with the OneDrive: the organization never changes,
+         and another drive is refused. The registration the account has
+         already: an empty URL, and only the sign-in waiting for its browser
+         is given up. Refused InvalidArgs with
+         SignIn's messages, and Failed for an account being removed, when the
+         listener cannot be bound, and for an account with no drive recorded
+         whose drive cannot be learned now. The sign-in asks for the scope of
+         the account's mode, pinned to its email when it is read-write. A call
+         that starts it clears LastError. State does not change while it waits:
+         a signed-in account goes on syncing, a signed-out one stays signed
+         out. One sign-in at a time: a newer BeginSignIn or SetAppRegistration,
+         a SetMode that starts a sign-in or makes a signed-in account
+         read-only, or CancelSignIn gives up the one waiting for its browser,
+         which ends saying nothing. On success config.toml is written, then
+         the new refresh token stored (a wallet that does not take it has
+         config.toml written back, a write that can fail too), ClientId and
+         Tenant change, and the account goes on with its folder, files, pins
+         and unsent changes as they were; a signed-out account is signed in,
+         and what Microsoft granted decides Mode. Otherwise only LastError
+         changes, saying why: another drive, a sign-in that failed or timed
+         out, or the wallet or config.toml not taking it. -->
+    <method name="SetAppRegistration">
+      <arg name="client_id" type="s" direction="in"/>
+      <arg name="tenant" type="s" direction="in"/>
+      <arg name="sign_in_url" type="s" direction="out"/>
+    </method>
     <!-- The last element of this object's path: 12 lowercase hex
          characters, no other account's (a removed account's may come
          again). -->
     <property name="Id" type="s" access="read"/>
     <property name="Label" type="s" access="read"/>
+    <!-- The account's app registration, which only SetAppRegistration changes:
+         ClientId is its own client ID, empty for KOneDrive's; Tenant is the
+         tenant it signs in at, as stored, empty for common. -->
+    <property name="ClientId" type="s" access="read"/>
+    <property name="Tenant" type="s" access="read"/>
     <!-- The mode the account runs in: "read-only" | "read-write". It is
          "read-write" only while config.toml says so, and its token carries
          Files.ReadWrite and reaches the drive config.toml records for the

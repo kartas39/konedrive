@@ -7,8 +7,7 @@ use std::sync::{Mutex, MutexGuard};
 use crate::config::atomic::write_atomic;
 use crate::config::migrate::V1Config;
 use crate::config::{
-    check_label, is_valid_client_id, AccountConfig, AccountId, Config, ConfigTrouble, DriveId, Mode, OnBattery, Origin, Paths,
-    RootConfig, DEFAULT_CLIENT_ID,
+    check_label, AccountConfig, AccountId, AppRegistration, Config, ConfigTrouble, DriveId, Mode, OnBattery, Origin, Paths, RootConfig,
 };
 
 /// Why a [`ConfigStore`] call changed nothing.
@@ -27,8 +26,6 @@ pub enum ConfigError {
     /// A label [`check_label`] refuses, with the reason (`InvalidArgs`).
     #[error("{0}")]
     InvalidLabel(String),
-    #[error("invalid client ID: expected a GUID like 00000000-0000-0000-0000-000000000000")]
-    InvalidClientId,
     /// [`ConfigStore::record_drive`] of a drive another account has; its label.
     #[error("this Microsoft account is already connected as '{0}'")]
     DriveTaken(String),
@@ -103,7 +100,11 @@ fn read(file: &Path) -> Result<FileRead, String> {
             let config = toml::from_str(&text).map_err(unreadable)?;
             Ok(FileRead::V1 { text, config })
         }
-        Some(toml::Value::Integer(2)) => Ok(FileRead::V2(toml::from_str(&text).map_err(unreadable)?)),
+        Some(toml::Value::Integer(2)) => {
+            let mut config: Config = toml::from_str(&text).map_err(unreadable)?;
+            config.drop_konedrive_client_ids();
+            Ok(FileRead::V2(config))
+        }
         Some(toml::Value::Integer(n)) if *n > 2 => Err(format!(
             "{} was written by a newer version of konedrive (configuration version {n})",
             file.display()
@@ -170,11 +171,9 @@ impl ConfigStore {
         self.lock().config.account(id).cloned()
     }
 
-    /// The application's client ID: the one set in `config.toml`, or else konedrive's own
-    /// ([`DEFAULT_CLIENT_ID`]), so that signing in needs nothing from the user.
-    pub(crate) fn client_id(&self) -> String {
-        let set = self.lock().config.client_id.clone();
-        if set.is_empty() { DEFAULT_CLIENT_ID.to_owned() } else { set }
+    /// The app registration account `id` signs in with ([`Config::app_registration`]).
+    pub(crate) fn app_registration(&self, id: &AccountId) -> AppRegistration {
+        self.lock().config.app_registration(id)
     }
 
     pub(crate) fn is_poisoned(&self) -> bool {
@@ -239,19 +238,6 @@ impl ConfigStore {
         self.update(|config| match config.account_mut(id) {
             Some(account) => change(account),
             None => Err(ConfigError::NoAccount(id.clone()).into()),
-        })
-    }
-
-    /// `Accounts.SetClientId`'s write. The rule that no account may be signing in or
-    /// signed in is the caller's.
-    pub fn set_client_id(&self, id: &str) -> Result<(), ConfigError> {
-        let id = id.trim();
-        if !is_valid_client_id(id) {
-            return Err(ConfigError::InvalidClientId);
-        }
-        self.update(|config| {
-            config.client_id = id.to_owned();
-            Ok(())
         })
     }
 

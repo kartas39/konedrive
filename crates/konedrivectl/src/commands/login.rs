@@ -15,14 +15,8 @@ pub(crate) const SIGN_IN_WAIT: Duration = Duration::from_secs(6 * 60);
 /// adds none: with no account at all it is refused, and the refusal names `account add`.
 pub(crate) async fn login(daemon: &Daemon, option: Option<&str>) -> anyhow::Result<()> {
     // An unreadable configuration first, then a name that fits no account, several accounts
-    // and none named, or no account at all: before the client ID.
+    // and none named, or no account at all.
     let chosen = daemon.chosen(option).await?.account;
-    if daemon.manager.client_id().await?.is_empty() {
-        bail!(
-            "no client ID is set yet. Save the Application (client) ID of your Microsoft Entra app \
-             registration first: `konedrivectl set-client-id <id>` (see the README)"
-        );
-    }
     let proxy = daemon.account(&chosen.path).await?;
     let result = proxy.begin_sign_in().await;
     let url = result.map_err(|e| anyhow!(explain_account_error(AccountAction::SignIn(&chosen.label), &e)))?;

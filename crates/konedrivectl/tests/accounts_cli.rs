@@ -233,3 +233,56 @@ async fn what_the_cli_says_of_a_label_is_what_the_daemon_takes() {
     assert!(told.contains("at most 40"), "{told}");
     assert!(!told.contains("no \"@\""), "the CLI says a label has no \"@\", and the daemon takes one: {told}");
 }
+
+/// `account add --client-id --tenant` adds the account with its own app registration, whose
+/// address is the tenant's; `account app-registration` changes it, by a sign-in that must
+/// reach the account's own OneDrive, and says what it is. The command line refuses `--tenant`
+/// alone and `--konedrive` with `--client-id`; the daemon refuses what is not a registration.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_account_is_added_with_its_own_registration_and_changed_back() {
+    const OWN: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    let bus = TestBus::start();
+    let dir = tempfile::tempdir().unwrap();
+    let server = wiremock::MockServer::start().await;
+    common::mock_identity(&server, "ann-code", "AT1", "ann@outlook.com", "D1").await;
+    common::mock_identity(&server, "bob-code", "AT2", "bob@live.com", "D2").await;
+    let _daemon = common::start_daemon_signing_in(&bus, dir.path(), &server).await;
+    let signing_in = |args: &'static [&'static str], answer: &'static str| {
+        let address = bus.address().to_owned();
+        async move { tokio::task::spawn_blocking(move || common::run_signing_in(&address, args, answer)).await.unwrap() }
+    };
+
+    for args in [["account", "add", "--tenant", "consumers"], ["account", "app-registration", "--tenant", "consumers"]] {
+        assert_eq!(failed(&bus, &args, &[]).0, 2, "{args:?}");
+    }
+    let (status, told) = failed(&bus, &["account", "add", "--client-id", OWN, "--tenant", "a/b"], &[]);
+    assert_eq!(status, 1);
+    assert!(told.contains("cannot start signing in, and no account was added: invalid tenant: expected a Directory"), "{told}");
+
+    let out = signing_in(&["account", "add", "--client-id", OWN, "--tenant", "contoso.onmicrosoft.com"], "code=ann-code").await;
+    assert!(out.status.success(), "{out:?}");
+    let url = out_text(&out).split_whitespace().find(|w| w.starts_with("http")).unwrap_or_default().to_owned();
+    assert!(url.contains("/contoso.onmicrosoft.com/oauth2/v2.0/authorize") && url.contains(OWN), "{url}");
+    assert!(succeeded(&bus, &["account", "list"], &[]).contains("your own"));
+    assert!(succeeded(&bus, &["account", "app-registration"], &[]).contains("Tenant:     contoso.onmicrosoft.com\n"));
+
+    assert_eq!(failed(&bus, &["account", "app-registration", "--client-id", OWN, "--konedrive"], &[]).0, 2);
+    let (_, told) = failed(&bus, &["account", "app-registration", "--client-id", "abc"], &[]);
+    assert!(told.contains("cannot change the app registration of ann@outlook.com: invalid client ID"), "{told}");
+    let said = succeeded(&bus, &["account", "app-registration", "--client-id", OWN, "--tenant", "contoso.onmicrosoft.com"], &[]);
+    assert_eq!(said, "Already on this app registration.\n");
+
+    // Another OneDrive: refused, and the account keeps its registration.
+    let out = signing_in(&["account", "app-registration", "--konedrive"], "code=bob-code").await;
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(err_text(&out).contains("signed in to a different OneDrive than ann@outlook.com"), "{out:?}");
+    assert!(succeeded(&bus, &["account", "list"], &[]).contains("your own"));
+
+    let out = signing_in(&["account", "app-registration", "--konedrive"], "code=ann-code").await;
+    assert!(out.status.success(), "{out:?}");
+    let said = out_text(&out);
+    assert!(said.starts_with("To change the app registration of ann@outlook.com, sign in on the Microsoft sign-in page."), "{said}");
+    assert!(said.contains(DEFAULT_CLIENT_ID), "{said}");
+    assert!(said.ends_with("Signed in with the new app registration.\n"), "{said}");
+    assert_eq!(succeeded(&bus, &["account", "app-registration"], &[]), "KOneDrive's own app registration\n");
+}

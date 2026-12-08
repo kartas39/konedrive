@@ -62,9 +62,6 @@ impl AccountService {
         if snapshot.mode == Mode::ReadWrite {
             return Ok(String::new());
         }
-        if snapshot.client_id.is_empty() {
-            return Err(ModeError::Failed(AccountError::NoClientId.to_string()));
-        }
         // The sign-in is taken only for the account's recorded drive: with none recorded it
         // could only fail, after the trip through the browser. So the drive is asked for now,
         // and the switch refused before any URL when it cannot be recorded.
@@ -73,7 +70,7 @@ impl AccountService {
                 return Err(ModeError::Failed(format!("{DRIVE_NOT_KNOWN} ({e})")));
             }
         }
-        let browser = Attempt::bind(self.oauth_client(&snapshot.client_id, Mode::ReadWrite)).await.map_err(|failure| ModeError::Failed(failure.to_string()))?;
+        let browser = Attempt::bind(self.oauth_client(&snapshot.registration, Mode::ReadWrite)).await.map_err(|failure| ModeError::Failed(failure.to_string()))?;
         // Pinned to this account: the password asked for again, its email filled
         // in, so that a browser signed in to another account cannot consent for it.
         let url = self.authorize_url(&browser);
@@ -84,6 +81,11 @@ impl AccountService {
             // meantime must not have their attempt cancelled by this switch.
             if self.state.get().state != SignInState::SignedIn {
                 return Err(not_signed_in());
+            }
+            // A change of the app registration that went through meanwhile: this sign-in, of
+            // the registration before, cannot be taken.
+            if self.state.get().registration != snapshot.registration {
+                return Err(ModeError::Failed(REGISTRATION_CHANGED.into()));
             }
             // A switch still waiting for its browser gives way to this one.
             session.generation += 1;
@@ -458,6 +460,10 @@ fn read_write_refusal(config: &Config, id: &AccountId, drive: &DriveId, who: &st
     }
     None
 }
+
+/// What a switch to read-write is refused with when the account's app registration changed
+/// while it was being started: its sign-in was made for the registration before.
+const REGISTRATION_CHANGED: &str = "the account's app registration changed meanwhile; switch it to read-write again";
 
 /// How long the account waits before it asks its folder again whether a request that
 /// changes OneDrive is still in flight (the folder's own wait for it is bounded, and comes

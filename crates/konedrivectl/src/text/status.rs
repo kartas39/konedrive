@@ -7,12 +7,6 @@ use super::formats::{checked_text, human_bytes, local_time, seconds_text};
 use super::transfers::waiting_download_text;
 use super::uploads::{space_waiting_text, waiting_text};
 
-/// `status`'s `Client ID:` line: `Accounts.ClientId`, one for every account.
-pub fn client_id_line(client_id: &str) -> String {
-    let shown = if client_id.is_empty() { "(not set)" } else { client_id };
-    format!("{:<12}{shown}\n", "Client ID:")
-}
-
 /// `status`'s `Problem:` line: trouble that belongs to no account (`Accounts.LastError`);
 /// nothing when there is none.
 pub fn problem_line(trouble: &str) -> String {
@@ -58,7 +52,38 @@ pub struct AccountStatus {
     pub not_updated: String,
     /// `Transfers.RetryAfter`: seconds left of the wait OneDrive asked for; 0 with none.
     pub retry_after: u32,
+    /// `Account.ClientId` and `Account.Tenant`: the account's own app registration, an empty
+    /// client ID for KOneDrive's.
+    pub registration: Option<(String, String)>,
 }
+
+/// The lines of an account's own app registration, in `status` and `account app-registration`:
+/// its client ID and its tenant (`Account.ClientId`, `Account.Tenant`); nothing for an
+/// account on KOneDrive's, `client_id` empty.
+pub fn registration_lines(client_id: &str, tenant: &str) -> String {
+    if client_id.is_empty() {
+        return String::new();
+    }
+    let tenant = if tenant.is_empty() { "common (any organization and personal accounts)" } else { tenant };
+    format!("{:<12}{client_id} (your own app registration)\n{:<12}{tenant}\n", "Client ID:", "Tenant:")
+}
+
+/// `account app-registration` with no option: the account's own registration as `status`
+/// says it, under the account's label when there are several (`tag`); for an account on
+/// KOneDrive's, that.
+pub fn registration_shown_text(tag: &str, client_id: &str, tenant: &str) -> String {
+    if client_id.is_empty() {
+        return format!("{tag}KOneDrive's own app registration\n");
+    }
+    let heading = if tag.is_empty() { String::new() } else { format!("{}\n", tag.trim_end()) };
+    format!("{heading}{}", registration_lines(client_id, tenant))
+}
+
+/// `account app-registration` asked for the registration the account has already.
+pub const ALREADY_ON_REGISTRATION: &str = "Already on this app registration.";
+
+/// `account app-registration`, done.
+pub const REGISTRATION_CHANGED: &str = "Signed in with the new app registration.";
 
 /// The `Overall:` line's text, in `status` and `sync status`: the state the daemon decided
 /// (`Folder.Overall`), said in words by its reason. The reasons that are about a sentence
@@ -91,7 +116,6 @@ pub fn overall_text(overall: &Overall, trouble: &str, not_updated: &str, retry_a
         Some(Reason::Trouble) => said("something is wrong"),
         Some(Reason::Paused) => "you paused syncing".to_owned(),
         Some(Reason::HeldBack) => "the account holds back by itself".to_owned(),
-        // TODO: wording
         Some(Reason::Throttled) if retry_after == 0 => "OneDrive asked to wait".to_owned(),
         Some(Reason::Throttled) => format!("OneDrive asked to wait: {} left", seconds_text(u64::from(retry_after))),
         Some(Reason::UpToDate) => "up to date".to_owned(),
@@ -100,13 +124,12 @@ pub fn overall_text(overall: &Overall, trouble: &str, not_updated: &str, retry_a
     format!("{state} — {words}")
 }
 
-/// `status` for one account. `client_id` is `Some` when this account is all `status` shows:
-/// its label and the client ID are printed with it. When `status` shows several, the client
-/// ID is printed once above them and each block is headed by its label: `None`.
-pub fn status_text(status: &AccountStatus, client_id: Option<&str>) -> String {
+/// `status` for one account. `alone` when this account is all `status` shows: its label is
+/// printed with it. When `status` shows several, each block is headed by its label.
+pub fn status_text(status: &AccountStatus, alone: bool) -> String {
     let mut out = String::new();
     let mut line = |label: &str, value: &str| out.push_str(&format!("{label:<12}{value}\n"));
-    if let (Some(_), Some(label)) = (client_id, &status.label) {
+    if let (true, Some(label)) = (alone, &status.label) {
         line("Label:", label);
     }
     if let Some(state) = &status.state {
@@ -115,9 +138,10 @@ pub fn status_text(status: &AccountStatus, client_id: Option<&str>) -> String {
     if let Some(overall) = &status.overall {
         line("Overall:", &overall_text(overall, &status.trouble, &status.not_updated, status.retry_after));
     }
-    if let Some(client_id) = client_id {
-        line("Client ID:", if client_id.is_empty() { "(not set)" } else { client_id });
+    if let Some((client_id, tenant)) = &status.registration {
+        out.push_str(&registration_lines(client_id, tenant));
     }
+    let mut line = |label: &str, value: &str| out.push_str(&format!("{label:<12}{value}\n"));
     if let Some(mode) = &status.mode {
         match status.read_only_wish {
             Some(unsent) => line("Mode:", &format!("{mode}, {}", switching_text(unsent))),
@@ -139,7 +163,6 @@ pub fn status_text(status: &AccountStatus, client_id: Option<&str>) -> String {
 }
 
 /// An account that keeps a wish for read-only, in words.
-// TODO: wording
 fn switching_text(unsent: u64) -> String {
     match unsent {
         1 => "switching to read-only: 1 change still to send".to_owned(),
@@ -149,7 +172,6 @@ fn switching_text(unsent: u64) -> String {
 
 /// The two ways out of a switch to read-only that waits. `prefix` is the command with the
 /// account chosen.
-// TODO: wording
 fn switching_ways_out_text(prefix: &str) -> String {
     format!(
         "It switches by itself once they are sent. `{prefix} account mode read-only --force` switches now: what is \
@@ -176,7 +198,6 @@ pub fn mode_shown_text(tag: &str, prefix: &str, mode: &str, read_only_wish: Opti
 }
 
 /// `account mode read-write` of an account that waited to switch to read-only, done.
-// TODO: wording
 pub const SWITCH_CANCELLED: &str = "Read-write: the switch to read-only is cancelled, and changes go on being uploaded.";
 
 /// What came of `account mode read-only`, as the account says it afterwards.
@@ -204,7 +225,6 @@ pub fn decide_read_only_asked(mode: &str, read_only_wish: Option<u64>) -> ReadOn
 
 /// `account mode read-only`, done. `tag` is what a success line starts with, `prefix` the
 /// command with the account chosen.
-// TODO: wording
 pub fn read_only_asked_text(tag: &str, prefix: &str, asked: ReadOnlyAsked) -> String {
     match asked {
         ReadOnlyAsked::Switched => format!(
@@ -436,7 +456,6 @@ pub fn paused_text(until: i64, prefix: &str) -> String {
 /// `sync status`'s `Asked to wait:` line, while OneDrive's `Retry-After` runs: the time left
 /// (`Transfers.RetryAfter`), what it means for a file that is not downloaded, and the first
 /// file a program was refused meanwhile (`Transfers.RetryAfterRefusal`), when one was.
-// TODO: wording
 pub fn asked_to_wait_text(retry_after: u32, refusal: &str) -> String {
     let mut said = format!("{} left: OneDrive asked for it; a file that is not downloaded cannot be read until then", seconds_text(u64::from(retry_after)));
     if !refusal.is_empty() {

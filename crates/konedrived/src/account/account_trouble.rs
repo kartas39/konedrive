@@ -1,8 +1,10 @@
 //! What went wrong for an account, as cases with their data: a sign-in in the browser
 //! ([`SignInFailure`]), a sign-in refused for the account ([`Refused`]), a switch to
-//! read-write ([`ReadWriteFailure`]), and what the account's `LastError` says
+//! read-write ([`ReadWriteFailure`]), a change of app registration
+//! ([`AppRegistrationFailure`]), and what the account's `LastError` says
 //! ([`AccountTrouble`]). Their sentences are `crate::sentences`'s.
 
+use crate::account::secret::SecretError;
 use crate::config::{AccountId, ConfigError};
 
 /// Why a sign-in in the browser gave no tokens, or why the tokens it gave are no sign-in.
@@ -88,6 +90,38 @@ impl From<ConfigError> for ReadWriteFailure {
     }
 }
 
+/// Why a change of app registration did not go through: the account keeps the registration
+/// it had, and is as it was.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppRegistrationFailure {
+    /// The browser gave no sign-in, or one whose drive could not be asked for.
+    Failed(SignInFailure),
+    /// The account was removed meanwhile.
+    Removed,
+    /// `config.toml` records no drive for the account.
+    DriveNotKnown,
+    /// The browser signed in to another OneDrive than the account's, `who`'s.
+    OtherOneDrive { who: String },
+    /// `config.toml` cannot be read now.
+    ConfigUnreadable,
+    /// The wallet did not take the refresh token.
+    NotStored { detail: String },
+    /// `config.toml` could not be written.
+    NotSaved { detail: String },
+}
+
+impl From<ConfigError> for AppRegistrationFailure {
+    fn from(error: ConfigError) -> Self {
+        AppRegistrationFailure::NotSaved { detail: error.to_string() }
+    }
+}
+
+impl From<SecretError> for AppRegistrationFailure {
+    fn from(error: SecretError) -> Self {
+        AppRegistrationFailure::NotStored { detail: error.to_string() }
+    }
+}
+
 /// What last went wrong for the account: what its `LastError` says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccountTrouble {
@@ -95,10 +129,10 @@ pub enum AccountTrouble {
     SignIn(Refused),
     /// A switch to read-write that did not go through.
     ReadWrite(ReadWriteFailure),
+    /// A change of app registration that did not go through.
+    AppRegistration(AppRegistrationFailure),
     /// The account's name and quota could not be read: why.
     ProfileNotRead { detail: String },
-    /// Nobody can sign in: no client ID is set.
-    NoClientId,
     /// The stored sign-in is gone.
     StoredSignInLost,
     /// What the token's refresh or the wallet said, as it said it.

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use konedrived::account::testing::single_account;
 use konedrived::account::AccountService;
-use konedrived::config::{ConfigStore, Paths};
+use konedrived::config::{AccountId, AppRegistration, ConfigError, ConfigStore, Paths, Tenant};
 use konedrive_graph::oauth::Endpoints;
 use konedrive_graph::secret::MemoryStore;
 use konedrived::account::state::{AccountSnapshot, StateHandle};
@@ -18,9 +18,27 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 pub const CLIENT_ID: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
+/// Where a sign-in at `common` exchanges its code and refreshes its token.
+pub const TOKEN_PATH: &str = "/common/oauth2/v2.0/token";
+
 pub fn endpoints(server: &MockServer) -> Endpoints {
     let base = Url::parse(&format!("{}/", server.uri())).unwrap();
-    Endpoints { authority: base.clone(), graph: base }
+    Endpoints { login: base.clone(), graph: base }
+}
+
+/// [`CLIENT_ID`] at `common`: the app registration of the tests' own accounts.
+pub fn own_registration() -> AppRegistration {
+    AppRegistration::Own { client_id: CLIENT_ID.into(), tenant: Tenant::Common }
+}
+
+/// Account `id` of `config` signs in with `registration`.
+pub fn give_registration(config: &ConfigStore, id: &AccountId, registration: &AppRegistration) {
+    config
+        .update_account(id, |account| {
+            account.set_app_registration(registration);
+            Ok::<_, ConfigError>(())
+        })
+        .unwrap();
 }
 
 fn tokens_body() -> serde_json::Value {
@@ -30,14 +48,14 @@ fn tokens_body() -> serde_json::Value {
 /// Token endpoint (code `good-code` and any refresh) plus `/me` and `/me/drive` for `AT1`.
 pub async fn mock_microsoft(server: &MockServer) {
     Mock::given(method("POST"))
-        .and(path("/token"))
+        .and(path(TOKEN_PATH))
         .and(body_string_contains("grant_type=authorization_code"))
         .and(body_string_contains("code=good-code"))
         .respond_with(ResponseTemplate::new(200).set_body_json(tokens_body()))
         .mount(server)
         .await;
     Mock::given(method("POST"))
-        .and(path("/token"))
+        .and(path(TOKEN_PATH))
         .and(body_string_contains("grant_type=refresh_token"))
         .respond_with(ResponseTemplate::new(200).set_body_json(tokens_body()))
         .mount(server)
@@ -60,8 +78,8 @@ pub async fn mock_microsoft(server: &MockServer) {
         .await;
 }
 
-/// One account, signed out, in a directory of its own, with [`CLIENT_ID`] in its `config.toml`
-/// and Microsoft mocked.
+/// One account, signed out, in a directory of its own, on [`own_registration`], and Microsoft
+/// mocked.
 pub struct Fixture {
     pub server: MockServer,
     pub dir: tempfile::TempDir,
@@ -75,7 +93,9 @@ impl Fixture {
         mock_microsoft(&server).await;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(MemoryStore::default());
-        ConfigStore::open(&Paths::in_dir(dir.path()), async { false }).await.set_client_id(CLIENT_ID).unwrap();
+        let config = ConfigStore::open(&Paths::in_dir(dir.path()), async { false }).await;
+        let id = config.add_account("Personal").unwrap().id;
+        give_registration(&config, &id, &own_registration());
         let svc = single_account(dir.path(), endpoints(&server), store.clone(), sign_in_timeout).await.unwrap();
         Self { server, dir, store, svc }
     }

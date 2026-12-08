@@ -277,10 +277,10 @@ private Q_SLOTS:
         QVERIFY(app.inSidebar(QStringLiteral("settings")));
 
         // Refused: why, and Sign In again.
-        fake.manager->refuseSignIn = QStringLiteral("no client id");
+        fake.manager->refuseSignIn = QStringLiteral("config.toml cannot be read");
         QMetaObject::invokeMethod(signIn, "clicked");
         QTRY_VERIFY(error->isVisible());
-        QCOMPARE(error->property("text").toString(), QStringLiteral("no client id"));
+        QCOMPARE(error->property("text").toString(), QStringLiteral("config.toml cannot be read"));
         QVERIFY(signIn->isVisible());
 
         // The sign-in waits in the browser: its link can be copied.

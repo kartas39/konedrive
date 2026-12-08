@@ -113,7 +113,6 @@ void DaemonController::applyProperties(const QVariantMap &p)
             field = it->toString();
         }
     };
-    text("ClientId", m_clientId);
     text("LastError", m_lastError);
     text("OnBattery", m_onBattery);
     if (const auto it = p.constFind(QLatin1String("PauseOnMetered")); it != p.constEnd()) {
@@ -162,19 +161,6 @@ void DaemonController::watch(const QDBusPendingCall &pending, std::function<void
     });
 }
 
-void DaemonController::setClientId(const QString &id)
-{
-    setActionError(QString());
-    setClientId(id, {}, [this](const QString &error) {
-        setActionError(error);
-    });
-}
-
-void DaemonController::setClientId(const QString &id, std::function<void()> done, std::function<void(const QString &)> failed)
-{
-    watch(m_iface->SetClientId(id.trimmed()), std::move(done), std::move(failed));
-}
-
 void DaemonController::setPauseOnMetered(bool on)
 {
     setActionError(QString());
@@ -191,9 +177,12 @@ void DaemonController::setOnBattery(const QString &choice)
     });
 }
 
-void DaemonController::signIn(std::function<void(uint, const QString &)> done, std::function<void(const QString &)> failed)
+void DaemonController::signIn(const QString &clientId,
+                              const QString &tenant,
+                              std::function<void(uint, const QString &)> done,
+                              std::function<void(const QString &)> failed)
 {
-    auto *watcher = new QDBusPendingCallWatcher(m_iface->SignIn(), this);
+    auto *watcher = new QDBusPendingCallWatcher(m_iface->SignIn(clientId.trimmed(), tenant.trimmed()), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [done, failed](QDBusPendingCallWatcher *w) {
         w->deleteLater();
         const QDBusPendingReply<uint, QString> reply = *w;
