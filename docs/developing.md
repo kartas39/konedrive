@@ -29,9 +29,10 @@ sudo dnf install cmake extra-cmake-modules qt6-qtbase-devel kf6-ki18n-devel kf6-
 - **The window**: a Wayland or X11 desktop. It loads xkbcommon, Wayland's and X11's client
   libraries when it starts, and draws with EGL where there is one. Its tray icons need a tray that
   shows StatusNotifierItems (Plasma's; GNOME's with the AppIndicator extension).
-- **The Dolphin plugins**: Qt 6.8 or later and KDE Frameworks 6.21 or later. The build asks for
-  6.21: with KIO before it "Move to Trash" in a sync folder copies the file into the home trash,
-  which downloads it ([kio-behavior.md](kio-behavior.md), D; limitations log K34).
+- **The Dolphin plugins**: Qt 6.8 or later and KDE Frameworks 6.13 or later, Debian 13's, the
+  oldest the packages serve. With KIO before 6.21 "Move to Trash" in a sync folder copies the file
+  into the home trash, which downloads it ([kio-behavior.md](kio-behavior.md), D; limitations log
+  K34).
 
 ## Building the RPM packages
 
@@ -57,6 +58,11 @@ sudo dnf install ./target/rpm/RPMS/x86_64/konedrive-*.rpm
 ```
 
 Installing, upgrading and removing them: [user-guide.md](user-guide.md), "Install".
+
+The release's packages, the `.deb` files and the RPMs for every distribution, are built by the
+release workflow from one build of the programs on Debian 12 and one of the plugins on Debian 13
+(`scripts/build-deb.sh`, then `scripts/build-rpm.sh --prebuilt`; [design/packaging.md](design/packaging.md)
+§2). Locally they are built the same way in podman containers of those releases.
 
 ## Install for your user
 

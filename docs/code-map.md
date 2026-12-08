@@ -1200,7 +1200,13 @@ What `docs/kio-behavior.md` was measured with.
 
 ### `scripts/`
 
-- `build-rpm.sh` — builds the RPM packages from the committed tree.
+- `build-rpm.sh` — builds the RPM packages from the committed tree: from source, or from the
+  programs and plugins `build-deb.sh` built (the release's).
+- `build-deb.sh` — builds one of the Debian packages from the committed tree.
+- `install-session-files.sh` — puts the user unit, the D-Bus activation file and the launcher entry
+  of a package in place, with the programs in `/usr/bin`.
+- `check-packages.sh` — installs a build's packages in a clean container of a release, and checks
+  that they start and are removed.
 - `version.sh` — the version a build carries.
 - `check-structure.sh` — the guard of the structure rules.
 - `dev-install.sh` — builds and installs for the current user: a development install.
@@ -1208,7 +1214,9 @@ What `docs/kio-behavior.md` was measured with.
 
 ### `packaging/`
 
-- `rpm/konedrive.spec` — the two packages.
+- `rpm/konedrive.spec` — the two packages as RPMs.
+- `debian/` — the two packages as `.deb` files: each one's control file, and `konedrive`'s
+  maintainer scripts.
 - `applications/org.konedrive.KOneDrive.desktop` — the window's launcher entry.
 - `systemd/konedrived.service` — the daemon's user unit.
 - `dbus/org.konedrive.Daemon.service` — the daemon started by the bus.
@@ -1216,7 +1224,8 @@ What `docs/kio-behavior.md` was measured with.
 ### `.github/workflows/`
 
 - `release.yml` — a release for every pushed tag `vX.Y.Z`: the tag checked against `Cargo.toml` and
-  `main`, the RPMs for each Fedora, each tried in a clean container, then the release.
+  `main`, the programs built on Debian 12 and the plugins on Debian 13, both as `.deb` files and as
+  RPMs, each tried in a clean container of every release, then the release.
 - `tests.yml` — the tests of every pull request (into `main`): the daemon's unit tests, the window's and
   the Dolphin plugins'.
 - `structure.yml` — on every pull request: the guard, the check of the links in the doc comments,
