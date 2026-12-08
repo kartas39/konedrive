@@ -1,0 +1,262 @@
+// The sidebar: the account switcher at its head, the pages of the OneDrive chosen there,
+// Settings after a separator, and the version at its foot.
+
+import { K, Icons } from "theme.slint";
+import { Store } from "store.slint";
+import { KIcon, Label, DimLabel, SmallLabel, HSeparator, Badge, Avatar, LinkLabel } from "controls.slint";
+
+// One page in the sidebar, as a Fluent navigation item: a fill while its page is shown, and
+// the accent's mark at its start.
+component SidebarEntry inherits Rectangle {
+    in property <string> name;
+    in property <string> text;
+    in property <string> icon;
+    in property <int> badge;
+    in property <string> page;
+    callback clicked();
+    height: 36px;
+    border-radius: 4px;
+    background: page == name ? K.selected : area.has-hover ? K.hover : transparent;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.page == root.name;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: 16px;
+        border-radius: 1.5px;
+        background: K.highlight;
+        visible: root.page == root.name;
+    }
+    HorizontalLayout {
+        padding-left: K.large;
+        padding-right: K.large;
+        spacing: K.large;
+        VerticalLayout {
+            alignment: center;
+            KIcon {
+                name: root.icon;
+                size: K.icon-small-medium;
+            }
+        }
+        Label {
+            horizontal-stretch: 1;
+            text: root.text;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            Badge {
+                count: root.badge;
+            }
+        }
+    }
+    area := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// The OneDrive the pages show, and the style's menu to switch to another or add one more. A
+// warning sign on it means another account needs attention.
+component AccountSwitcher inherits Rectangle {
+    callback add-requested();
+    // An item of the menu is the account at its place in the list: the menu closes when an
+    // account comes or goes.
+    property <int> count: Store.accounts.length;
+    changed count => {
+        menu.close();
+    }
+    height: 52px;
+    background: area.has-hover ? K.hover : transparent;
+    accessible-role: button;
+    accessible-label: Store.window.switcher-label;
+    accessible-description: Store.window.others-need-attention ? "Another account needs your attention" : "";
+    accessible-action-default => {
+        menu.show({ x: 0, y: 0 });
+    }
+    HorizontalLayout {
+        padding: K.large;
+        spacing: K.large;
+        if Store.window.has-current: Avatar {
+            initial: Store.window.switcher-initial;
+            tint: Store.window.switcher-color;
+        }
+        // With no account, a person rather than the initials of nothing.
+        if !Store.window.has-current: VerticalLayout {
+            alignment: center;
+            KIcon {
+                name: "person";
+                size: K.icon-medium;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text {
+                text: Store.window.switcher-label;
+                color: K.text;
+                font-size: K.font;
+                font-weight: 700;
+                overflow: elide;
+            }
+            if Store.window.switcher-email != "": SmallLabel {
+                text: Store.window.switcher-email;
+                overflow: elide;
+            }
+        }
+        if Store.window.others-need-attention: VerticalLayout {
+            alignment: center;
+            KIcon {
+                name: "warning";
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            KIcon {
+                name: "chevron_down";
+            }
+        }
+    }
+    area := TouchArea {
+        clicked => {
+            menu.show({ x: 0, y: 0 });
+        }
+    }
+    menu := ContextMenuArea {
+        x: K.small;
+        y: root.height;
+        width: 0;
+        height: 0;
+        Menu {
+            for account[index] in Store.accounts: MenuItem {
+                title: account.email == "" ? account.label : account.label + "  —  " + account.email;
+                icon: Icons.get(account.icon, 16, K.dark);
+                checkable: true;
+                checked: index == Store.window.current;
+                activated => {
+                    Store.select-account(index);
+                }
+            }
+            if Store.accounts.length > 0: MenuSeparator { }
+            MenuItem {
+                title: "Add Another OneDrive…";
+                icon: Icons.get("person_add", 16, K.dark);
+                activated => {
+                    root.add-requested();
+                }
+            }
+        }
+    }
+}
+
+// A line of the foot that can be selected, to copy.
+component FootLine inherits TextInput {
+    read-only: true;
+    wrap: word-wrap;
+    font-size: K.small-font;
+    color: K.dim-text;
+}
+
+export component Sidebar inherits Rectangle {
+    in property <string> page;
+    callback show-page(string);
+    callback add-requested();
+    background: K.window;
+    VerticalLayout {
+        if Store.accounts.length > 0: AccountSwitcher {
+            add-requested => {
+                root.add-requested();
+            }
+        }
+        VerticalLayout {
+            padding-left: K.small;
+            padding-right: K.small;
+            padding-top: K.small;
+            spacing: 2px;
+            // With no account: adding one.
+            if Store.window.show-add-entry: SidebarEntry {
+                name: "signIn";
+                page: root.page;
+                text: "Add OneDrive";
+                icon: "person_add";
+                clicked => {
+                    root.show-page(self.name);
+                }
+            }
+            // The pages of the OneDrive chosen above.
+            if Store.window.show-status: SidebarEntry {
+                name: "status";
+                page: root.page;
+                text: "Status";
+                icon: Store.window.status-icon;
+                clicked => {
+                    root.show-page(self.name);
+                }
+            }
+            if Store.window.show-issues: SidebarEntry {
+                name: "issues";
+                page: root.page;
+                text: "Issues";
+                icon: "warning";
+                badge: Store.window.issues-badge;
+                clicked => {
+                    root.show-page(self.name);
+                }
+            }
+            if Store.window.show-onedrive-settings: SidebarEntry {
+                name: "oneDriveSettings";
+                page: root.page;
+                text: "OneDrive Settings";
+                icon: "cloud";
+                clicked => {
+                    root.show-page(self.name);
+                }
+            }
+            VerticalLayout {
+                padding-top: K.small;
+                padding-bottom: K.small;
+                HSeparator { }
+            }
+            // The whole app's.
+            SidebarEntry {
+                name: "settings";
+                page: root.page;
+                text: "Settings";
+                icon: "settings";
+                clicked => {
+                    root.show-page(self.name);
+                }
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+        }
+        HSeparator { }
+        // This build's version, on every page; KOneDrive's releases on GitHub, which say when a
+        // newer one is out; and a service that runs another build.
+        VerticalLayout {
+            padding: K.small;
+            spacing: 2px;
+            FootLine {
+                text: Store.window.version-line;
+            }
+            LinkLabel {
+                text: Store.window.release-text;
+                clicked => {
+                    Store.open-url(Store.window.release-url);
+                }
+            }
+            if Store.window.service-version-line != "": FootLine {
+                text: Store.window.service-version-line;
+                color: K.neutral;
+            }
+        }
+    }
+}

@@ -1,0 +1,87 @@
+//! Each of the window's `Store` callbacks, as the [`Action`] it is, handed to a [`Handler`].
+
+use std::rc::Rc;
+
+use slint::ComponentHandle;
+
+use crate::app::Action;
+use crate::{MainWindow, Store};
+
+/// What the window's callbacks go to: the program, or a test.
+pub trait Handler {
+    fn act(&self, action: Action);
+    /// What Rename says under its field for `label`.
+    fn rename_problem(&self, label: &str) -> String;
+    /// Whether Rename can take `label`.
+    fn rename_ready(&self, label: &str) -> bool;
+}
+
+/// Hands every callback of `window`'s `Store` to `handler`.
+pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
+    let store = window.global::<Store>();
+    store.on_show_page({ let h = handler.clone(); move |name| h.act(Action::ShowPage(name.into())) });
+    store.on_select_account({ let h = handler.clone(); move |index| h.act(Action::SelectAccount(usize::try_from(index).unwrap_or_default())) });
+    store.on_add_onedrive({ let h = handler.clone(); move || h.act(Action::AddOneDrive) });
+    store.on_open_url({ let h = handler.clone(); move |url| h.act(Action::OpenUrl(url.into())) });
+    store.on_open_dialog({ let h = handler.clone(); move |kind| h.act(Action::OpenDialog(kind.into())) });
+    store.on_close_dialog({ let h = handler.clone(); move || h.act(Action::CloseDialog) });
+    store.on_accept_dialog({ let h = handler.clone(); move || h.act(Action::AcceptDialog) });
+    store.on_rename({ let h = handler.clone(); move |label| h.act(Action::Rename(label.into())) });
+    store.on_rename_problem({
+        let h = handler.clone();
+        move |label| h.rename_problem(&label).into()
+    });
+    store.on_rename_ready({
+        let h = handler.clone();
+        move |label| h.rename_ready(&label)
+    });
+
+    store.on_sync_now({ let h = handler.clone(); move || h.act(Action::SyncNow) });
+    store.on_pause({ let h = handler.clone(); move |seconds| h.act(Action::Pause(u32::try_from(seconds).unwrap_or_default())) });
+    store.on_resume({ let h = handler.clone(); move || h.act(Action::Resume) });
+    store.on_open_folder({ let h = handler.clone(); move || h.act(Action::OpenFolder) });
+    store.on_sync_anyway({ let h = handler.clone(); move || h.act(Action::SyncAnyway) });
+    store.on_choose_folder({ let h = handler.clone(); move || h.act(Action::ChooseFolder) });
+    store.on_sign_in_again({ let h = handler.clone(); move || h.act(Action::SignInAgain) });
+    store.on_cancel_sign_in({ let h = handler.clone(); move || h.act(Action::CancelSignIn) });
+    store.on_copy_sign_in_link({ let h = handler.clone(); move || h.act(Action::CopySignInLink) });
+    store.on_start_service({ let h = handler.clone(); move || h.act(Action::StartService) });
+    store.on_show_service_log({ let h = handler.clone(); move || h.act(Action::ShowServiceLog) });
+    store.on_toggle_transfers({ let h = handler.clone(); move || h.act(Action::ToggleTransfers) });
+    store.on_toggle_history({ let h = handler.clone(); move || h.act(Action::ToggleHistory) });
+    store.on_search({ let h = handler.clone(); move |text| h.act(Action::Search(text.into())) });
+    store.on_show_in_folder({ let h = handler.clone(); move |path| h.act(Action::ShowInFolder(path.into())) });
+    store.on_close_free_up_result({ let h = handler.clone(); move || h.act(Action::CloseFreeUpResult) });
+
+    store.on_toggle_reason({ let h = handler.clone(); move |reason| h.act(Action::ToggleReason(reason.into())) });
+    store.on_open_on_web({ let h = handler.clone(); move || h.act(Action::OpenOnWeb) });
+    store.on_show_both({ let h = handler.clone(); move |original, copy| h.act(Action::ShowBoth(original.into(), copy.into())) });
+    store.on_dismiss_conflict({ let h = handler.clone(); move |id| h.act(Action::DismissConflict(id.into())) });
+
+    store.on_refresh_account_info({ let h = handler.clone(); move || h.act(Action::RefreshAccountInfo) });
+    store.on_set_two_way({ let h = handler.clone(); move |on| h.act(Action::SetTwoWay(on)) });
+    store.on_cancel_mode_switch({ let h = handler.clone(); move || h.act(Action::CancelModeSwitch) });
+    store.on_switch_to_read_only_now({ let h = handler.clone(); move || h.act(Action::SwitchToReadOnlyNow) });
+    store.on_keep_two_way({ let h = handler.clone(); move || h.act(Action::KeepTwoWay) });
+    store.on_set_thumbnails({ let h = handler.clone(); move |on| h.act(Action::SetThumbnails(on)) });
+    store.on_save_free_space_reserve({ let h = handler.clone(); move |text| h.act(Action::SaveFreeSpaceReserve(text.into())) });
+    store.on_add_ignore_pattern({ let h = handler.clone(); move |pattern| h.act(Action::AddIgnorePattern(pattern.into())) });
+    store.on_remove_ignore_pattern({ let h = handler.clone(); move |pattern| h.act(Action::RemoveIgnorePattern(pattern.into())) });
+    store.on_sign_out({ let h = handler.clone(); move || h.act(Action::SignOut) });
+
+    store.on_set_start_at_login({ let h = handler.clone(); move |on| h.act(Action::SetStartAtLogin(on)) });
+    store.on_set_show_progress({ let h = handler.clone(); move |on| h.act(Action::SetShowProgress(on)) });
+    store.on_set_show_in_places({ let h = handler.clone(); move |on| h.act(Action::SetShowInPlaces(on)) });
+    store.on_set_tray_per_account({ let h = handler.clone(); move |on| h.act(Action::SetTrayPerAccount(on)) });
+    store.on_set_check_versions({ let h = handler.clone(); move |on| h.act(Action::SetCheckVersions(on)) });
+    store.on_set_pause_on_metered({ let h = handler.clone(); move |on| h.act(Action::SetPauseOnMetered(on)) });
+    store.on_set_on_battery({ let h = handler.clone(); move |index| h.act(Action::SetOnBattery(usize::try_from(index).unwrap_or_default())) });
+    store.on_quit({ let h = handler.clone(); move || h.act(Action::Quit) });
+
+    store.on_start_sign_in({ let h = handler.clone(); move || h.act(Action::SignIn) });
+    store.on_cancel_add({ let h = handler.clone(); move || h.act(Action::CancelAdd) });
+    store.on_copy_add_link({ let h = handler.clone(); move || h.act(Action::CopyAddLink) });
+}
+
+#[cfg(test)]
+mod tests;

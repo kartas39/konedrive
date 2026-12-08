@@ -30,6 +30,11 @@ pub use refusal::Refusal;
 
 pub const SERVICE_NAME: &str = "org.konedrive.Daemon";
 
+/// How long a client's call to the daemon waits for its answer: `konedrivectl`'s and the
+/// window's, which is also D-Bus's own default. A call the daemon answers only once the work is
+/// done — a download, a registration, a removal — is made on a connection with no limit.
+pub const ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(25);
+
 /// The account manager: `Accounts`, `Files` and the `ObjectManager` of the
 /// account objects below it.
 pub const ACCOUNTS_PATH: &str = "/org/konedrive/Accounts";

@@ -1,0 +1,133 @@
+//! What OneDrive Settings, Settings and the page that adds a OneDrive show:
+//! [`account_settings`], [`app_settings`] and [`sign_in`].
+
+use crate::account_list::AccountList;
+use crate::account_record::{AccountRecord, FREE_SPACE_RESERVE_LIMIT, READ_ONLY, READ_WRITE, SIGNED_IN};
+use crate::account_status::plural;
+use crate::{folder_text, AccountSettingsData, AppSettingsData, SignInData};
+
+/// The whole app's own settings, kept by the window.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DesktopSettings {
+    pub start_at_login: bool,
+    /// Why the last change of Start at login failed.
+    pub autostart_error: String,
+    pub show_progress: bool,
+    pub show_in_places: bool,
+    pub tray_per_account: bool,
+    pub check_versions: bool,
+}
+
+/// The choices of On battery, in the order the box lists them.
+pub const ON_BATTERY: [&str; 3] = ["sync", "power-saver", "pause"];
+
+/// OneDrive Settings of `record`.
+pub fn account_settings(list: &AccountList, record: Option<&AccountRecord>, home: &str) -> AccountSettingsData {
+    let Some(record) = record else { return AccountSettingsData { remove_enabled: true, ..AccountSettingsData::default() } };
+    let account = &record.account;
+    let folder = &record.folder;
+    let available = record.available();
+    let signed_in = available && account.state == SIGNED_IN;
+    let on = account.mode == READ_WRITE;
+    let toward_two_way = record.switching_to == READ_WRITE;
+    let toward_read_only = record.switching_to == READ_ONLY || account.read_only_wanted;
+    let shown = toward_two_way || (on && !toward_read_only);
+    let two_way_description = if !shown {
+        let read_only = "Files from OneDrive arrive and open as usual, but can't be changed here, and nothing is uploaded.";
+        if on {
+            read_only.to_owned()
+        } else {
+            format!("{read_only} Turning it on opens your browser once more to allow KOneDrive to change your files.")
+        }
+    } else if on && !folder.writable {
+        "Two-way sync is on, but the folder can't be watched right now, so nothing is uploaded. If it stays so, Status says why."
+            .to_owned()
+    } else {
+        "What you add, change, rename, move or delete in the folder is uploaded to OneDrive and shows on your other devices."
+            .to_owned()
+    };
+    let mode_line = if !(toward_two_way || toward_read_only) {
+        String::new()
+    } else if record.mode_sign_in_pending() {
+        "Waiting for you to allow KOneDrive to change your files in your browser…".to_owned()
+    } else if toward_two_way {
+        "Starting the sign-in…".to_owned()
+    } else if account.read_only_wanted {
+        plural(
+            account.unsent_before_read_only,
+            "Switching to read-only: 1 change still to send. The folder turns read-only by itself once it is uploaded.",
+            "Switching to read-only: %1 changes still to send. The folder turns read-only by itself once they are uploaded.",
+        )
+    } else {
+        "Switching to read-only…".to_owned()
+    };
+    let error = if record.account_error.is_empty() { &account.last_error } else { &record.account_error };
+    AccountSettingsData {
+        available,
+        signed_in,
+        has_folder: available && !folder.path.is_empty(),
+        account_error: error.as_str().into(),
+        sync_error: record.sync_error.as_str().into(),
+        remove_error: match &list.remove_failed {
+            Some(path) if *path == record.path => format!("This OneDrive was not disconnected: {}", list.remove_error).into(),
+            _ => Default::default(),
+        },
+        label: record.label().into(),
+        person: if account.display_name.is_empty() { "Microsoft account" } else { &account.display_name }.into(),
+        email: account.email.as_str().into(),
+        two_way: shown,
+        two_way_description: two_way_description.into(),
+        two_way_enabled: signed_in && !toward_two_way && !toward_read_only,
+        mode_line: mode_line.into(),
+        mode_sign_in_pending: record.mode_sign_in_pending(),
+        copy_link_enabled: !record.sign_in_url.is_empty(),
+        read_only_pending: account.read_only_wanted,
+        read_only_buttons_enabled: record.switching_to.is_empty(),
+        folder_text: folder_text::text(&folder.path, home).into(),
+        another_folder: folder.overall_reason != "stopped",
+        thumbnails: folder.thumbnails,
+        free_space_reserve: folder.free_space_reserve as i32,
+        remove_enabled: list.removing.is_none(),
+        removing: list.removing.as_ref() == Some(&record.path),
+    }
+}
+
+/// The number typed for the free space to keep, in GiB, within its range: `None` when it is not
+/// a number, or is the one kept.
+pub fn free_space_reserve(typed: &str, kept: u64) -> Option<u64> {
+    let number: f64 = typed.trim().parse().ok()?;
+    if !number.is_finite() {
+        return None;
+    }
+    let wanted = number.round().clamp(0.0, FREE_SPACE_RESERVE_LIMIT as f64) as u64;
+    (wanted != kept).then_some(wanted)
+}
+
+/// Settings.
+pub fn app_settings(list: &AccountList, desktop: &DesktopSettings) -> AppSettingsData {
+    AppSettingsData {
+        action_error: list.action_error.as_str().into(),
+        available: list.service_available,
+        start_at_login: desktop.start_at_login,
+        autostart_error: desktop.autostart_error.as_str().into(),
+        show_progress: desktop.show_progress,
+        show_in_places: desktop.show_in_places,
+        tray_per_account: desktop.tray_per_account,
+        check_versions: desktop.check_versions,
+        pause_on_metered: list.pause_on_metered,
+        on_battery: ON_BATTERY.iter().position(|choice| *choice == list.on_battery).unwrap_or(0) as i32,
+    }
+}
+
+/// The page that adds a OneDrive.
+pub fn sign_in(list: &AccountList) -> SignInData {
+    SignInData {
+        intro: list.records().is_empty() && list.adding.is_none(),
+        add_error: list.add_error.as_str().into(),
+        adding: list.adding.is_some(),
+        copy_link_enabled: list.adding.as_ref().is_some_and(|wait| !wait.url.is_empty()),
+    }
+}
+
+#[cfg(test)]
+mod tests;

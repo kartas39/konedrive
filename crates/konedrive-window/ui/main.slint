@@ -1,0 +1,297 @@
+// The KOneDrive window: pages chosen from a sidebar on the left, which folds into a drawer
+// behind a menu button when the window is narrow. The OneDrive switcher heads the sidebar; the
+// pages under it show the OneDrive chosen there, and Settings, below them, is the whole app's.
+// The program decides what each page shows and which page is shown (the Store).
+
+import { K, Icons } from "theme.slint";
+import { Store, AccountEntry, WindowData, CardData, TransferRow, HistoryRow, ServiceData, StatusData, ReasonRow, FileRow, PerFileRow, ConflictRow, IssuesData, AccountSettingsData, AppSettingsData, SignInData } from "store.slint";
+import { KIcon, ToolButton, VSeparator, HSeparator } from "controls.slint";
+import { Sidebar } from "sidebar.slint";
+import { StatusPage } from "status.slint";
+import { IssuesPage } from "issues.slint";
+import { OneDriveSettingsPage, SettingsPage, SignInPage } from "settings.slint";
+import { FolderDialogSmoke, PromptDialog, RenameDialog, ServiceLogDialog } from "dialogs.slint";
+
+export { K, Icons, Store, AccountEntry, WindowData, CardData, TransferRow, HistoryRow, ServiceData, StatusData, ReasonRow, FileRow, PerFileRow, ConflictRow, IssuesData, AccountSettingsData, AppSettingsData, SignInData }
+
+export component MainWindow inherits Window {
+    // A narrow window folds the sidebar into a drawer behind a menu button.
+    property <bool> sidebar-fits: self.width >= 36 * K.grid;
+    property <bool> drawer-open;
+    property <string> page: Store.window.page;
+    // The drawer closes once the sidebar fits, rather than open again by itself when the window
+    // narrows; and when a notice or the tray shows another page.
+    changed sidebar-fits => {
+        root.drawer-open = false;
+    }
+    changed page => {
+        root.drawer-open = false;
+    }
+    // Pause's menu acts on the folder shown, while it runs: it closes when either changes.
+    property <string> current: Store.window.current-id;
+    property <bool> running: Store.status.running;
+    changed current => {
+        pause-menu.close();
+    }
+    changed running => {
+        pause-menu.close();
+    }
+
+    // Puts `text` on the clipboard.
+    public function copy(text: string) {
+        clipboard.text = text;
+        clipboard.select-all();
+        clipboard.copy();
+        clipboard.text = "";
+    }
+
+    function show-page(name: string) {
+        Store.show-page(name);
+        root.drawer-open = false;
+    }
+
+    title: "KOneDrive";
+    icon: Icons.get("cloud", 64, K.dark);
+    preferred-width: 46 * K.grid;
+    preferred-height: 36 * K.grid;
+    min-width: 20 * K.grid;
+    min-height: 20 * K.grid;
+    background: K.window;
+    // Fluent's Body.
+    default-font-size: K.font;
+
+    // Never shown: what goes to the clipboard passes through it.
+    clipboard := TextInput {
+        x: 0;
+        y: 0;
+        width: 0;
+        height: 0;
+        visible: false;
+    }
+
+    HorizontalLayout {
+        // Placed, so that the window's width does not come from what the width decides.
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        if root.sidebar-fits: Sidebar {
+            width: 15 * K.grid;
+            page: root.page;
+            show-page(name) => {
+                root.show-page(name);
+            }
+            add-requested => {
+                Store.add-onedrive();
+            }
+        }
+        if root.sidebar-fits: VSeparator { }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            // The page's header: its title, as Fluent's Subtitle, and its actions at the other
+            // end, as the style's buttons.
+            Rectangle {
+                height: 56px;
+                background: K.header;
+                HorizontalLayout {
+                    padding-left: K.grid;
+                    padding-right: K.grid;
+                    spacing: K.large;
+                    if !root.sidebar-fits: VerticalLayout {
+                        alignment: center;
+                        ToolButton {
+                            icon: "navigation";
+                            text: "";
+                            label: "Show the sidebar";
+                            clicked => {
+                                root.drawer-open = true;
+                            }
+                        }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        text: Store.window.title;
+                        color: K.text;
+                        font-size: K.subtitle-font;
+                        font-weight: 600;
+                        overflow: elide;
+                        accessible-role: AccessibleRole.text;
+                    }
+                    if root.page == "status" && Store.status.running: VerticalLayout {
+                        alignment: center;
+                        ToolButton {
+                            icon: "arrow_sync";
+                            text: "Sync Now";
+                            clicked => {
+                                Store.sync-now();
+                            }
+                        }
+                    }
+                    if root.page == "status" && Store.status.running: VerticalLayout {
+                        alignment: center;
+                        ToolButton {
+                            icon: "pause";
+                            text: "Pause";
+                            clicked => {
+                                pause-menu.show({ x: 0, y: 0 });
+                            }
+                        }
+                    }
+                    if root.page == "status" && Store.status.paused: VerticalLayout {
+                        alignment: center;
+                        ToolButton {
+                            icon: "play";
+                            text: "Resume";
+                            clicked => {
+                                Store.resume();
+                            }
+                        }
+                    }
+                    if root.page == "status" && Store.status.working: VerticalLayout {
+                        alignment: center;
+                        ToolButton {
+                            icon: "folder_open";
+                            text: "Open Folder";
+                            clicked => {
+                                Store.open-folder();
+                            }
+                        }
+                    }
+                }
+                pause-menu := ContextMenuArea {
+                    x: parent.width - 260px;
+                    y: parent.height - 6px;
+                    width: 0;
+                    height: 0;
+                    Menu {
+                        MenuItem {
+                            title: "For 2 Hours";
+                            activated => {
+                                Store.pause(2 * 3600);
+                            }
+                        }
+                        MenuItem {
+                            title: "For 8 Hours";
+                            activated => {
+                                Store.pause(8 * 3600);
+                            }
+                        }
+                        MenuItem {
+                            title: "For 24 Hours";
+                            activated => {
+                                Store.pause(24 * 3600);
+                            }
+                        }
+                        MenuItem {
+                            title: "Until Resumed";
+                            activated => {
+                                Store.pause(0);
+                            }
+                        }
+                    }
+                }
+            }
+            if root.page == "status": StatusPage {
+                vertical-stretch: 1;
+                show-page(name) => {
+                    root.show-page(name);
+                }
+            }
+            if root.page == "issues": IssuesPage {
+                vertical-stretch: 1;
+            }
+            if root.page == "oneDriveSettings": OneDriveSettingsPage {
+                vertical-stretch: 1;
+            }
+            if root.page == "settings": SettingsPage {
+                vertical-stretch: 1;
+            }
+            if root.page == "signIn": SignInPage {
+                vertical-stretch: 1;
+            }
+        }
+    }
+
+    // The sidebar as a drawer over a narrow window.
+    if !root.sidebar-fits && root.drawer-open: Rectangle {
+        background: K.dim-overlay;
+        TouchArea {
+            clicked => {
+                root.drawer-open = false;
+            }
+        }
+        Sidebar {
+            x: 0;
+            y: 0;
+            width: 15 * K.grid;
+            height: parent.height;
+            page: root.page;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: K.shadow;
+            show-page(name) => {
+                root.show-page(name);
+            }
+            add-requested => {
+                root.drawer-open = false;
+                Store.add-onedrive();
+            }
+        }
+    }
+
+    if Store.window.dialog == "freeUp": PromptDialog {
+        title: Store.window.dialog-title;
+        text: Store.window.dialog-text;
+        accept-text: "Free Up Space";
+        accepted => {
+            Store.accept-dialog();
+        }
+        rejected => {
+            Store.close-dialog();
+        }
+    }
+    if Store.window.dialog == "unpinAll": PromptDialog {
+        title: Store.window.dialog-title;
+        text: Store.window.dialog-text;
+        accept-text: "Unpin All";
+        accepted => {
+            Store.accept-dialog();
+        }
+        rejected => {
+            Store.close-dialog();
+        }
+    }
+    if Store.window.dialog == "anotherFolder": PromptDialog {
+        title: Store.window.dialog-title;
+        text: Store.window.dialog-text;
+        accept-text: "Use Another Folder…";
+        accepted => {
+            Store.accept-dialog();
+        }
+        rejected => {
+            Store.close-dialog();
+        }
+    }
+    if Store.window.dialog == "disconnect": PromptDialog {
+        title: Store.window.dialog-title;
+        text: Store.window.dialog-text;
+        accept-text: "Disconnect";
+        accepted => {
+            Store.accept-dialog();
+        }
+        rejected => {
+            Store.close-dialog();
+        }
+    }
+    if Store.window.dialog == "rename": RenameDialog {
+        rejected => {
+            Store.close-dialog();
+        }
+    }
+    if Store.window.dialog == "chooseFolder": FolderDialogSmoke { }
+    if Store.window.dialog == "serviceLog": ServiceLogDialog {
+        rejected => {
+            Store.close-dialog();
+        }
+    }
+}

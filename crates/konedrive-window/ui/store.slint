@@ -1,0 +1,337 @@
+// What the pages show and what their buttons ask for. The program decides all of it
+// (src/app.rs and the *_view.rs modules) and sets it here; the pages only lay it out.
+
+// One account in the switcher's menu.
+export struct AccountEntry {
+    label: string,
+    email: string,
+    icon: string,
+    initial: string,
+    color: color,
+}
+
+// The window as a whole: the page shown, the sidebar and its foot, the dialog open over the page.
+export struct WindowData {
+    // signIn, status, issues, oneDriveSettings or settings.
+    page: string,
+    // The KOneDrive service answers.
+    has-service: bool,
+    // The page's title, with the account's name when there are several.
+    title: string,
+    // The sidebar's entries shown.
+    show-add-entry: bool,
+    show-status: bool,
+    show-issues: bool,
+    show-onedrive-settings: bool,
+    // The switcher: the account shown, or none yet.
+    has-current: bool,
+    current: int,
+    // The id of the account shown: what was typed for one is not another's.
+    current-id: string,
+    switcher-label: string,
+    switcher-email: string,
+    switcher-initial: string,
+    switcher-color: color,
+    others-need-attention: bool,
+    status-icon: string,
+    issues-badge: int,
+    // The foot of the sidebar.
+    version-line: string,
+    release-text: string,
+    release-url: string,
+    service-version-line: string,
+    // The dialog open: freeUp, unpinAll, rename, anotherFolder, disconnect, serviceLog; or
+    // chooseFolder, the desktop's dialog that picks a folder, over the window; or none.
+    dialog: string,
+    dialog-title: string,
+    dialog-text: string,
+    // Rename's name when it opened.
+    rename-name: string,
+    // A part of the page to bring to the top, each time `section-request` changes: history,
+    // cantUpload, keptBothVersions or notInFolder.
+    section: string,
+    section-request: int,
+}
+
+// One way's card on Status: its texts, and its chart as SVG path commands in a 1000 × 1000
+// box stretched over the chart.
+export struct CardData {
+    speed-text: string,
+    idle: bool,
+    done-line: string,
+    left-line: string,
+    speed-line: string,
+    speed-area: string,
+    files-line: string,
+    speed-peak: string,
+    speed-zero: string,
+    files-peak: string,
+}
+
+export struct TransferRow {
+    name: string,
+    progress-text: string,
+    fraction: float,
+    // Its size is not known.
+    indeterminate: bool,
+}
+
+export struct HistoryRow {
+    name: string,
+    path: string,
+    icon: string,
+    description: string,
+}
+
+// The KOneDrive service, while it is not running.
+export struct ServiceData {
+    // It was started from here, and did not come.
+    failed: bool,
+    error: string,
+    starting: bool,
+    // Its log, once read.
+    journal: string,
+}
+
+export struct StatusData {
+    // The account shown and its service answer.
+    available: bool,
+    has-folder: bool,
+    // Its folder's syncing stopped on an error.
+    stopped: bool,
+    // It has a folder that syncs.
+    working: bool,
+    // And it is not paused.
+    running: bool,
+    paused: bool,
+    daemon-error: string,
+    sync-error: string,
+    account-error: string,
+    folder-refusal: string,
+
+    // The head.
+    icon: string,
+    headline: string,
+    detail: string,
+    trouble-line: string,
+    not-updated-line: string,
+    scan-line: string,
+    // cancel-sign-in, sign-in, choose-folder, sync-anyway, or none.
+    action: string,
+    copy-link-enabled: bool,
+    issues-line: string,
+
+    // A folder that stopped.
+    stopped-trouble: string,
+    stopped-folder-line: string,
+    stopped-unsent-line: string,
+
+    // The space.
+    has-total: bool,
+    used-part: float,
+    local-part: float,
+    local-line: string,
+    quota-line: string,
+    freeing-up: bool,
+    pinned: bool,
+    free-up-result: string,
+
+    // What moves.
+    down: CardData,
+    up: CardData,
+    thumbnails-line: string,
+    pool-line: string,
+    transfers-shown: bool,
+    moving-line: string,
+    downloads-more: string,
+    uploads-more: string,
+
+    // What happened.
+    history-shown: bool,
+    history-count: string,
+    // The account has events, and the search found none.
+    history-any: bool,
+    nothing-found: string,
+    search-text: string,
+    folder-tooltip: string,
+}
+
+// A reason one action fixes, on Issues.
+export struct ReasonRow {
+    text: string,
+    size: string,
+    // OneDrive has no room: its website is where space is made.
+    space: bool,
+    forbidden: bool,
+}
+
+export struct FileRow {
+    path: string,
+    why: string,
+}
+
+// A reason whose files each need something, on Issues: listed once it is opened.
+export struct PerFileRow {
+    reason: string,
+    text: string,
+    open: bool,
+    files: [FileRow],
+    more: string,
+}
+
+export struct ConflictRow {
+    name: string,
+    folder: string,
+    copy: string,
+    kept: string,
+    original-path: string,
+    copy-path: string,
+}
+
+export struct IssuesData {
+    sync-error: string,
+    nothing: bool,
+    conflicts-more: string,
+    skipped-more: string,
+}
+
+// OneDrive Settings of the account shown.
+export struct AccountSettingsData {
+    available: bool,
+    signed-in: bool,
+    has-folder: bool,
+    account-error: string,
+    sync-error: string,
+    remove-error: string,
+
+    label: string,
+    person: string,
+    email: string,
+
+    // What the switch shows: the mode asked for while a switch is under way.
+    two-way: bool,
+    two-way-description: string,
+    two-way-enabled: bool,
+    mode-line: string,
+    mode-sign-in-pending: bool,
+    copy-link-enabled: bool,
+    read-only-pending: bool,
+    read-only-buttons-enabled: bool,
+
+    folder-text: string,
+    another-folder: bool,
+
+    thumbnails: bool,
+    free-space-reserve: int,
+
+    remove-enabled: bool,
+    removing: bool,
+}
+
+// Settings: the whole app's.
+export struct AppSettingsData {
+    action-error: string,
+    available: bool,
+    start-at-login: bool,
+    autostart-error: string,
+    show-progress: bool,
+    show-in-places: bool,
+    tray-per-account: bool,
+    check-versions: bool,
+    pause-on-metered: bool,
+    // sync, power-saver, pause: 0, 1, 2.
+    on-battery: int,
+}
+
+export struct SignInData {
+    intro: bool,
+    add-error: string,
+    adding: bool,
+    copy-link-enabled: bool,
+}
+
+export global Store {
+    in property <WindowData> window;
+    in property <[AccountEntry]> accounts;
+    in property <ServiceData> service;
+
+    in property <StatusData> status;
+    in property <[string]> waiting-lines;
+    in property <[TransferRow]> downloads;
+    in property <[TransferRow]> uploads;
+    in property <[HistoryRow]> history;
+
+    in property <IssuesData> issues;
+    in property <[ReasonRow]> one-action;
+    in property <[PerFileRow]> per-file;
+    in property <[ConflictRow]> conflicts;
+    in property <[FileRow]> skipped;
+
+    in property <AccountSettingsData> account-settings;
+    in property <[string]> patterns;
+    in property <AppSettingsData> app-settings;
+    in property <SignInData> sign-in;
+
+    // The window.
+    callback show-page(string);
+    callback select-account(int);
+    callback add-onedrive();
+    callback open-url(string);
+    callback open-dialog(string);
+    callback close-dialog();
+    callback accept-dialog();
+    callback rename(string);
+    pure callback rename-problem(string) -> string;
+    pure callback rename-ready(string) -> bool;
+
+    // Status.
+    callback sync-now();
+    callback pause(int);
+    callback resume();
+    callback open-folder();
+    callback sync-anyway();
+    callback choose-folder();
+    callback sign-in-again();
+    callback cancel-sign-in();
+    callback copy-sign-in-link();
+    callback start-service();
+    callback show-service-log();
+    callback toggle-transfers();
+    callback toggle-history();
+    callback search(string);
+    callback show-in-folder(string);
+    callback close-free-up-result();
+
+    // Issues.
+    callback toggle-reason(string);
+    callback open-on-web();
+    callback show-both(string, string);
+    callback dismiss-conflict(string);
+
+    // OneDrive Settings.
+    callback refresh-account-info();
+    callback set-two-way(bool);
+    callback cancel-mode-switch();
+    callback switch-to-read-only-now();
+    callback keep-two-way();
+    callback set-thumbnails(bool);
+    callback save-free-space-reserve(string);
+    callback add-ignore-pattern(string);
+    callback remove-ignore-pattern(string);
+    callback sign-out();
+
+    // Settings.
+    callback set-start-at-login(bool);
+    callback set-show-progress(bool);
+    callback set-show-in-places(bool);
+    callback set-tray-per-account(bool);
+    callback set-check-versions(bool);
+    callback set-pause-on-metered(bool);
+    callback set-on-battery(int);
+    callback quit();
+
+    // Adding a OneDrive.
+    callback start-sign-in();
+    callback cancel-add();
+    callback copy-add-link();
+}

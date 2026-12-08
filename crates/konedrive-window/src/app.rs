@@ -1,0 +1,834 @@
+//! The window's state as a whole and what moves it: [`App`]. What the service says
+//! ([`Message`]) and what the user does ([`Action`]) change it and give [`Command`]s, which the
+//! program carries out outside it; [`View::of`](crate::view::View::of) is what the window shows.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use zbus::zvariant::OwnedObjectPath;
+
+use crate::account_connection::{AccountEvent, UnsentPurpose};
+use crate::account_list::{AccountList, ListEffects};
+use crate::account_record::{AccountRecord, Effects, READ_ONLY, READ_WRITE};
+use crate::daemon_connection::{Call, Event};
+use crate::settings_view::{DesktopSettings, ON_BATTERY};
+use crate::notifier::{Notice, Notifier};
+use crate::transfer_jobs::{Direction, JobCommand, JobIds, TransferJobs};
+use crate::tray_icons::TrayDeed;
+use crate::window_view::{self, Presence, ISSUES, SIGN_IN, STATUS};
+use crate::{folder_choice, issues_view, settings_view, status_view};
+
+/// The title of the dialog that picks an account's folder.
+pub const FOLDER_DIALOG_TITLE: &str = "Choose an Empty Folder for OneDrive";
+
+/// How long after the skipped count moved the list is read again, however often it moves.
+const SKIPPED_RELOAD: Duration = Duration::from_secs(1);
+
+/// What comes to the window from outside it.
+#[derive(Debug)]
+pub enum Message {
+    Bus(Event),
+    /// The dialog that picks a folder opened: over the window, as its parent, or on its own.
+    FolderDialogOpened { over_window: bool },
+    /// The dialog that picks a folder closed: with the folder picked, or none.
+    FolderPicked(Option<String>),
+    /// Start Service ended: with why it failed.
+    ServiceStarted(Result<(), String>),
+    /// The service's log, read.
+    Journal(String),
+    /// Start at login was set, or why not.
+    Autostart(Result<bool, String>),
+    /// A newer release is out: its version.
+    NewerRelease(String),
+}
+
+/// What the user does in the window.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    ShowPage(String),
+    SelectAccount(usize),
+    AddOneDrive,
+    OpenUrl(String),
+    OpenDialog(String),
+    CloseDialog,
+    AcceptDialog,
+    Rename(String),
+
+    SyncNow,
+    Pause(u32),
+    Resume,
+    OpenFolder,
+    SyncAnyway,
+    ChooseFolder,
+    SignInAgain,
+    CancelSignIn,
+    CopySignInLink,
+    StartService,
+    ShowServiceLog,
+    ToggleTransfers,
+    ToggleHistory,
+    Search(String),
+    ShowInFolder(String),
+    CloseFreeUpResult,
+
+    ToggleReason(String),
+    OpenOnWeb,
+    ShowBoth(String, String),
+    DismissConflict(String),
+
+    RefreshAccountInfo,
+    SetTwoWay(bool),
+    CancelModeSwitch,
+    SwitchToReadOnlyNow,
+    KeepTwoWay,
+    SetThumbnails(bool),
+    SaveFreeSpaceReserve(String),
+    AddIgnorePattern(String),
+    RemoveIgnorePattern(String),
+    SignOut,
+
+    SetStartAtLogin(bool),
+    SetShowProgress(bool),
+    SetShowInPlaces(bool),
+    SetTrayPerAccount(bool),
+    SetCheckVersions(bool),
+    SetPauseOnMetered(bool),
+    SetOnBattery(usize),
+    Quit,
+
+    SignIn,
+    CancelAdd,
+    CopyAddLink,
+}
+
+/// What the program does outside the window's state.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    Call(Call),
+    OpenUrl(String),
+    /// Shows these items in the file manager, selected.
+    ShowItems(Vec<String>),
+    OpenFolder(String),
+    Copy(String),
+    /// Opens the dialog that picks a folder, under this title.
+    ChooseFolder(String),
+    /// Keeps the id of the account shown in konedriverc.
+    Remember(String),
+    StartService,
+    ReadJournal,
+    SetAutostart(bool),
+    /// One of the window's own settings changed: konedriverc keeps it.
+    Save(DesktopSettings),
+    /// A notification.
+    Notify(Notice),
+    /// Plasma's progress of a long download or upload.
+    Job(JobCommand),
+    Quit,
+}
+
+/// The dialog open over the page, and the account it was opened for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dialog {
+    pub kind: String,
+    pub account: Option<OwnedObjectPath>,
+}
+
+/// The desktop's dialog that picks a folder, while it is open: the account it picks for, the
+/// one it was asked for last; and whether it stands over the window, as its parent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FolderDialog {
+    account: OwnedObjectPath,
+    over_window: bool,
+}
+
+/// Starting the KOneDrive service from the window.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServiceStart {
+    pub starting: bool,
+    pub error: String,
+    pub journal: String,
+}
+
+/// What the page loads with: a change of it reads again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Loads {
+    page: &'static str,
+    account: Option<OwnedObjectPath>,
+    working: bool,
+    stopped: bool,
+    counts: [u64; 5],
+    sync_available: bool,
+    skipped_count: u64,
+    adding: bool,
+}
+
+/// The window's state.
+pub struct App {
+    pub list: AccountList,
+    pub page: &'static str,
+    pub dialog: Option<Dialog>,
+    pub transfers_shown: bool,
+    pub history_shown: bool,
+    pub search: String,
+    /// A part of the page to bring to the top once it has rows, and how many times one was.
+    pub wanted_section: Option<String>,
+    /// The part brought to the top in this showing of the page: a page made anew for it brings
+    /// it there too. Empty once another page is shown.
+    pub section: String,
+    pub section_request: i32,
+    /// The account a folder was refused for, and why.
+    refusal: Option<(OwnedObjectPath, String)>,
+    /// The dialog that picks a folder: one at a time.
+    folder_dialog: Option<FolderDialog>,
+    pub desktop: DesktopSettings,
+    pub service: ServiceStart,
+    pub newer_release: String,
+    pub home: String,
+    loads: Option<Loads>,
+    shown_skipped: Option<u64>,
+    skipped_reload: Option<Instant>,
+    notifier: Notifier,
+    jobs: HashMap<(OwnedObjectPath, Direction), TransferJobs>,
+    job_ids: JobIds,
+}
+
+impl App {
+    pub fn new(list: AccountList, desktop: DesktopSettings, home: String) -> Self {
+        let mut app = Self {
+            list,
+            page: STATUS,
+            dialog: None,
+            transfers_shown: false,
+            history_shown: false,
+            search: String::new(),
+            wanted_section: None,
+            section: String::new(),
+            section_request: 0,
+            refusal: None,
+            folder_dialog: None,
+            desktop,
+            service: ServiceStart::default(),
+            newer_release: String::new(),
+            home,
+            loads: None,
+            shown_skipped: None,
+            skipped_reload: None,
+            notifier: Notifier::default(),
+            jobs: HashMap::new(),
+            job_ids: JobIds::default(),
+        };
+        let presence = Presence::of(&app.list);
+        app.page = if window_view::shows(STATUS, presence) { STATUS } else { SIGN_IN };
+        app
+    }
+
+    pub fn current(&self) -> Option<&AccountRecord> {
+        self.list.current()
+    }
+
+    fn current_path(&self) -> Option<OwnedObjectPath> {
+        self.list.current().map(|record| record.path.clone())
+    }
+
+    /// Why the folder picked for the account shown cannot be its folder.
+    pub fn refusal(&self) -> &str {
+        match (&self.refusal, self.list.current()) {
+            (Some((path, text)), Some(record)) if *path == record.path => text,
+            _ => "",
+        }
+    }
+
+    /// Shows the page `name`, or the one that has something to show instead.
+    pub fn show_page(&mut self, name: &str) {
+        if let Some(page) = window_view::resolve(name, Presence::of(&self.list)) {
+            self.page = page;
+        }
+    }
+
+    /// Shows where a notification leads: Status, Status with History opened, or a section of
+    /// Issues brought to the top.
+    pub fn show_section(&mut self, name: &str) {
+        match name {
+            "history" => {
+                self.show_page(STATUS);
+                if self.page == STATUS {
+                    self.history_shown = true;
+                    self.wanted_section = Some(name.to_owned());
+                }
+            }
+            "cantUpload" | "keptBothVersions" | "notInFolder" => {
+                self.show_page(ISSUES);
+                if self.page == ISSUES {
+                    self.wanted_section = Some(name.to_owned());
+                }
+            }
+            page => self.show_page(page),
+        }
+    }
+
+    /// Shows `account`, or keeps the one shown, at `section`: what a click on the tray or a
+    /// notification does. Under a dialog, nothing: it keeps the account and the page it asks
+    /// about.
+    pub fn show_account(&mut self, account: Option<&OwnedObjectPath>, section: &str, now: Instant) -> Vec<Command> {
+        let mut commands = Vec::new();
+        if self.dialog_over_window() {
+            return commands;
+        }
+        if let Some(path) = account.filter(|path| self.list.record(path.as_str()).is_some()) {
+            let effects = self.list.select(path.as_str());
+            self.list_effects(effects, &mut commands);
+        }
+        self.show_section(section);
+        self.settle(now, &mut commands);
+        commands
+    }
+
+    /// The tray's menu acts on the folder of `account`, or on every account's: each that can.
+    pub fn folders(&mut self, account: Option<&OwnedObjectPath>, deed: &TrayDeed, now: Instant) -> Vec<Command> {
+        let mut commands = Vec::new();
+        let paths: Vec<OwnedObjectPath> = self
+            .list
+            .records()
+            .iter()
+            .filter(|record| account.is_none_or(|path| record.path == *path))
+            .map(|record| record.path.clone())
+            .collect();
+        for path in paths {
+            let Some(record) = self.list.record_mut(path.as_str()) else { continue };
+            let folder = &record.folder;
+            let syncs = !folder.path.is_empty() && folder.source == "onedrive";
+            let effects = match *deed {
+                TrayDeed::SyncNow if syncs => record.refresh(),
+                TrayDeed::Pause(seconds) if syncs && !folder.paused => record.pause(seconds),
+                TrayDeed::Resume if folder.paused => record.resume(),
+                TrayDeed::SyncAnyway if !folder.held_back.is_empty() && !folder.paused => record.sync_anyway(),
+                _ => continue,
+            };
+            self.effects(&path, effects, &mut commands);
+        }
+        self.settle(now, &mut commands);
+        commands
+    }
+
+    /// Takes what came from outside.
+    pub fn message(&mut self, message: Message, now: Instant) -> Vec<Command> {
+        let mut commands = Vec::new();
+        match message {
+            Message::Bus(Event::Daemon(event)) => {
+                let effects = self.list.apply_daemon(event);
+                self.list_effects(effects, &mut commands);
+            }
+            Message::Bus(Event::Account(path, event)) => {
+                let added = match &event {
+                    AccountEvent::ActivityAdded(added) => Some(added.clone()),
+                    _ => None,
+                };
+                let effects = self.list.apply_account(&path, event);
+                self.list_effects(effects, &mut commands);
+                if let Some(added) = added {
+                    let notices = self.notifier.activity(&self.list, &path, &added, now);
+                    commands.extend(notices.into_iter().map(Command::Notify));
+                    self.track_jobs(Some((&path, &added)), now, &mut commands);
+                }
+            }
+            Message::FolderDialogOpened { over_window } => {
+                if let Some(dialog) = self.folder_dialog.as_mut() {
+                    dialog.over_window = over_window;
+                }
+            }
+            Message::FolderPicked(folder) => {
+                let dialog = self.folder_dialog.take();
+                if let (Some(dialog), Some(folder)) = (dialog, folder) {
+                    self.folder_picked(dialog.account, folder, &mut commands);
+                }
+            }
+            Message::ServiceStarted(answer) => {
+                self.service.starting = false;
+                self.service.error = answer.err().unwrap_or_default();
+            }
+            Message::Journal(journal) => self.service.journal = journal,
+            Message::Autostart(answer) => match answer {
+                Ok(on) => {
+                    self.desktop.start_at_login = on;
+                    self.desktop.autostart_error.clear();
+                }
+                Err(error) => self.desktop.autostart_error = error,
+            },
+            Message::NewerRelease(version) => self.newer_release = version,
+        }
+        commands.extend(self.notifier.observe(&self.list, now).into_iter().map(Command::Notify));
+        self.track_jobs(None, now, &mut commands);
+        self.settle(now, &mut commands);
+        commands
+    }
+
+    /// Every job shown goes, saying nothing: the program is leaving.
+    pub fn end_jobs(&mut self) -> Vec<JobCommand> {
+        self.jobs.drain().flat_map(|(_, mut jobs)| jobs.kill_all()).collect()
+    }
+
+    /// Plasma's jobs of every account's transfers, as the transfers, `event` and the setting say.
+    fn track_jobs(&mut self, event: Option<(&OwnedObjectPath, &konedrive_dbus::rows::Event)>, now: Instant, commands: &mut Vec<Command>) {
+        let records = self.list.records();
+        let mut out = Vec::new();
+        // An account that went takes its jobs with it.
+        self.jobs.retain(|(path, _), jobs| {
+            let kept = records.iter().any(|record| record.path == *path);
+            if !kept {
+                out.extend(jobs.kill_all());
+            }
+            kept
+        });
+        let several = records.len() > 1;
+        for record in records {
+            let account = if several { record.label() } else { "" };
+            for direction in [Direction::Download, Direction::Upload] {
+                let jobs = self.jobs.entry((record.path.clone(), direction)).or_insert_with(|| TransferJobs::new(direction));
+                if !self.desktop.show_progress {
+                    out.extend(jobs.kill_all());
+                    continue;
+                }
+                // The service left: every job shown fails, rather than freeze.
+                if !record.sync_available {
+                    out.extend(jobs.fail_all("the KOneDrive service stopped"));
+                    continue;
+                }
+                let rows = match direction {
+                    Direction::Download => &record.transfers.downloads,
+                    Direction::Upload => &record.transfers.uploads,
+                };
+                out.extend(jobs.reconcile(rows, account, &mut self.job_ids, now));
+                if let Some((_, event)) = event.filter(|(path, _)| **path == record.path) {
+                    // An upload's detail is a reason code: the job says it in words.
+                    let why = match direction {
+                        Direction::Upload => status_view::upload_reason_text(&event.detail),
+                        Direction::Download => event.detail.clone(),
+                    };
+                    out.extend(jobs.activity(&event.kind, &event.path, &why, account, &mut self.job_ids, now));
+                }
+                out.extend(jobs.tick(account, &mut self.job_ids, now));
+            }
+        }
+        commands.extend(out.into_iter().map(Command::Job));
+    }
+
+    /// One second passed: the charts move, and what waited for the second is read.
+    pub fn tick(&mut self, now: Instant) -> Vec<Command> {
+        let mut commands = Vec::new();
+        for record in self.list.records_mut() {
+            record.sample_history();
+            let path = record.path.clone();
+            let effects = record.tick(now);
+            commands.extend(AccountList::effects_of(&path, effects).calls.into_iter().map(Command::Call));
+        }
+        commands.extend(self.notifier.due(&self.list, now).into_iter().map(Command::Notify));
+        self.track_jobs(None, now, &mut commands);
+        if self.skipped_reload.is_some_and(|at| now >= at) {
+            self.skipped_reload = None;
+            let count = self.current().map(|record| record.folder.skipped_count);
+            if self.page == ISSUES && count.is_some() && count != self.shown_skipped {
+                self.load_skipped(&mut commands);
+            }
+        }
+        commands
+    }
+
+    fn list_effects(&mut self, effects: ListEffects, commands: &mut Vec<Command>) {
+        commands.extend(effects.calls.into_iter().map(Command::Call));
+        if let Some(url) = effects.open {
+            commands.push(Command::OpenUrl(url));
+        }
+        if let Some(id) = effects.remember {
+            commands.push(Command::Remember(id));
+        }
+        // Sign In named and chose this account: its Status, and the dialog that picks its folder.
+        if let Some(account) = effects.added {
+            self.show_page(STATUS);
+            self.choose_folder(account, FOLDER_DIALOG_TITLE, commands);
+        }
+    }
+
+    /// The dialog that picks the folder of `account`, under `title`; one already open picks it
+    /// for `account` now.
+    fn choose_folder(&mut self, account: OwnedObjectPath, title: &str, commands: &mut Vec<Command>) {
+        match self.folder_dialog.as_mut() {
+            Some(dialog) => dialog.account = account,
+            None => {
+                self.folder_dialog = Some(FolderDialog { account, over_window: false });
+                commands.push(Command::ChooseFolder(title.to_owned()));
+            }
+        }
+    }
+
+    /// The desktop's dialog that picks a folder stands over the window.
+    pub fn folder_dialog_over_window(&self) -> bool {
+        self.folder_dialog.as_ref().is_some_and(|dialog| dialog.over_window)
+    }
+
+    /// A dialog stands over the window, its own or the desktop's: nothing under it can be
+    /// pressed, and a click in the tray or on a notification only brings the window forward.
+    pub fn dialog_over_window(&self) -> bool {
+        self.dialog.is_some() || self.folder_dialog_over_window()
+    }
+
+    fn effects(&mut self, path: &OwnedObjectPath, effects: Effects, commands: &mut Vec<Command>) {
+        let effects = AccountList::effects_of(path, effects);
+        self.list_effects(effects, commands);
+    }
+
+    /// Acts on the account shown, when there is one.
+    fn on_current(&mut self, commands: &mut Vec<Command>, act: impl FnOnce(&mut AccountRecord) -> Effects) {
+        let Some(record) = self.list.current_mut() else { return };
+        let path = record.path.clone();
+        let effects = act(record);
+        self.effects(&path, effects, commands);
+    }
+
+    fn on_account(&mut self, path: &OwnedObjectPath, commands: &mut Vec<Command>, act: impl FnOnce(&mut AccountRecord) -> Effects) {
+        let Some(record) = self.list.record_mut(path.as_str()) else { return };
+        let effects = act(record);
+        self.effects(path, effects, commands);
+    }
+
+    fn folder_picked(&mut self, account: OwnedObjectPath, folder: String, commands: &mut Vec<Command>) {
+        let Some(record) = self.list.record(account.as_str()) else { return };
+        let taken: Vec<String> = self
+            .list
+            .records()
+            .iter()
+            .filter(|other| other.path != account && !other.folder.path.is_empty())
+            .map(|other| other.folder.path.clone())
+            .collect();
+        let refusal = folder_choice::refusal(folder_choice::check(&folder, &taken), &folder, &self.home);
+        if !refusal.is_empty() {
+            self.refusal = Some((account.clone(), refusal.clone()));
+            self.choose_folder(account, &refusal, commands);
+            return;
+        }
+        self.refusal = None;
+        // Only a folder that stopped is forgotten first. One that works, registered while the
+        // dialog was open, stays: the daemon refuses another, and the error says so.
+        let stopped = !record.folder.path.is_empty() && record.folder.overall_reason == "stopped";
+        self.on_account(&account, commands, |record| if stopped { record.forget(Some(folder)) } else { record.register(folder) });
+    }
+
+    /// Takes what the user did.
+    pub fn action(&mut self, action: Action, now: Instant) -> Vec<Command> {
+        let mut commands = Vec::new();
+        match action {
+            Action::ShowPage(name) => self.show_page(&name),
+            Action::SelectAccount(index) => {
+                if let Some(path) = self.list.records().get(index).map(|record| record.path.clone()) {
+                    let effects = self.list.select(path.as_str());
+                    self.list_effects(effects, &mut commands);
+                }
+            }
+            Action::AddOneDrive => {
+                if self.list.adding.is_none() {
+                    self.list.clear_add_error();
+                    let effects = self.list.add_account();
+                    self.list_effects(effects, &mut commands);
+                }
+                self.show_page(SIGN_IN);
+            }
+            Action::OpenUrl(url) => commands.push(Command::OpenUrl(url)),
+            Action::OpenDialog(kind) => self.open_dialog(kind, &mut commands),
+            Action::CloseDialog => self.dialog = None,
+            Action::AcceptDialog => self.accept_dialog(&mut commands),
+            Action::Rename(label) => {
+                if let Some(path) = self.dialog.as_ref().filter(|dialog| dialog.kind == "rename").and_then(|dialog| dialog.account.clone()) {
+                    if self.rename_ready(&label) {
+                        self.on_account(&path, &mut commands, |record| record.set_label(&label));
+                        self.dialog = None;
+                    }
+                }
+            }
+
+            Action::SyncNow => self.on_current(&mut commands, AccountRecord::refresh),
+            // A folder paused meanwhile, by the tray, keeps its pause: as the tray's Pause.
+            Action::Pause(seconds) => {
+                if self.current().is_some_and(|record| !record.folder.paused) {
+                    self.on_current(&mut commands, |record| record.pause(seconds));
+                }
+            }
+            Action::Resume => self.on_current(&mut commands, AccountRecord::resume),
+            Action::OpenFolder => {
+                if let Some(record) = self.current().filter(|record| !record.folder.path.is_empty()) {
+                    commands.push(Command::OpenFolder(record.folder.path.clone()));
+                }
+            }
+            Action::SyncAnyway => self.on_current(&mut commands, AccountRecord::sync_anyway),
+            Action::ChooseFolder => {
+                if let Some(account) = self.current_path() {
+                    self.choose_folder(account, FOLDER_DIALOG_TITLE, &mut commands);
+                }
+            }
+            Action::SignInAgain => self.on_current(&mut commands, AccountRecord::sign_in),
+            Action::CancelSignIn => self.on_current(&mut commands, AccountRecord::cancel_sign_in),
+            Action::CopySignInLink => {
+                if let Some(record) = self.current().filter(|record| !record.sign_in_url.is_empty()) {
+                    commands.push(Command::Copy(record.sign_in_url.clone()));
+                }
+            }
+            Action::StartService => {
+                if !self.service.starting {
+                    self.service.starting = true;
+                    self.service.error.clear();
+                    commands.push(Command::StartService);
+                }
+            }
+            Action::ShowServiceLog => {
+                self.service.journal.clear();
+                self.dialog = Some(Dialog { kind: "serviceLog".to_owned(), account: None });
+                commands.push(Command::ReadJournal);
+            }
+            Action::ToggleTransfers => self.transfers_shown = !self.transfers_shown,
+            Action::ToggleHistory => self.history_shown = !self.history_shown,
+            Action::Search(text) => self.search = text,
+            Action::ShowInFolder(path) => commands.push(Command::ShowItems(vec![path])),
+            Action::CloseFreeUpResult => {
+                if let Some(record) = self.list.current_mut() {
+                    record.clear_free_up_result();
+                }
+            }
+
+            Action::ToggleReason(reason) => {
+                let open = self.current().is_some_and(|record| record.not_uploaded.shown.contains(&reason));
+                self.on_current(&mut commands, |record| record.set_files_shown(&reason, !open));
+            }
+            Action::OpenOnWeb => self.on_current(&mut commands, AccountRecord::open_on_web),
+            Action::ShowBoth(original, copy) => commands.push(Command::ShowItems(vec![original, copy])),
+            Action::DismissConflict(copy) => self.on_current(&mut commands, |record| record.dismiss_conflict(&copy)),
+
+            Action::RefreshAccountInfo => self.on_current(&mut commands, AccountRecord::refresh_account_info),
+            Action::SetTwoWay(on) => self.on_current(&mut commands, |record| record.set_mode(if on { READ_WRITE } else { READ_ONLY }, false)),
+            Action::CancelModeSwitch => self.on_current(&mut commands, AccountRecord::cancel_mode_switch),
+            Action::SwitchToReadOnlyNow => self.on_current(&mut commands, |record| record.set_mode(READ_ONLY, true)),
+            Action::KeepTwoWay => self.on_current(&mut commands, |record| record.set_mode(READ_WRITE, false)),
+            Action::SetThumbnails(on) => self.on_current(&mut commands, |record| record.set_thumbnails(on)),
+            Action::SaveFreeSpaceReserve(typed) => {
+                let kept = self.current().map_or(0, |record| record.folder.free_space_reserve);
+                if let Some(wanted) = settings_view::free_space_reserve(&typed, kept) {
+                    self.on_current(&mut commands, |record| record.set_free_space_reserve(wanted));
+                }
+            }
+            Action::AddIgnorePattern(pattern) => {
+                if !pattern.trim().is_empty() {
+                    self.on_current(&mut commands, |record| record.add_ignore_pattern(&pattern));
+                }
+            }
+            Action::RemoveIgnorePattern(pattern) => self.on_current(&mut commands, |record| record.remove_ignore_pattern(&pattern)),
+            Action::SignOut => {
+                if let Some(path) = self.current_path() {
+                    self.notifier.sign_out_asked(&self.list, &path);
+                }
+                self.on_current(&mut commands, AccountRecord::sign_out);
+            }
+
+            Action::SetStartAtLogin(on) => commands.push(Command::SetAutostart(on)),
+            Action::SetShowProgress(on) => self.save(&mut commands, |desktop| desktop.show_progress = on),
+            Action::SetShowInPlaces(on) => self.save(&mut commands, |desktop| desktop.show_in_places = on),
+            Action::SetTrayPerAccount(on) => self.save(&mut commands, |desktop| desktop.tray_per_account = on),
+            Action::SetCheckVersions(on) => {
+                if !on {
+                    self.newer_release.clear();
+                }
+                self.save(&mut commands, |desktop| desktop.check_versions = on);
+            }
+            Action::SetPauseOnMetered(on) => {
+                let effects = self.list.set_pause_on_metered(on);
+                self.list_effects(effects, &mut commands);
+            }
+            Action::SetOnBattery(index) => {
+                if let Some(choice) = ON_BATTERY.get(index) {
+                    let effects = self.list.set_on_battery(choice);
+                    self.list_effects(effects, &mut commands);
+                }
+            }
+            Action::Quit => commands.push(Command::Quit),
+
+            Action::SignIn => {
+                self.list.clear_add_error();
+                let effects = self.list.add_account();
+                self.list_effects(effects, &mut commands);
+            }
+            Action::CancelAdd => {
+                let effects = self.list.cancel_add();
+                self.list_effects(effects, &mut commands);
+            }
+            Action::CopyAddLink => {
+                if let Some(wait) = self.list.adding.as_ref().filter(|wait| !wait.url.is_empty()) {
+                    commands.push(Command::Copy(wait.url.clone()));
+                }
+            }
+        }
+        self.settle(now, &mut commands);
+        commands
+    }
+
+    fn save(&mut self, commands: &mut Vec<Command>, change: impl FnOnce(&mut DesktopSettings)) {
+        change(&mut self.desktop);
+        commands.push(Command::Save(self.desktop.clone()));
+    }
+
+    fn open_dialog(&mut self, kind: String, commands: &mut Vec<Command>) {
+        let account = self.current_path();
+        // A question about what leaves the folder behind first reads what is not uploaded.
+        if kind == "anotherFolder" || kind == "disconnect" {
+            self.on_current(commands, |record| record.read_unsent(UnsentPurpose::Prompt));
+        }
+        self.dialog = Some(Dialog { kind, account });
+    }
+
+    fn accept_dialog(&mut self, commands: &mut Vec<Command>) {
+        let Some(dialog) = self.dialog.take() else { return };
+        let Some(path) = dialog.account else { return };
+        match dialog.kind.as_str() {
+            "freeUp" => self.on_account(&path, commands, AccountRecord::free_up_space),
+            "unpinAll" => self.on_account(&path, commands, AccountRecord::unpin_all),
+            "anotherFolder" => {
+                self.on_account(&path, commands, |record| record.forget(None));
+                self.show_page(STATUS);
+            }
+            "disconnect" => {
+                let effects = self.list.remove(&path);
+                self.list_effects(effects, commands);
+            }
+            _ => {}
+        }
+    }
+
+    /// The account Rename is open for.
+    fn renamed(&self) -> Option<&AccountRecord> {
+        let dialog = self.dialog.as_ref().filter(|dialog| dialog.kind == "rename")?;
+        self.list.record(dialog.account.as_ref()?.as_str())
+    }
+
+    /// What Rename says under its field: why `label` cannot be the account's name; nothing while
+    /// the field is empty.
+    pub fn rename_problem(&self, label: &str) -> String {
+        match self.renamed() {
+            Some(record) if !label.trim().is_empty() => self.list.label_problem(label, record.path.as_str()),
+            _ => String::new(),
+        }
+    }
+
+    /// `label` can be the new name: it breaks no rule, and it is another name.
+    pub fn rename_ready(&self, label: &str) -> bool {
+        self.renamed().is_some_and(|record| {
+            self.list.label_problem(label, record.path.as_str()).is_empty() && label.trim() != record.account.label
+        })
+    }
+
+    /// What follows any change: the page that has nothing left to show gives way, a dialog of
+    /// another account or another page closes, and what the page shows is read again where it
+    /// changed.
+    fn settle(&mut self, now: Instant, commands: &mut Vec<Command>) {
+        if !window_view::shows(self.page, Presence::of(&self.list)) {
+            self.show_page(self.page);
+        }
+        let current = self.current_path();
+        // Another account shown, or this one gone: not the question asked.
+        if self.dialog.as_ref().is_some_and(|dialog| dialog.account.is_some() && dialog.account != current) {
+            self.dialog = None;
+        }
+        let record = self.list.current();
+        let loads = Loads {
+            page: self.page,
+            account: current.clone(),
+            working: status_view::working(&self.list, record),
+            stopped: status_view::stopped(&self.list, record),
+            counts: record.map(issues_view::counts).unwrap_or_default(),
+            sync_available: record.is_some_and(|record| record.sync_available),
+            skipped_count: record.map_or(0, |record| record.folder.skipped_count),
+            adding: self.list.adding.is_some(),
+        };
+        let before = self.loads.replace(loads.clone());
+        let before = before.as_ref();
+        let account_changed = before.is_none_or(|before| before.account != loads.account);
+        if account_changed {
+            // A search is in one account's events, and the reasons opened are one account's.
+            self.search.clear();
+            if let Some(old) = before.and_then(|before| before.account.as_ref()) {
+                if let Some(record) = self.list.record_mut(old.as_str()) {
+                    record.close_files();
+                }
+            }
+        }
+        // A sign-in given up or ended with nothing added while there is an account: its Status
+        // again. One that failed stays, saying why.
+        if before.is_some_and(|before| before.adding)
+            && !loads.adding
+            && self.list.add_error.is_empty()
+            && self.page == SIGN_IN
+            && current.is_some()
+        {
+            self.show_page(STATUS);
+        }
+        let page_changed = before.is_none_or(|before| before.page != loads.page);
+        if page_changed {
+            // A dialog is a question about the page it was asked on, and a part brought into
+            // sight belongs to the showing of the page it was asked for: another page ends both.
+            self.dialog = None;
+            self.section.clear();
+        }
+        let shown = |page: &str| loads.page == page;
+        let read_again = |before: Option<&Loads>| {
+            before.is_none_or(|before| {
+                before.page != loads.page
+                    || before.account != loads.account
+                    || before.working != loads.working
+                    || before.counts != loads.counts
+                    || before.sync_available != loads.sync_available
+            })
+        };
+        // What waits, on Status and Issues: read when the page is shown, another account is,
+        // or a count moves while it is.
+        if (shown(STATUS) && loads.working || shown(ISSUES)) && read_again(before) {
+            self.on_current(commands, |record| record.load_not_uploaded(now));
+        }
+        // What can't be shown in the folder: read when Issues is shown or another account is,
+        // and a second after its count moves while it is.
+        if shown(ISSUES) {
+            if page_changed || account_changed {
+                self.load_skipped(commands);
+            } else if Some(loads.skipped_count) != self.shown_skipped && self.skipped_reload.is_none() {
+                self.skipped_reload = Some(now + SKIPPED_RELOAD);
+            }
+        }
+        // A folder that stopped says how many changes stay in it.
+        if shown(STATUS) && loads.stopped && before.is_none_or(|before| !before.stopped || page_changed || account_changed) {
+            self.on_current(commands, |record| record.read_unsent(UnsentPurpose::StoppedFolder));
+        }
+        if !shown(STATUS) && !shown(ISSUES) {
+            self.wanted_section = None;
+        }
+        self.bring_wanted();
+    }
+
+    fn load_skipped(&mut self, commands: &mut Vec<Command>) {
+        self.skipped_reload = None;
+        self.shown_skipped = self.current().map(|record| record.folder.skipped_count);
+        self.on_current(commands, AccountRecord::load_skipped);
+    }
+
+    /// A part of the page asked for is brought to the top once it has rows.
+    fn bring_wanted(&mut self) {
+        let Some(wanted) = self.wanted_section.clone() else { return };
+        let record = self.current();
+        let ready = match wanted.as_str() {
+            "history" | "cantUpload" => true,
+            "keptBothVersions" => record.is_some_and(|record| !record.conflicts.is_empty()),
+            "notInFolder" => record.is_some_and(|record| !record.skipped.is_empty()),
+            _ => true,
+        };
+        if ready {
+            self.wanted_section = None;
+            self.section = wanted;
+            self.section_request += 1;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

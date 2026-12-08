@@ -51,7 +51,8 @@ jobs:
 
       # rustup is on the runner's image; the toolchain is pinned, not the
       # image's. Nothing else is installed: SQLite is built from the crate's
-      # own source, and no other crate needs a system library to be checked.
+      # own source, and no other crate needs a system library to be checked
+      # but the Slint window, which tests.yml checks with its libraries.
       - name: Install Rust ${{ env.RUST_VERSION }}
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
@@ -71,7 +72,7 @@ jobs:
       - name: Check the doc comments, their links and every other warning of rustdoc
         env:
           RUSTDOCFLAGS: "-D warnings"
-        run: cargo doc --locked --workspace --no-deps --document-private-items
+        run: cargo doc --locked --workspace --exclude konedrive-window --no-deps --document-private-items
 
   generated-texts:
     runs-on: ubuntu-latest

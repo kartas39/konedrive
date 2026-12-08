@@ -1,0 +1,199 @@
+// The dialogs, drawn over the window as Fluent's content dialog: the window under a smoke, and
+// a card in its middle with its buttons in a band at its foot.
+
+import { Button, LineEdit, TextEdit } from "std-widgets.slint";
+import { K, Icons } from "theme.slint";
+import { Store } from "store.slint";
+import { Label, DimLabel, SmallLabel } from "controls.slint";
+
+// A content dialog: its title, what it asks, what else it holds (its children), and the
+// button that does it, the accent one, beside Cancel. It keeps the keys while it is open:
+// Escape answers no, and Tab and Shift+Tab go round its own controls, never to the page under
+// it.
+export component PromptDialog inherits Rectangle {
+    in property <string> title;
+    in property <string> text;
+    in property <string> accept-text;
+    in property <bool> accept-enabled: true;
+    // The button that answers no: Cancel, or Close for a dialog that only shows.
+    in property <string> reject-text: "Cancel";
+    in property <length> box-width: 28 * K.grid;
+    // The dialog's child, a field, comes first among its controls and takes the focus itself as
+    // the dialog opens; `focus-child` gives it the focus again.
+    in property <bool> child-first;
+    callback focus-child();
+    callback accepted();
+    callback rejected();
+    background: K.dim-overlay;
+    // Read as a key comes through the dialog: none of the dialog's own controls has the focus,
+    // so its child has.
+    property <bool> child-focused: root.child-first && !keys.has-focus && !accept-button.has-focus && !reject-button.has-focus;
+    keys := FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        init => {
+            if !root.child-first {
+                self.focus();
+            }
+        }
+        capture-key-pressed(event) => {
+            if event.modifiers.control || event.modifiers.alt || event.modifiers.meta {
+                return reject;
+            }
+            if event.text == Key.Escape {
+                root.rejected();
+                return accept;
+            }
+            if event.text == Key.Backtab || (event.text == Key.Tab && event.modifiers.shift) {
+                // Back from the first: to the last.
+                if self.has-focus || root.child-focused || (!root.child-first && accept-button.has-focus) {
+                    reject-button.focus();
+                    return accept;
+                }
+                return reject;
+            }
+            if event.text == Key.Tab && reject-button.has-focus {
+                // On from the last: to the first.
+                if root.child-first {
+                    root.focus-child();
+                } else {
+                    accept-button.focus();
+                }
+                return accept;
+            }
+            reject
+        }
+        // Takes the clicks off the window under it.
+        TouchArea { }
+        Rectangle {
+            width: min(root.box-width, root.width - 2 * K.grid);
+            height: box.preferred-height;
+            background: K.view;
+            border-radius: K.overlay-radius;
+            border-width: 1px;
+            border-color: K.frame;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: K.shadow;
+            clip: true;
+            box := VerticalLayout {
+                VerticalLayout {
+                    padding: 24px;
+                    spacing: 12px;
+                    Text {
+                        text: root.title;
+                        color: K.text;
+                        font-size: K.subtitle-font;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                    }
+                    if root.text != "": Label {
+                        text: root.text;
+                        wrap: word-wrap;
+                    }
+                    @children
+                }
+                Rectangle {
+                    background: K.window;
+                    HorizontalLayout {
+                        padding: 24px;
+                        spacing: K.large;
+                        accept-button := Button {
+                            horizontal-stretch: 1;
+                            text: root.accept-text;
+                            primary: true;
+                            enabled: root.accept-enabled;
+                            clicked => {
+                                root.accepted();
+                            }
+                        }
+                        reject-button := Button {
+                            horizontal-stretch: 1;
+                            text: root.reject-text;
+                            clicked => {
+                                root.rejected();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Rename: the name KOneDrive shows for the account, checked against the rules as it is typed.
+export component RenameDialog inherits PromptDialog {
+    property <string> name: Store.window.rename-name;
+    property <string> problem: Store.rename-problem(field.text);
+    title: Store.window.dialog-title;
+    text: Store.window.dialog-text;
+    accept-text: "Rename";
+    accept-enabled: Store.rename-ready(field.text);
+    child-first: true;
+    focus-child => {
+        field.focus();
+    }
+    accepted => {
+        Store.rename(field.text);
+    }
+    field := LineEdit {
+        accessible-label: "Name";
+        init => {
+            self.text = root.name;
+            self.focus();
+            self.select-all();
+        }
+        accepted(text) => {
+            Store.rename(text);
+        }
+    }
+    if field.text != "" && root.problem != "": SmallLabel {
+        text: root.problem;
+        color: K.negative;
+        wrap: word-wrap;
+    }
+}
+
+// The KOneDrive service's log, to see why it stopped, with Copy.
+export component ServiceLogDialog inherits PromptDialog {
+    title: Store.window.dialog-title;
+    accept-text: "Copy";
+    reject-text: "Close";
+    box-width: 40 * K.grid;
+    child-first: true;
+    focus-child => {
+        log.focus();
+    }
+    accepted => {
+        log.select-all();
+        log.copy();
+        log.clear-selection();
+    }
+    log := TextEdit {
+        height: 20 * K.grid;
+        read-only: true;
+        init => {
+            self.focus();
+        }
+        wrap: word-wrap;
+        font-size: K.small-font;
+        text: Store.window.dialog-text;
+    }
+}
+
+// The window under the desktop's dialog that picks a folder, which stands over it: a smoke that
+// takes the clicks and the keys until that dialog closes.
+export component FolderDialogSmoke inherits Rectangle {
+    background: K.dim-overlay;
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        init => {
+            self.focus();
+        }
+        capture-key-pressed(event) => {
+            accept
+        }
+        TouchArea { }
+    }
+}

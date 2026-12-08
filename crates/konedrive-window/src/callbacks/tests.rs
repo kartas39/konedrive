@@ -1,0 +1,440 @@
+//! The pages, drawn by Slint's testing backend: what each shows, and the action each button
+//! asks for.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use i_slint_backend_testing::ElementHandle;
+use slint::ComponentHandle;
+use zbus::zvariant::{OwnedObjectPath, Value};
+
+use super::*;
+use crate::account_list::AccountList;
+use crate::app::App;
+use crate::daemon_connection::DaemonEvent;
+use crate::icons::IconCache;
+use crate::properties::testing::of;
+use crate::settings_view::DesktopSettings;
+use crate::view::{Shown, View};
+use crate::Icons;
+
+const PATH: &str = "/org/konedrive/Accounts/aaaaaaaaaaaa";
+
+/// The actions asked for.
+#[derive(Default)]
+struct Recorder {
+    actions: RefCell<Vec<Action>>,
+}
+
+impl Handler for Recorder {
+    fn act(&self, action: Action) {
+        self.actions.borrow_mut().push(action);
+    }
+
+    fn rename_problem(&self, _label: &str) -> String {
+        String::new()
+    }
+
+    fn rename_ready(&self, _label: &str) -> bool {
+        true
+    }
+}
+
+/// The window showing `app`.
+fn show(app: &App) -> (MainWindow, Rc<Recorder>) {
+    i_slint_backend_testing::init_no_event_loop();
+    let window = MainWindow::new().unwrap();
+    let icons = Rc::new(IconCache::default());
+    window.global::<Icons>().on_get(move |name, _size, _dark| icons.get(&name));
+    let recorder = Rc::new(Recorder::default());
+    connect(&window, recorder.clone());
+    let mut shown = Shown::new(&window);
+    shown.show(&window, View::of(app, 0));
+    (window, recorder)
+}
+
+fn labelled(window: &MainWindow, label: &str) -> Vec<ElementHandle> {
+    ElementHandle::find_by_accessible_label(window, label).collect()
+}
+
+/// The switch named `label`.
+fn switch(window: &MainWindow, label: &str) -> ElementHandle {
+    labelled(window, label).into_iter().find(|element| element.accessible_checkable() == Some(true)).expect("a switch")
+}
+
+/// Clicks what is named `label` and can be clicked: not a text that says the same.
+fn click(window: &MainWindow, label: &str) {
+    let found = labelled(window, label)
+        .into_iter()
+        .find(|element| element.accessible_role() != Some(i_slint_backend_testing::AccessibleRole::Text));
+    found.unwrap_or_else(|| panic!("nothing is labelled {label}")).invoke_accessible_default_action();
+}
+
+/// An app with the service running and one account whose folder is up to date.
+fn one_account() -> App {
+    let mut list = AccountList::new(String::new(), "1", "c");
+    let paths = vec![OwnedObjectPath::try_from(PATH).unwrap()];
+    list.apply_daemon(DaemonEvent::OwnerChanged(true));
+    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Value::from(paths))]))));
+    let record = list.record_mut(PATH).unwrap();
+    record.account_available = true;
+    record.sync_available = true;
+    record.account.state = "signed-in".into();
+    record.account.label = "Personal".into();
+    record.folder.path = "/home/u/OneDrive".into();
+    record.folder.source = "onedrive".into();
+    record.folder.overall_reason = "up-to-date".into();
+    record.folder.overall_state = "ok".into();
+    App::new(list, DesktopSettings::default(), "/home/u".into())
+}
+
+#[test]
+fn with_no_service_status_offers_to_start_it() {
+    let app = App::new(AccountList::new(String::new(), "1", "c"), DesktopSettings::default(), "/home/u".into());
+    let (window, recorder) = show(&app);
+    click(&window, "Start Service");
+    click(&window, "Show Details");
+    assert_eq!(*recorder.actions.borrow(), [Action::StartService, Action::ShowServiceLog]);
+}
+
+#[test]
+fn the_sidebar_leads_to_each_page() {
+    let app = one_account();
+    let (window, recorder) = show(&app);
+    let status = labelled(&window, "Status");
+    assert_eq!(status[0].accessible_item_selected(), Some(true));
+    click(&window, "Issues");
+    click(&window, "Settings");
+    assert_eq!(*recorder.actions.borrow(), [Action::ShowPage("issues".into()), Action::ShowPage("settings".into())]);
+}
+
+#[test]
+fn a_switch_on_settings_asks_for_the_other_setting() {
+    let mut app = one_account();
+    app.show_page("settings");
+    let (window, recorder) = show(&app);
+    assert_eq!(switch(&window, "Show in Places").accessible_checked(), Some(false));
+    switch(&window, "Show in Places").invoke_accessible_default_action();
+    assert_eq!(*recorder.actions.borrow(), [Action::SetShowInPlaces(true)]);
+    // Until the setting changes, the switch shows it as it is.
+    assert_eq!(switch(&window, "Show in Places").accessible_checked(), Some(false));
+}
+
+#[test]
+fn with_no_account_the_page_that_adds_one_signs_in() {
+    let mut list = AccountList::new(String::new(), "1", "c");
+    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Value::from(Vec::<OwnedObjectPath>::new()))]))));
+    let mut app = App::new(list, DesktopSettings::default(), "/home/u".into());
+    app.show_page("signIn");
+    let (window, recorder) = show(&app);
+    click(&window, "Sign In…");
+    assert_eq!(*recorder.actions.borrow(), [Action::SignIn]);
+}
+
+/// The window as the program runs it: an action goes to `App`, whose view is shown again, and
+/// what it asks of the program is kept.
+struct Live {
+    window: slint::Weak<MainWindow>,
+    app: RefCell<App>,
+    shown: RefCell<Option<Shown>>,
+    commands: RefCell<Vec<crate::app::Command>>,
+}
+
+impl Handler for Live {
+    fn act(&self, action: Action) {
+        let commands = self.app.borrow_mut().action(action, std::time::Instant::now());
+        self.commands.borrow_mut().extend(commands);
+        self.show();
+    }
+
+    fn rename_problem(&self, label: &str) -> String {
+        self.app.borrow().rename_problem(label)
+    }
+
+    fn rename_ready(&self, label: &str) -> bool {
+        self.app.borrow().rename_ready(label)
+    }
+}
+
+impl Live {
+    fn show(&self) {
+        let Some(window) = self.window.upgrade() else { return };
+        let mut shown = self.shown.borrow_mut();
+        let shown = shown.get_or_insert_with(|| Shown::new(&window));
+        shown.show(&window, View::of(&self.app.borrow(), 0));
+    }
+
+    /// The calls asked of an account since the last look, and of the daemon.
+    fn calls(&self) -> Vec<crate::daemon_connection::Call> {
+        self.commands
+            .borrow_mut()
+            .drain(..)
+            .filter_map(|command| match command {
+                crate::app::Command::Call(call) => Some(call),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// The window showing `app`, run as the program runs it.
+fn live(app: App) -> (MainWindow, Rc<Live>) {
+    i_slint_backend_testing::init_no_event_loop();
+    let window = MainWindow::new().unwrap();
+    // Tall: the search passes over what is scrolled out of sight.
+    window.window().set_size(slint::LogicalSize::new(900.0, 4000.0));
+    let icons = Rc::new(IconCache::default());
+    window.global::<Icons>().on_get(move |name, _size, _dark| icons.get(&name));
+    let mut app = app;
+    // What the page loads with, loaded: a test sees only the calls its own steps ask for.
+    app.action(Action::Search(String::new()), std::time::Instant::now());
+    let live = Rc::new(Live { window: window.as_weak(), app: RefCell::new(app), shown: RefCell::new(None), commands: RefCell::default() });
+    connect(&window, live.clone());
+    live.show();
+    (window, live)
+}
+
+fn account_call(call: crate::account_connection::AccountCall) -> crate::daemon_connection::Call {
+    crate::daemon_connection::Call::Account(OwnedObjectPath::try_from(PATH).unwrap(), call)
+}
+
+#[test]
+fn a_narrow_window_folds_the_sidebar_into_a_drawer_that_leads_to_a_page() {
+    let (window, live) = live(one_account());
+    window.window().set_size(slint::LogicalSize::new(360.0, 600.0));
+    assert!(labelled(&window, "Settings").is_empty(), "the sidebar shows in a narrow window");
+    click(&window, "Show the sidebar");
+    click(&window, "Settings");
+    assert_eq!(live.app.borrow().page, "settings");
+    // The drawer closed behind the choice.
+    assert!(labelled(&window, "Issues").is_empty());
+}
+
+#[test]
+fn free_up_space_asks_first_and_frees_only_once_accepted() {
+    let mut app = one_account();
+    app.list.record_mut(PATH).unwrap().folder.pinned_count = 2;
+    let (window, live) = live(app);
+    click(&window, "Free Up Space…");
+    click(&window, "Cancel");
+    assert!(labelled(&window, "Free Up Space").is_empty(), "the question stays open");
+    assert_eq!(live.calls(), []);
+    click(&window, "Free Up Space…");
+    click(&window, "Free Up Space");
+    assert_eq!(live.calls(), [account_call(crate::account_connection::AccountCall::FreeUpSpace)]);
+
+    click(&window, "Unpin All…");
+    click(&window, "Unpin All");
+    assert_eq!(live.calls(), [account_call(crate::account_connection::AccountCall::UnpinAll("/home/u/OneDrive".into()))]);
+}
+
+#[test]
+fn disconnecting_reads_what_is_not_uploaded_and_removes_once_accepted() {
+    let mut app = one_account();
+    app.show_page("oneDriveSettings");
+    let (window, live) = live(app);
+    click(&window, "Disconnect This OneDrive…");
+    assert_eq!(
+        live.calls(),
+        [account_call(crate::account_connection::AccountCall::UnsentCount(crate::account_connection::UnsentPurpose::Prompt))]
+    );
+    click(&window, "Disconnect");
+    assert_eq!(
+        live.calls(),
+        [crate::daemon_connection::Call::Daemon(crate::daemon_connection::DaemonCall::Remove(OwnedObjectPath::try_from(PATH).unwrap()))]
+    );
+}
+
+#[test]
+fn the_switches_of_onedrive_settings_ask_the_folder_and_the_account() {
+    let mut app = one_account();
+    app.show_page("oneDriveSettings");
+    let (window, live) = live(app);
+    let previews = switch(&window, "Previews without downloading");
+    let on = previews.accessible_checked().unwrap();
+    previews.invoke_accessible_default_action();
+    assert_eq!(live.calls(), [account_call(crate::account_connection::AccountCall::SetThumbnails(!on))]);
+    switch(&window, "Two-way sync").invoke_accessible_default_action();
+    assert!(
+        matches!(&live.calls()[..], [crate::daemon_connection::Call::Account(_, crate::account_connection::AccountCall::SetMode { mode, force: false, .. })] if mode == "read-write"),
+        "two-way sync is asked for"
+    );
+}
+
+#[test]
+fn rename_takes_the_name_typed() {
+    let mut app = one_account();
+    app.show_page("oneDriveSettings");
+    let (window, live) = live(app);
+    click(&window, "Rename…");
+    let field = labelled(&window, "Name")
+        .into_iter()
+        .find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::TextInput))
+        .expect("the name's field");
+    field.set_accessible_value("Home");
+    click(&window, "Rename");
+    assert_eq!(live.calls(), [account_call(crate::account_connection::AccountCall::SetLabel("Home".into()))]);
+    assert!(labelled(&window, "Rename").is_empty(), "the dialog stays open");
+}
+
+#[test]
+fn what_was_freed_up_stays_until_closed() {
+    let mut app = one_account();
+    app.list.record_mut(PATH).unwrap().free_up_result = "Freed up 1.00 GB.".into();
+    let (window, _live) = live(app);
+    let store = window.global::<crate::Store>();
+    assert_eq!(store.get_status().free_up_result, "Freed up 1.00 GB.");
+    click(&window, "Close");
+    assert_eq!(store.get_status().free_up_result, "");
+}
+
+#[test]
+fn status_leads_to_issues_when_something_needs_the_user() {
+    let mut app = one_account();
+    app.list.record_mut(PATH).unwrap().conflict_count = 2;
+    let (window, live) = live(app);
+    let line = window.global::<crate::Store>().get_status().issues_line;
+    assert!(!line.is_empty());
+    click(&window, &line);
+    assert_eq!(live.app.borrow().page, "issues");
+}
+
+#[test]
+fn the_hold_settings_ask_the_service() {
+    let mut app = one_account();
+    app.show_page("settings");
+    let (window, live) = live(app);
+    let metered = switch(&window, "Pause on metered connections");
+    let on = metered.accessible_checked().unwrap();
+    metered.invoke_accessible_default_action();
+    assert_eq!(
+        live.calls(),
+        [crate::daemon_connection::Call::Daemon(crate::daemon_connection::DaemonCall::SetPauseOnMetered(!on))]
+    );
+}
+
+/// Where History is in the window, once the page is laid out and the event loop turned.
+fn history_top(window: &MainWindow) -> f32 {
+    let history = labelled(window, "History")
+        .into_iter()
+        .find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button))
+        .expect("History");
+    slint::platform::update_timers_and_animations();
+    history.absolute_position().y
+}
+
+/// A notice that leads to History, folded on the Status shown, or while Settings is shown:
+/// History opens at the top of the page, under its header and the card's margin.
+#[test]
+fn a_notice_brings_history_to_the_top_of_the_page() {
+    let mut app = one_account();
+    app.list.record_mut(PATH).unwrap().activity = (0..40)
+        .map(|at| konedrive_dbus::rows::Event { at, kind: "downloaded".into(), path: format!("/home/u/OneDrive/{at}.txt"), detail: String::new() })
+        .collect();
+    let (window, live) = live(app);
+    window.window().set_size(slint::LogicalSize::new(900.0, 600.0));
+    let notice = || {
+        live.app.borrow_mut().show_account(None, "history", std::time::Instant::now());
+        live.show();
+    };
+    notice();
+    let top = history_top(&window);
+    assert!(top < 100.0, "on Status, History is at {top}");
+
+    live.act(Action::ShowPage("settings".into()));
+    assert!(labelled(&window, "History").is_empty(), "Settings is shown");
+    notice();
+    let top = history_top(&window);
+    assert!(top < 100.0, "from Settings, History is at {top}");
+}
+
+fn press(window: &MainWindow, key: slint::platform::Key) {
+    let text: slint::SharedString = key.into();
+    window.window().dispatch_event(slint::platform::WindowEvent::KeyPressed { text: text.clone() });
+    window.window().dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
+}
+
+/// The keys stay in a dialog: Tab goes round its buttons, never to the page under it, Shift+Tab
+/// goes back from the first to the last, and Escape answers no.
+#[test]
+fn a_dialog_keeps_the_keys() {
+    use slint::platform::Key;
+    let mut app = one_account();
+    app.list.record_mut(PATH).unwrap().folder.pinned_count = 2;
+    let (window, live) = live(app);
+    let open = || {
+        click(&window, "Free Up Space…");
+        assert!(!labelled(&window, "Cancel").is_empty(), "the question is asked");
+    };
+
+    // Free Up Space, Cancel, and round to Free Up Space again.
+    open();
+    for _ in 0..3 {
+        press(&window, Key::Tab);
+    }
+    press(&window, Key::Space);
+    assert_eq!(live.calls(), [account_call(crate::account_connection::AccountCall::FreeUpSpace)]);
+    assert!(live.app.borrow().dialog.is_none());
+
+    live.app.borrow_mut().list.record_mut(PATH).unwrap().freeing_up = false;
+    live.show();
+    open();
+    press(&window, Key::Backtab);
+    press(&window, Key::Space);
+    assert!(live.app.borrow().dialog.is_none(), "Cancel answers");
+    assert_eq!(live.calls(), []);
+
+    open();
+    press(&window, Key::Escape);
+    assert!(live.app.borrow().dialog.is_none(), "Escape answers no");
+    assert_eq!(live.calls(), []);
+}
+
+/// The drawer of a narrow window closes once the window is wide enough for the sidebar, and
+/// does not open again by itself when it narrows.
+#[test]
+fn the_drawer_does_not_open_again_by_itself() {
+    let (window, _live) = live(one_account());
+    window.window().set_size(slint::LogicalSize::new(360.0, 600.0));
+    click(&window, "Show the sidebar");
+    assert!(!labelled(&window, "Issues").is_empty(), "the drawer opens");
+    window.window().set_size(slint::LogicalSize::new(900.0, 600.0));
+    // The event loop's turn after the resize.
+    slint::platform::update_timers_and_animations();
+    assert!(!labelled(&window, "Issues").is_empty(), "the sidebar shows");
+    window.window().set_size(slint::LogicalSize::new(360.0, 600.0));
+    slint::platform::update_timers_and_animations();
+    assert!(labelled(&window, "Issues").is_empty(), "the drawer opened again by itself");
+}
+
+/// While the desktop's dialog that picks a folder stands over the window, the window is under a
+/// smoke that takes the keys: Tab and Space press nothing on the page.
+#[test]
+fn the_window_under_the_folder_dialog_takes_no_keys() {
+    use slint::platform::Key;
+    let (window, live) = live(one_account());
+    live.act(Action::ChooseFolder);
+    live.app.borrow_mut().message(crate::app::Message::FolderDialogOpened { over_window: true }, std::time::Instant::now());
+    live.show();
+    assert_eq!(window.global::<crate::Store>().get_window().dialog, "chooseFolder");
+    live.commands.borrow_mut().clear();
+    for _ in 0..5 {
+        press(&window, Key::Tab);
+        press(&window, Key::Space);
+    }
+    assert!(live.commands.borrow().is_empty(), "{:?}", live.commands.borrow());
+    assert_eq!(live.app.borrow().page, "status");
+}
+
+/// A window taller than the page leaves the room under it: the cards keep their height, and
+/// what comes after them stays where it was.
+#[test]
+fn a_taller_window_leaves_room_under_the_page() {
+    let (window, live) = live(one_account());
+    let history_at = |height: f32| {
+        window.window().set_size(slint::LogicalSize::new(900.0, height));
+        live.show();
+        history_top(&window)
+    };
+    assert_eq!(history_at(700.0), history_at(2000.0));
+}
