@@ -200,7 +200,8 @@ impl TreeStore {
     }
 
     /// Hands the directories noted since the last call to the watcher, with their places,
-    /// and forgets the notes: called by the store's thread after each job, once the job's
+    /// and forgets the notes once every place is read: a read that fails leaves them for
+    /// after the next job. Called by the store's thread after each job, once the job's
     /// transaction is committed or dropped. Nothing without a watcher.
     pub(crate) fn report_counts_below_turned(&mut self) -> Result<(), TreeError> {
         if self.counts_below_watcher.is_none() {
@@ -210,13 +211,13 @@ impl TreeStore {
         if noted.is_empty() {
             return Ok(());
         }
-        self.conn.execute("DELETE FROM temp.counts_below_turned", [])?;
         let mut turned = Vec::new();
         for id in noted.into_iter().map(LocalItemId::new) {
             if let Some(place) = find_item(&self.conn, id)?.and_then(|row| row.local).and_then(|local| local.place) {
                 turned.push((id, place));
             }
         }
+        self.conn.execute("DELETE FROM temp.counts_below_turned", [])?;
         match &self.counts_below_watcher {
             Some(watcher) if !turned.is_empty() => watcher(turned),
             _ => {}

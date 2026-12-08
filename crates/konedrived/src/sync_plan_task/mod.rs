@@ -78,6 +78,7 @@
 // test: what_a_settlement_wrote_is_announced_and_the_conflicts_counted_again_unless_the_loop_is_stopping
 // test: a_download_that_would_not_leave_the_free_space_kept_is_held_and_said
 // test: the_pool_reaches_its_ceiling_while_there_is_work_beyond_its_slots_and_not_without
+// test: the_folders_above_a_blocked_item_with_a_mark_are_blocked_and_none_above_one_left_here
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -1070,8 +1071,9 @@ impl SyncPlanTask {
 }
 
 
-/// The directories above each of `blocked` that the folder shows and is unsent — what a
-/// sync mark is shown on —, in one read of the rows; none to read for none blocked.
+/// The directories above each of `blocked` that the folder shows, is unsent and is not left
+/// here — what a sync mark is shown on (`decide_sync_mark`) —, in one read of the rows; none
+/// to read for none blocked.
 /// `None` when the rows cannot be read: the directories published before stay.
 async fn find_directories_above_blocked(store: &Store, blocked: Vec<LocalItemId>) -> Option<BTreeSet<LocalItemId>> {
     if blocked.is_empty() {
@@ -1080,7 +1082,9 @@ async fn find_directories_above_blocked(store: &Store, blocked: Vec<LocalItemId>
     let read = store.read_items(move |reader| {
         let mut directories = BTreeSet::new();
         for item in blocked {
-            if reader.find_item(item)?.is_some_and(|row| row.local.is_some() && row.unsent_since.is_some()) {
+            let row = reader.find_item(item)?;
+            let has_mark = row.is_some_and(|row| row.local.is_some() && row.unsent_since.is_some()) && !reader.is_ignored(item)?;
+            if has_mark {
                 directories.extend(reader.list_directories_above(item)?.into_iter().map(|directory| directory.local_item_id));
             }
         }
