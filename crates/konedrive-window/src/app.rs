@@ -557,6 +557,9 @@ impl App {
         folder: String,
         commands: &mut Vec<Command>,
     ) -> Result<(), String> {
+        // The path checked is the path registered: the daemon opens it as it is written, and a
+        // typed one may say `..` past a folder that is not there.
+        let folder = folder_choice::clean(&folder);
         let Some(record) = self.list.record(account.as_str()) else { return Ok(()) };
         let has_folder = !record.folder.path.is_empty();
         // Forgotten once another is picked: a folder that stopped, and the one Use Another Folder

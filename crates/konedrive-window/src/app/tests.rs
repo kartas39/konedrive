@@ -233,7 +233,8 @@ fn with_no_folder_chooser_the_folder_is_typed() {
     assert!(app.action(Action::FolderTyped("~/second".into()), Instant::now()).is_empty());
     assert_eq!(app.refusal(), "~/second is already the folder of another OneDrive. Choose another folder.");
     assert_eq!(kind(&app).as_deref(), Some(TYPED_FOLDER));
-    let commands = app.action(Action::FolderTyped(" ~/new ".into()), Instant::now());
+    // As written, `missing/..` is not there: the path checked, and registered, is the clean one.
+    let commands = app.action(Action::FolderTyped(" ~/missing/../new/ ".into()), Instant::now());
     assert_eq!(calls(&commands), vec![AccountCall::Register(format!("{}/new", app.home))]);
     assert_eq!(kind(&app), None);
     assert_eq!(app.refusal(), "");

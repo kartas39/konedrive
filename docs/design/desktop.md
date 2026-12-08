@@ -428,10 +428,10 @@ for or waits.
 after a sign-in, by "Choose Folder…" on Status, and by "Use Another Folder…" of a folder that
 stopped. The window checks the folder picked first (`FolderChoice`): one that is another account's
 folder or inside one, has anything in it, or is not there, is not registered; Status says why, and
-the dialog opens again with that as its title. With no FileChooser portal, or one that fails or
-does not answer in 5 s, the window's own dialog takes the folder's path typed, with the same
-checks; "Type the Path Instead", under the desktop's dialog, opens it for a dialog that never
-shows. The daemon refuses a folder that is not empty too
+the dialog opens again with that as its title. With no FileChooser portal, one that fails, or one
+that does not answer in 5 s that it is there, the window's own dialog takes the folder's path
+typed, with the same checks. A dialog asked for that never shows has no limit, as the user's
+choice has none: "Type the Path Instead", on the card under it, opens the window's own. The daemon refuses a folder that is not empty too
 (`NotEmpty`). A folder that passes is registered (`Folder.Register`), read-only for a new account:
 two-way sync is switched on in OneDrive Settings. A dialog closed with no folder leaves "Choose
 Folder…" on Status, and OneDrive Settings, where the account can be disconnected. For a folder that
