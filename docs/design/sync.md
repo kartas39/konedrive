@@ -508,8 +508,14 @@ or a timed pause, the next quota read.
 ### 8.5 The stop
 
 At the stop's token the loop ends its own steps and returns: sending is held; requests and hashes in
-flight are aborted, none having written anything; a step whose commit has begun, and every step
+flight are aborted, none having written anything; every download is withdrawn — one the plan alone
+asked for is aborted, one a program asked for too goes on for it, and the step ends at once unless
+its landing has begun ([pinning.md](pinning.md) §3); a step whose commit has begun, and every step
 towards the folder, is let finish and settled. Nobody else ends a step.
+
+Besides the stop, the loop gives up one kind of step itself: every round that makes a plan first
+withdraws, as the stop does, the running downloads whose file no pin holds any more; an unpin wakes
+such a round at once ([pinning.md](pinning.md) §3).
 
 ## 9. A folder's start and stop
 

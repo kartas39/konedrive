@@ -40,8 +40,9 @@ impl SyncService {
     }
 
     /// `Unpin(paths)`, unchecking "Always keep on this device": no pin holds for each path
-    /// from now on, and nothing else changes — its files stay downloaded. How many paths
-    /// this call changed a mark for. A path a folder above it pins gets an exception: the
+    /// from now on — its files stay downloaded, and the plan gives up its downloads of the
+    /// files no pin holds any more, but those a program asked for too. How many paths this
+    /// call changed a mark for. A path a folder above it pins gets an exception: the
     /// folder stays pinned, and the path and what is under it are not kept. A folder is
     /// let go whole: a pin or an exception below it comes off. Every path is checked
     /// before any mark changes.

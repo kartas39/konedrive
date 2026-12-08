@@ -1,7 +1,7 @@
 //! The runners of steps as the plan's task takes them: one seam, behind which are the
 //! three real runners or, in the task's own tests, a stand-in.
 //!
-//! **State owned:** none: two functions held as values.
+//! **State owned:** none: three functions held as values.
 //!
 //! **Answers for:** the task being filled and tested before the runners are, and never
 //! naming them: [`StepRunners::of_runners`] is the one place that knows which runner a
@@ -33,6 +33,10 @@ pub(crate) struct StepRunners {
     /// Runs the `ShowItem` steps of one plan together, each answered by itself, in the
     /// order given.
     pub(crate) run_show_steps: Arc<dyn Fn(Vec<ItemVersions>) -> RunningFuture<Vec<StepOutcome>> + Send + Sync>,
+    /// Lets go the unfinished files the plan's downloads left of files no pin holds for
+    /// any more (`FolderSteps::forget_unpinned_unfinished_files`); nothing in the
+    /// stand-in, whose downloads leave none.
+    pub(crate) forget_unpinned_unfinished_files: Arc<dyn Fn() -> RunningFuture<()> + Send + Sync>,
 }
 
 impl StepRunners {
@@ -47,9 +51,12 @@ impl StepRunners {
     /// lease is a read of. A step that holds the lease already runs to its end. No slot
     /// of the pool is
     /// taken here: an upload's by `OneDriveSteps`' content upload, a download's by the
-    /// downloader. Made by the folder's start (`sync_tasks::start_order`).
+    /// downloader. The unfinished files of the plan's downloads go to
+    /// `FolderSteps::forget_unpinned_unfinished_files`, with no lease: none has a name on
+    /// disk. Made by the folder's start (`sync_tasks::start_order`).
     pub(crate) fn of_runners(folder_steps: Arc<FolderSteps>, onedrive_steps: Arc<OneDriveSteps>, row_steps: Arc<RowSteps>, lease: Lease, stop: CancellationToken) -> Self {
         let for_show_steps = (Arc::clone(&folder_steps), lease.clone(), stop.clone());
+        let for_unfinished_files = Arc::clone(&folder_steps);
         StepRunners {
             run_step: Arc::new(move |step| {
                 let (folder_steps, onedrive_steps, row_steps, lease, stop) = (Arc::clone(&folder_steps), Arc::clone(&onedrive_steps), Arc::clone(&row_steps), lease.clone(), stop.clone());
@@ -79,6 +86,10 @@ impl StepRunners {
                     };
                     folder_steps.run_show_items(items).await
                 })
+            }),
+            forget_unpinned_unfinished_files: Arc::new(move || {
+                let folder_steps = Arc::clone(&for_unfinished_files);
+                Box::pin(async move { folder_steps.forget_unpinned_unfinished_files().await })
             }),
         }
     }
