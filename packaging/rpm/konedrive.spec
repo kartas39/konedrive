@@ -93,6 +93,14 @@ BuildRequires:  systemd-rpm-macros
 Requires:       fuse3
 # The daemon checks the server's certificate against the system's roots.
 Requires:       ca-certificates
+# The window picks the folder through the desktop portal's file chooser, and a
+# backend of it draws the dialog. Where the desktop has its own (Plasma's -kde,
+# -kde6 on openSUSE; GNOME's -gnome) no other comes; elsewhere the GTK one,
+# which brings no Qt and nothing of GNOME. The solver picks among the "or" by
+# what is suggested: without the Suggests it takes -gnome on a bare openSUSE.
+Requires:       xdg-desktop-portal
+Requires:       (xdg-desktop-portal-gtk or xdg-desktop-portal-kde or xdg-desktop-portal-kde6 or xdg-desktop-portal-gnome)
+Suggests:       xdg-desktop-portal-gtk
 # What the window loads with dlopen, which no library dependency names: it
 # stops at its start without them (docs/design/packaging.md).
 Requires:       libxkbcommon.so.0()(64bit)
