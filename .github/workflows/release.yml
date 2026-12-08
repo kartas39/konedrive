@@ -2,8 +2,9 @@
 # the version in Cargo.toml, and its commit is on main); then the RPMs for each
 # Fedora below (each built in that Fedora's container, with its own compiler),
 # each installed in a clean container of that Fedora, where the programs must
-# start; then a GitHub Release for the tag, with the packages. No test of the
-# code runs here: the pull requests ran them (tests.yml). Run by hand
+# start; then a GitHub Release for the tag, with the packages. If configured,
+# COPR builds from the published source RPMs. No test of the code runs here:
+# the pull requests ran them (tests.yml). Run by hand
 # (workflow_dispatch) it is a dry run: the RPMs are kept as the run's
 # artifacts, and nothing is released. docs/releasing.md.
 name: Release
@@ -203,6 +204,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+    outputs:
+      source_rpms: ${{ steps.source-rpms.outputs.files }}
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -216,6 +219,20 @@ jobs:
           pattern: konedrive-${{ needs.build.outputs.version }}-fc*
           path: dist
           merge-multiple: true
+
+      - name: List the source RPMs for COPR
+        id: source-rpms
+        if: vars.COPR_PROJECT != ''
+        run: |
+          cd dist
+          shopt -s nullglob
+          source_rpms=(konedrive-*.src.rpm)
+          if [ "${#source_rpms[@]}" -eq 0 ]; then
+            echo "::error::The release has no source RPMs to submit to COPR."
+            exit 1
+          fi
+          files=$(jq -cn '$ARGS.positional' --args "${source_rpms[@]}")
+          printf 'files=%s\n' "$files" >>"$GITHUB_OUTPUT"
 
       - name: List their checksums
         run: |
@@ -254,3 +271,43 @@ jobs:
             fi
             gh release create "$tag" dist/* --verify-tag --title "KOneDrive $VERSION" "$@"
           fi
+
+  copr:
+    needs: publish
+    if: vars.COPR_PROJECT != ''
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    timeout-minutes: 15
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        srpm: ${{ fromJSON(needs.publish.outputs.source_rpms) }}
+    steps:
+      - name: Install the COPR client
+        run: dnf -y install copr-cli
+
+      - name: Submit the source RPM to COPR
+        shell: bash
+        env:
+          COPR_PROJECT: ${{ vars.COPR_PROJECT }}
+          COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
+          SRPM: ${{ matrix.srpm }}
+        run: |
+          if [ -z "$COPR_CONFIG" ]; then
+            echo "::error::Set the COPR_CONFIG repository secret to submit COPR builds."
+            exit 1
+          fi
+          if [[ ! $SRPM =~ \.fc([0-9]+)\.src\.rpm$ ]]; then
+            echo "::error::Cannot read the Fedora version from $SRPM."
+            exit 1
+          fi
+          chroot="fedora-${BASH_REMATCH[1]}-x86_64"
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$SRPM"
+
+          config=$(mktemp)
+          trap 'rm -f -- "$config"' EXIT
+          printf '%s\n' "$COPR_CONFIG" >"$config"
+          unset COPR_CONFIG
+
+          copr-cli --config "$config" build --nowait --chroot "$chroot" "$COPR_PROJECT" "$url"

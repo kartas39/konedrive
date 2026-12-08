@@ -44,11 +44,13 @@ Actions. It checks the tag, builds and publishes; it runs no test of the code:
    `SHA256SUMS` for them all. The release notes are `docs/release-notes/X.Y.Z.md` of the tagged
    commit, written by hand and merged before the tag; without that file they list the pull
    requests merged since the previous tag.
+5. If COPR is configured, it queues each published source RPM for the Fedora x86_64 chroot
+   matching its dist tag. COPR rebuilds and publishes both binary packages from each source RPM.
 
 If a check, a build or an install check fails for either Fedora, nothing is released.
 
-It uses only the workflow's own token, with `contents: write` for the last step; the tag is
-pushed by a person, never by the workflow. Runs go one at a time, and a running release is never
+Publishing to GitHub uses the workflow's own token, with `contents: write` for the publish job.
+A person pushes the tag. Runs go one at a time, and a running release is never
 cancelled. GitHub keeps only one run waiting behind it, though: a tag pushed while another run
 already waits replaces that run, and the replaced run's tag has no release until that run is run
 again.
@@ -73,10 +75,26 @@ has passed:
 - **Publishing failed**: rerun it the same way. A rerun builds the same version from the same
   commit, and replaces the files of a release that already exists for the tag instead of making
   a second one. A release left a draft by an upload that broke off is published by the rerun.
+- **A COPR submission failed.** The GitHub release is already available. Rerun the failed jobs
+  to retry the affected Fedora submission. Check COPR for the build result after submission.
 
 Run by hand (`gh workflow run release.yml --ref <branch>`), the workflow is a dry run: it builds
 and tries the packages, and publishes nothing. A dry run never takes the place of a release that
 waits its turn.
+
+## Enable COPR builds
+
+1. In COPR, enable the Fedora x86_64 chroots used by the release workflow.
+2. In GitHub's repository settings under **Secrets and variables → Actions**, set the repository
+   variable `COPR_PROJECT` to the COPR project's exact `OWNER/PROJECT` name, including capital
+   letters.
+3. Set the repository secret `COPR_CONFIG` to the full `[copr-cli]` config from the
+   [COPR API settings](https://copr.fedorainfracloud.org/api/) of an account with permission to
+   submit builds to that project. Replace the secret when the COPR token expires.
+
+The next tagged release queues the COPR builds after the GitHub release is public. Each Fedora
+submission runs in its own job. COPR tracks the build results, and a full GitHub workflow rerun can
+submit the same release again.
 
 ## Where the tests run
 
