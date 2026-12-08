@@ -12,6 +12,8 @@ use xattr::FileExt;
 
 pub const XATTR_ITEM_ID: &str = "user.konedrive.item-id";
 pub const XATTR_STATE: &str = "user.konedrive.state";
+/// The aggregate state that Dolphin reads on directories in a mounted folder.
+pub const XATTR_FOLDER_STATE: &str = "user.konedrive.folder-state";
 pub const XATTR_ROOT: &str = "user.konedrive.root";
 /// On a OneDrive folder's root directory: the drive id of the account it shows. A folder
 /// forgotten by one account is refused to another that is not the same drive.

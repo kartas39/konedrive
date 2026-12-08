@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use rusqlite::Connection;
 
 use super::*;
-use crate::item_store::tests::shown_items::{listed_content, show_listed_file, store_in_file_with_listed_root};
+use crate::item_store::tests::shown_items::{listed_content, show_listed_directory, show_listed_file, store_in_file_with_listed_root};
 use crate::model::{ContentVersion, ItemKind, ItemPlace, LocalItemId, LocalVersionChange};
-use crate::{ActivityKind, ActivityRow, ConflictRow, ThumbnailMark, TreeStore};
+use crate::{ActivityKind, ActivityRow, ConflictRow, FolderBadgePlanMark, ThumbnailMark, TreeStore};
 
 fn store_path(dir: &tempfile::TempDir) -> PathBuf {
     dir.path().join("tree.sqlite")
@@ -19,6 +19,27 @@ fn set_stored_version(path: &Path, version: &str) {
 
 fn stored_version(path: &Path) -> StoredVersion {
     read_stored_version(&Connection::open(path).unwrap()).unwrap()
+}
+
+/// Gives a test database the item and memory schema of the versions before folder badges.
+fn remove_folder_badge_schema(path: &Path) {
+    Connection::open(path).unwrap().execute_batch(
+        "DROP TRIGGER items_badges_insert;
+         DROP TRIGGER items_badges_update;
+         DROP TRIGGER items_badges_delete;
+         DROP TRIGGER memory_badges_insert;
+         DROP TRIGGER memory_badges_update;
+         DROP TRIGGER memory_badges_delete;
+         DROP INDEX items_badge_plan;
+         DROP INDEX items_badge_downloads;
+         ALTER TABLE items DROP COLUMN badge_online;
+         ALTER TABLE items DROP COLUMN badge_unsent;
+         ALTER TABLE items DROP COLUMN badge_blocked;
+         ALTER TABLE items DROP COLUMN badge_downloading;
+         ALTER TABLE items DROP COLUMN badge_plan;
+         ALTER TABLE items DROP COLUMN badge_refused;
+         ALTER TABLE items DROP COLUMN badge_downloads;"
+    ).unwrap();
 }
 
 #[test]
@@ -83,6 +104,7 @@ fn a_store_of_the_version_before_is_migrated_in_place_and_keeps_what_it_held() {
              ALTER TABLE thumbnail_marks DROP COLUMN is_written;",
         )
         .unwrap();
+    remove_folder_badge_schema(&path);
     set_stored_version(&path, "30");
 
     let (mut store, origin) = TreeStore::open_with_origin(&path).unwrap();
@@ -313,4 +335,39 @@ fn no_upload_session_is_listed_where_none_is_to_cancel() {
     assert!(list_old_store_upload_sessions(&bare).unwrap().is_empty());
     Connection::open(&bare).unwrap().execute_batch("CREATE TABLE upload_sessions (address TEXT);").unwrap();
     assert!(list_old_store_upload_sessions(&bare).unwrap().is_empty(), "a shape that cannot be read holds nothing to cancel");
+}
+
+#[test]
+fn a_store_of_version_31_backfills_folder_badges_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = store_path(&dir);
+    let mut store = store_in_file_with_listed_root(&path);
+    let dir = show_listed_directory(&mut store, "D", "R", "dir");
+    let nested = show_listed_directory(&mut store, "N", "D", "nested");
+    let file = show_listed_file(&mut store, "F", "N", "f", "h");
+    store.set_pin("D", true).unwrap();
+    store.item_store().apply(&LocalVersionChange::Moved {
+        item: file,
+        place: ItemPlace { parent_local_item_id: nested, name: "renamed".into() },
+        is_name_ignored: false,
+    }).unwrap();
+    drop(store);
+    remove_folder_badge_schema(&path);
+    set_stored_version(&path, "31");
+
+    let (mut store, origin) = TreeStore::open_with_origin(&path).unwrap();
+    assert_eq!(origin, StoreOrigin::Kept);
+    assert_eq!(store.pins().unwrap(), ["D"]);
+    for id in [LocalItemId::ROOT, dir, nested] {
+        let counts = store.item_store().reader().folder_badge_counts(id).unwrap();
+        assert_eq!((counts.online_only, counts.unsent, counts.blocked, counts.downloading), (1, 1, 0, 0));
+    }
+    store.adjust_folder_badge_downloads(file, 1).unwrap();
+    store.set_folder_badge_plan([(file, FolderBadgePlanMark::Blocked)].into()).unwrap();
+    drop(store);
+
+    let mut store = TreeStore::open(&path).unwrap();
+    let counts = store.item_store().reader().folder_badge_counts(dir).unwrap();
+    assert_eq!((counts.online_only, counts.unsent, counts.blocked, counts.downloading), (1, 1, 0, 0),
+        "reopening forgets the previous process's plan and downloads, not the contents");
 }

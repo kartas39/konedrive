@@ -19,7 +19,7 @@ fn start_taking(bridge: &Arc<ItemInotifyBridge>) -> mpsc::Receiver<Vec<ItemAnnou
     let taking = Arc::clone(bridge);
     let thread = std::thread::spawn(move || {
         while let Some(announcements) = taking.wait_for_announcements() {
-            taken_sender.send(announcements).unwrap();
+            taken_sender.send(announcements.items).unwrap();
         }
     });
     *bridge.thread.lock().unwrap() = Some(thread);
@@ -49,8 +49,8 @@ fn announcements_are_performed_in_the_order_they_were_queued() {
     bridge.announce(vec![appeared(1), appeared(2)]);
     bridge.announce(Vec::new());
     bridge.announce(vec![appeared(3)]);
-    assert_eq!(bridge.wait_for_announcements(), Some(vec![appeared(1), appeared(2)]), "the announcements of one change stay together");
-    assert_eq!(bridge.wait_for_announcements(), Some(vec![appeared(3)]), "a change with nothing to announce queues nothing");
+    assert_eq!(bridge.wait_for_announcements().map(|batch| batch.items), Some(vec![appeared(1), appeared(2)]), "the announcements of one change stay together");
+    assert_eq!(bridge.wait_for_announcements().map(|batch| batch.items), Some(vec![appeared(3)]), "a change with nothing to announce queues nothing");
     // And while the thread waits for them.
     let taken = start_taking(&bridge);
     for number in 4..20 {
@@ -357,5 +357,31 @@ fn an_announcement_in_a_directory_the_folder_no_longer_shows_is_skipped_and_the_
     ]);
     wait_until("the last name appears", || watched.path().join("shown.txt").exists());
     assert_eq!(fs::read_dir(watched.path()).unwrap().count(), 1, "nothing else was made");
+    bridge.stop();
+}
+
+#[test]
+fn a_nested_change_touches_badges_through_the_displayed_ancestor() {
+    let fixture = ItemFixture::new();
+    fixture.show_onedrive_directory("docs");
+    let sub = fixture.show_onedrive_directory("docs/sub").local_item_id;
+    let file = fixture.show_onedrive_file("docs/sub/a.txt", b"hello").local_item_id;
+    let (bridge, watched) = start_bridge(&fixture);
+    let at = |path: &str| watched.path().join(path);
+    fs::create_dir_all(at("docs/sub")).unwrap();
+    fs::write(at("docs/sub/a.txt"), b"").unwrap();
+    let long_ago = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    let reset = |path| fs::File::open(at(path)).unwrap().set_modified(long_ago).unwrap();
+    let touched = |path| fs::metadata(at(path)).unwrap().modified().unwrap() > long_ago;
+    reset("docs");
+    reset("docs/sub");
+
+    bridge.announce(vec![ItemAnnouncement::MarksChanged { item: file, place: place_in(sub, "a.txt") }]);
+    wait_until("the parent and grandparent badges are touched", || touched("docs") && touched("docs/sub"));
+    reset("docs");
+    reset("docs/sub");
+
+    bridge.announce_directory_badges([sub]);
+    wait_until("both badges are touched for a local change too", || touched("docs") && touched("docs/sub"));
     bridge.stop();
 }

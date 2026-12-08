@@ -724,8 +724,10 @@ per item), `step_memory` and the tables beside it, `place_change_records`, `pins
   item as Graph's words give it (`Row`, `Change`). `[tests]`
 - `schema.rs` — the schema's version, what a new store is created with, and when a store is
   rebuilt. `[tests]`
-- `schema/old_store.rs` — `decide_old_store`: what becomes of a store of another version (it
-  is rebuilt, never migrated), and what a rebuild loses. `[tests]`
+- `schema/old_store.rs` — `decide_old_store`: which old stores are migrated in place, which
+  are rebuilt, and what a rebuild loses. [`tests`]
+- `schema/folder_badges.rs` — the materialized descendant counts for Dolphin directory
+  badges, their in-place backfill, and the transient plan and download marks.
 - `shared.rs` — `Store`: the store shared by the tasks of one folder, one thread per
   connection.
 - `read.rs` — `ReadStore`: the store as its read-only connection gives it, for the bus.

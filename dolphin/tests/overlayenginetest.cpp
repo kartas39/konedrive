@@ -82,6 +82,29 @@ private Q_SLOTS:
         QStandardPaths::setTestModeEnabled(true);
     }
 
+    void aFolderBadgeComesFromItsAggregateAttributeAndUpdatesLive()
+    {
+        Tree tree;
+        QVERIFY(tree.root(QStringLiteral("top")));
+        QVERIFY(tree.dir(QStringLiteral("top/folder/nested")));
+        const QString path = tree.path(QStringLiteral("top/folder"));
+        const QUrl folder = url(path);
+        OverlayEngine engine;
+        QSignalSpy changes(&engine, &OverlayEngine::overlaysChanged);
+
+        QCOMPARE(engine.overlays(folder), QStringList()); // an older daemon has no aggregate mark
+        const QList<std::pair<QByteArray, QStringList>> states{
+            {"online-only", Cloud}, {"hydrated", CheckOutline}, {"kept", CheckFilled},
+            {"syncing", Syncing}, {"blocked", Error},
+        };
+        for (const auto &[state, icon] : states) {
+            changes.clear();
+            QVERIFY(setAttribute(path, FolderStateAttribute, state));
+            QTRY_COMPARE(changedOverlaysFor(changes, folder), icon);
+            QCOMPARE(engine.overlays(folder), icon);
+        }
+    }
+
     void rootAnswerIsCachedPerDirectory_data()
     {
         QTest::addColumn<bool>("inRoot");

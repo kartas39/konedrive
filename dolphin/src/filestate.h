@@ -17,6 +17,7 @@ namespace konedrive
 {
 
 /// The attribute names, as `crates/konedrive-fs/src/placeholder.rs` defines them.
+inline constexpr char FolderStateAttribute[] = "user.konedrive.folder-state";
 inline constexpr char StateAttribute[] = "user.konedrive.state";
 inline constexpr char RootAttribute[] = "user.konedrive.root";
 /// "Always keep on this device": the mount answers it on every item a pin
@@ -119,8 +120,8 @@ bool isDirectory(const QString &path);
 /// own); anything else follows `emblemFor`.
 Emblem emblemForItem(FileState state, bool isDir, bool pinned, UploadState upload = UploadState::None);
 
-/// `path`'s emblem, from its own attributes alone: its upload state first,
-/// and only without one its state and pin.
+/// `path`'s emblem, from its own attributes alone: a directory's aggregate
+/// state, or an individual item's upload state, availability and pin.
 Emblem itemEmblem(const QString &path, const PinMarkReader &hasPin = hasPinMark);
 
 /// The overlay icon names Dolphin draws for `emblem`; empty for `Emblem::None`.

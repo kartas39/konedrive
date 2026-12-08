@@ -1086,7 +1086,10 @@ fn a_download_is_shown_from_its_slot_to_its_landing() {
 #[test]
 fn a_download_that_fails_is_shown_while_it_is_tried_and_leaves_no_entry() {
     let fixture = ItemFixture::new();
-    let shown = fixture.show_onedrive_file("report.txt", b"the report");
+    let docs = fixture.show_onedrive_directory("docs").local_item_id;
+    fixture.show_onedrive_directory("docs/nested");
+    let shown = fixture.show_onedrive_file("docs/nested/report.txt", b"the report");
+    let downloading = || fixture.store.read_items_blocking(move |reader| reader.folder_badge_counts(docs)).unwrap().downloading;
     let (source, report) = (HeldSource::held(&fixture), make_report(&fixture));
     let (downloader, _) = make_downloader_reporting_to(&fixture, Arc::clone(&source) as Arc<dyn ContentSource>, report.clone());
     source.refuse(Some(|| SourceError::SignedOut("401".into())));
@@ -1094,9 +1097,11 @@ fn a_download_that_fails_is_shown_while_it_is_tried_and_leaves_no_entry() {
     let heard = ask(&downloader, &shown, DownloadAsker::Read);
     wait_until_it_writes(&fixture, &shown);
     assert_eq!(report.transfers.list().len(), 1, "tried: it holds a slot");
+    assert_eq!(downloading(), 1, "the download is counted two levels up");
     source.let_go();
     assert_eq!(hear(heard), Err(libc::EIO));
     assert_eq!(report.transfers.list(), []);
+    wait_until("the failed download clears the directory badge", || downloading() == 0);
 }
 
 #[test]

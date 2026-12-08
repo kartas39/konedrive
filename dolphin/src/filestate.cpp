@@ -251,14 +251,52 @@ Emblem emblemForItem(FileState state, bool isDir, bool pinned, UploadState uploa
     return emblemFor(state, pinned);
 }
 
+namespace
+{
+std::optional<Emblem> readFolderEmblem(const QString &path)
+{
+    const QByteArray native = QFile::encodeName(path);
+    char value[16];
+    const ssize_t size = ::lgetxattr(native.constData(), FolderStateAttribute, value, sizeof value);
+    if (size < 0) {
+        return std::nullopt;
+    }
+    const std::string_view state(value, static_cast<size_t>(size));
+    if (state == "blocked") {
+        return Emblem::Error;
+    }
+    if (state == "syncing") {
+        return Emblem::Syncing;
+    }
+    if (state == "kept") {
+        return Emblem::CheckFilled;
+    }
+    if (state == "hydrated") {
+        return Emblem::CheckOutline;
+    }
+    if (state == "online-only") {
+        return Emblem::Cloud;
+    }
+    return std::nullopt;
+}
+} // namespace
+
 Emblem itemEmblem(const QString &path, const PinMarkReader &hasPin)
 {
+    const bool isDir = isDirectory(path);
+    if (isDir) {
+        if (const auto emblem = readFolderEmblem(path)) {
+            return *emblem;
+        }
+    }
+    // With no folder state (an older daemon, or an unmounted folder), keep
+    // using the individual item's marks.
     // An item with changes waiting to be uploaded needs nothing else read.
     const UploadState upload = readUploadState(path);
     if (upload != UploadState::None) {
         return emblemForItem(FileState::NotAFile, false, false, upload);
     }
-    return emblemForItem(readFileState(path), isDirectory(path), hasPin(path));
+    return emblemForItem(isDir ? FileState::NotAFile : readFileState(path), isDir, hasPin(path));
 }
 
 bool anyInSyncFolder(const QStringList &paths, const RootMarkReader &hasRoot)

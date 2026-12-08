@@ -37,6 +37,7 @@
 // test: a_directory_lists_neither_hidden_names_nor_what_the_folder_does_not_show_and_lists_ignored_names
 // test: the_folders_own_attributes_are_the_roots_alone
 // test: the_pin_attribute_is_the_rows_pin
+// test: folder_state_uses_descendant_counts_and_prioritizes_errors_and_activity
 // test: the_sync_mark_per_case
 // test: the_state_attribute_per_case
 // test: no_attribute_is_named_in_a_list_though_each_is_read_by_its_name
@@ -49,8 +50,8 @@ use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use fuser::{Errno, FileAttr};
-use konedrive_fs::placeholder::{State, XATTR_DRIVE, XATTR_ITEM_ID, XATTR_PIN, XATTR_ROOT, XATTR_STATE, XATTR_SYNC};
-use konedrive_tree::{ContentPresence, FileSyncState, Item, ItemKind, LocalItemId, TreeError};
+use konedrive_fs::placeholder::{State, XATTR_DRIVE, XATTR_FOLDER_STATE, XATTR_ITEM_ID, XATTR_PIN, XATTR_ROOT, XATTR_STATE, XATTR_SYNC};
+use konedrive_tree::{ContentPresence, FileSyncState, FolderBadgeCounts, Item, ItemKind, LocalItemId, TreeError};
 
 use super::access_mode_switch::AccessModeSwitch;
 use super::backing_directory::{BackingDirectory, EntryKind};
@@ -127,6 +128,8 @@ fn read_open_file_facts(file: &File) -> std::io::Result<OpenFileFacts> {
 /// attributes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct XattrFacts {
+    /// A directory's materialized descendant counts, when asked for its badge.
+    pub(super) folder_badge: Option<FolderBadgeCounts>,
     /// A pin holds for it: its own, or that of a directory above it.
     pub(super) is_pinned: bool,
     /// It is left here: its name, or that of a directory above it, is ignored.
@@ -143,7 +146,7 @@ pub(super) struct XattrFacts {
 
 /// The names of the attributes an item may have: each is read by its name, and `listxattr`
 /// names none of them ([`ItemLookup::list_xattr_names`]).
-const ITEM_XATTR_NAMES: [&str; 4] = [XATTR_ITEM_ID, XATTR_STATE, XATTR_PIN, XATTR_SYNC];
+const ITEM_XATTR_NAMES: [&str; 5] = [XATTR_ITEM_ID, XATTR_STATE, XATTR_PIN, XATTR_SYNC, XATTR_FOLDER_STATE];
 /// The names of the folder's own attributes: on the root alone, read from the backing
 /// directory, where the folder's registration wrote them.
 const FOLDER_XATTR_NAMES: [&str; 2] = [XATTR_ROOT, XATTR_DRIVE];
@@ -156,14 +159,31 @@ const FOLDER_XATTR_NAMES: [&str; 2] = [XATTR_ROOT, XATTR_DRIVE];
 /// - its pin: `1` on what a pin holds for, absent on everything else;
 /// - its sync mark: [`decide_sync_mark`].
 pub(super) fn decide_xattr_value(name: &str, item: &Item, facts: &XattrFacts) -> Option<Vec<u8>> {
+    let sync_mark = || decide_sync_mark(item, facts.is_ignored, facts.has_running_step, facts.answer.as_ref(), facts.has_refusal_for_good);
     let value: &str = match name {
         XATTR_ITEM_ID => item.onedrive_item.as_ref()?.item_id.as_str(),
         XATTR_STATE => decide_state_attribute(item.file_sync_state(), facts.is_downloading)?.as_str(),
         XATTR_PIN if facts.is_pinned => "1",
-        XATTR_SYNC => decide_sync_mark(item, facts.is_ignored, facts.has_running_step, facts.answer.as_ref(), facts.has_refusal_for_good)?.as_str(),
+        XATTR_SYNC => sync_mark()?.as_str(),
+        XATTR_FOLDER_STATE => folder_state(facts.folder_badge?, sync_mark(), facts.is_pinned),
         _ => return None,
     };
     Some(value.as_bytes().to_vec())
+}
+
+/// The folder's own mark and the counts below it, strongest state first.
+fn folder_state(counts: FolderBadgeCounts, own_sync: Option<SyncMark>, pinned: bool) -> &'static str {
+    if counts.blocked != 0 || own_sync == Some(SyncMark::Blocked) {
+        "blocked"
+    } else if counts.unsent != 0 || counts.downloading != 0 || own_sync.is_some() {
+        "syncing"
+    } else if pinned {
+        "kept"
+    } else if counts.online_only != 0 {
+        "online-only"
+    } else {
+        "hydrated"
+    }
 }
 
 /// What `user.konedrive.state` says of an item whose row says `sync_state`
@@ -409,23 +429,27 @@ impl ItemLookup {
     /// never left here).
     fn read_xattr_facts(&self, node: LocalItemId, wanted: Option<&str>) -> Result<(Item, XattrFacts), Errno> {
         let wants = |name: &str| wanted.is_none_or(|wanted| wanted == name);
-        let (row, is_pinned, is_ignored, has_refusal_for_good) = self
+        let wants_own_sync = wants(XATTR_SYNC) || wants(XATTR_FOLDER_STATE);
+        let (row, folder_badge, is_pinned, is_ignored, has_refusal_for_good) = self
             .read_connections
             .read(|reader| {
                 let row = to_node_row(reader.find_item(node)?);
-                let NodeRow::Shown(item) = &row else { return Ok((row, false, false, false)) };
-                let is_pinned = wants(XATTR_PIN) && reader.is_pinned(node)?;
-                let is_ignored = wants(XATTR_SYNC) && item.unsent_since.is_some() && item.onedrive_item.is_none() && reader.is_ignored(node)?;
-                let has_refusal_for_good = wants(XATTR_SYNC) && item.unsent_since.is_some() && reader.find_item_memory(node)?.refusal.is_some();
-                Ok((row, is_pinned, is_ignored, has_refusal_for_good))
+                let NodeRow::Shown(item) = &row else { return Ok((row, None, false, false, false)) };
+                let folder_badge = (wants(XATTR_FOLDER_STATE) && item.kind == ItemKind::Directory)
+                    .then(|| reader.folder_badge_counts(node)).transpose()?;
+                let is_pinned = (wants(XATTR_PIN) || folder_badge.is_some()) && reader.is_pinned(node)?;
+                let is_ignored = wants_own_sync && item.unsent_since.is_some() && item.onedrive_item.is_none() && reader.is_ignored(node)?;
+                let has_refusal_for_good = wants_own_sync && item.unsent_since.is_some() && reader.find_item_memory(node)?.refusal.is_some();
+                Ok((row, folder_badge, is_pinned, is_ignored, has_refusal_for_good))
             })
             .map_err(to_store_errno)?;
         let item = match row {
             NodeRow::Shown(item) => item,
             row => return Err(decide_node_errno(&row).unwrap_or(Errno::ESTALE)),
         };
-        let is_unsent = wants(XATTR_SYNC) && item.unsent_since.is_some();
+        let is_unsent = wants_own_sync && item.unsent_since.is_some();
         let facts = XattrFacts {
+            folder_badge,
             is_pinned,
             is_ignored,
             is_downloading: wants(XATTR_STATE) && self.download_states.is_downloading(node),

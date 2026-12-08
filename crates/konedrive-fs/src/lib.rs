@@ -19,6 +19,9 @@ pub const NAME_MAX: usize = 255;
 /// The prefix of the daemon's own working names in a folder.
 pub const RESERVED_PREFIX: &str = ".konedrive-";
 
+/// The hidden name prefix for an item temporarily moved during a name exchange.
+pub const TEMPORARY_NAME_PREFIX: &str = ".konedrive-swap-";
+
 /// The path of an open descriptor, for the few APIs that still take one.
 ///
 /// Using `/proc/self/fd/<n>` rather than a path string means that whatever is

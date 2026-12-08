@@ -15,6 +15,8 @@ use super::side_change::{PlaceChange, SideChange};
 use super::sync_step::{FolderStep, ItemVersions, OneDriveStep, RowStep, SyncStep};
 use super::WaitReason;
 use crate::folded_name::FoldedName;
+use konedrive_fs::TEMPORARY_NAME_PREFIX;
+
 use crate::model::{ItemPlace, LocalItemId};
 
 /// How many temporary names are tried for one item.
@@ -28,9 +30,9 @@ const TEMPORARY_NAME_TRIES: u32 = 100;
 /// ([`SyncPlanInput`](super::SyncPlanInput)).
 pub fn make_temporary_name(item: LocalItemId, attempt: u32) -> OsString {
     if attempt <= 1 {
-        format!(".konedrive-swap-{item}").into()
+        format!("{TEMPORARY_NAME_PREFIX}{item}").into()
     } else {
-        format!(".konedrive-swap-{item}-{attempt}").into()
+        format!("{TEMPORARY_NAME_PREFIX}{item}-{attempt}").into()
     }
 }
 

@@ -440,6 +440,32 @@ impl ItemDownloader {
         self.download_states.keep_abort_handle(&run, task.abort_handle());
     }
 
+    /// Projects the download onto the containing folders until the returned sender
+    /// is dropped. A separate task pairs the two store writes even if the transfer
+    /// is cancelled while the first write is queued.
+    async fn track_folder_badges(&self, item: LocalItemId) -> oneshot::Sender<()> {
+        let (finished, wait_for_finish) = oneshot::channel();
+        let (started, wait_for_start) = oneshot::channel();
+        let landing = Arc::clone(&self.download_landing);
+        let bridge = Arc::clone(&self.inotify_bridge);
+        self.runtime.spawn(async move {
+            let marked = landing.adjust_folder_badge_downloads(item, 1).await;
+            let _ = started.send(());
+            if let Err(error) = marked {
+                tracing::warn!("the folder badges could not be marked for download of item {item}: {error}");
+                return;
+            }
+            bridge.announce_parent_badges(item);
+            let _ = wait_for_finish.await;
+            match landing.adjust_folder_badge_downloads(item, -1).await {
+                Ok(()) => bridge.announce_parent_badges(item),
+                Err(error) => tracing::warn!("the folder badges could not be cleared for download of item {item}: {error}"),
+            }
+        });
+        let _ = wait_for_start.await;
+        finished
+    }
+
     /// One download from its start to what it is shown and announced as: the place and
     /// the path the folder shows the file at are read, the change announced (the file is
     /// shown as being downloaded), the content fetched and landed
@@ -454,6 +480,7 @@ impl ItemDownloader {
     /// nothing is told at its end either.
     async fn run_download(self: &Arc<Self>, file: &ItemToDownload, asker: &DownloadAsker, run: &DownloadRun, unfinished_file: Option<Arc<File>>) -> DownloadEnd {
         let Some((place, path)) = self.download_landing.find_shown_place(file.item).await else { return Ok(ItemLandingOutcome::RowsChanged) };
+        let _badge = self.track_folder_badges(file.item).await;
         let shown_path = self.folder.join(&path).display().to_string();
         if !self.download_states.is_another_content(run.key()) {
             self.inotify_bridge.announce(vec![ItemAnnouncement::ContentChanged { item: file.item, place: place.clone() }]);

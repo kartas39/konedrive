@@ -78,10 +78,7 @@ mod tests;
 /// entry NO row says. After it comes the local item id of the item the entry was of.
 pub(crate) const ASIDE_ENTRY_PREFIX: &str = ".konedrive-aside-";
 
-/// How the temporary name of an exchange of names begins
-/// (`konedrive_tree::make_temporary_name`): the place of a ROW, with its file or directory
-/// on disk under that name.
-pub(crate) const TEMPORARY_NAME_PREFIX: &str = ".konedrive-swap-";
+pub(crate) use konedrive_fs::TEMPORARY_NAME_PREFIX;
 
 /// The name the entry of `item` is set aside to: made of the local item id, which is never
 /// given twice, so that it is the same name at every start and no other item's. One item

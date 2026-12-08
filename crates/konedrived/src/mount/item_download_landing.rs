@@ -303,6 +303,11 @@ impl ItemDownloadLanding {
         }
     }
 
+    /// Projects one whole-file download onto its containing folders.
+    pub(super) async fn adjust_folder_badge_downloads(&self, item: LocalItemId, delta: i64) -> Result<(), TreeError> {
+        self.store.call(move |store| store.adjust_folder_badge_downloads(item, delta)).await
+    }
+
     /// The place and the path, relative to the folder, the folder shows `item` at now, on
     /// the store's reading connection; `None` for an item it does not show, and when the
     /// rows cannot be read. Called by the downloader, which holds no store, for what a

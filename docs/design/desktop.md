@@ -612,8 +612,8 @@ tests run under a poisoned allocator.
 
 The overlay plugin gives each file and folder an emblem from attributes it reads by name with
 `lstat` and `lgetxattr`, never opening anything (`dolphin/src/filestate.cpp`). Inside a mounted
-folder the mount answers those attributes from the item's row ([mount.md](mount.md) §4). The upload
-mark `user.konedrive.sync` is read first, and decides alone when it is there:
+folder the mount answers those attributes from the item's row ([mount.md](mount.md) §4). For a file, the upload
+mark `user.konedrive.sync` decides when it is there:
 
 | `user.konedrive.sync` | Emblem |
 |---|---|
@@ -630,9 +630,23 @@ Otherwise `user.konedrive.state` and the pin decide:
 | `hydrating` | either | White circular arrows in a solid blue circle |
 | `hydrated` | no | Green check in an outlined circle |
 | `hydrated` | yes | White check in a solid green circle |
-| a folder | yes | White check in a solid green circle |
-| a folder | no | none |
 | outside a folder, or a state the plugin does not know | — | none |
+
+For a directory the mount answers `user.konedrive.folder-state`, in this order:
+
+| State | Emblem |
+|---|---|
+| `blocked`: an upload of the directory itself or anything below it is blocked | White × in a solid red circle |
+| `syncing`: the directory or a descendant has a pending or active upload, or a descendant is downloading | White circular arrows in a solid blue circle |
+| `kept`: the directory is kept on this device | White check in a solid green circle |
+| `online-only`: at least one file below it is online-only | Blue cloud |
+| `hydrated`: all its files are on this device, including an empty directory | Green check in an outlined circle |
+
+The store keeps counts of online-only files, unsent and blocked uploads, and active whole-file
+downloads on each directory row. It updates ancestor counts in the same transaction as the item
+change, carrying the subtree's existing counts to the new ancestors when a directory moves.
+Looking up a badge reads the counts by the directory's key, never listing its contents. Without
+the aggregate attribute, the plugin falls back to the directory's own upload and pin marks.
 
 All five emblems are SVGs bundled into the overlay plugin.
 
@@ -643,7 +657,7 @@ it on every item a pin holds for, and not on an item excepted from a directory's
 symbolic link out of the folder does not count as inside. The root answer is cached per directory
 while an inotify watch on that directory stays in place, for the 256 most recently shown
 directories. `IN_ATTRIB` on a watched directory reports a change of a child's attributes, which the
-mount's announcements make ([mount.md](mount.md) §9), so the emblems update live. Emblems need no
+mount's announcements make ([mount.md](mount.md) §9). A change also touches the containing directories so their badges update live when what changed is out of view. Emblems need no
 call to the daemon. With the daemon stopped the folder is the backing directory, whose downloaded
 copies carry the marks the mount's steps leave on them ([mount.md](mount.md) §3.5): they show as
 downloaded, and the user's own files show none.

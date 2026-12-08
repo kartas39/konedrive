@@ -561,7 +561,7 @@ fn no_attribute_is_named_in_a_list_though_each_is_read_by_its_name() {
     let has = |node: LocalItemId, name: &'static str| find_xattr(&fixture, &lookup, node, name).is_ok();
     xattr::set(fixture.folder(), XATTR_ROOT, b"1c2e4f5a-0b3c-4d5e-8f60-71829a3b4c5d").unwrap();
     xattr::set(fixture.folder(), XATTR_DRIVE, b"D-AbC").unwrap();
-    assert!(has(ROOT, XATTR_ROOT) && has(ROOT, XATTR_DRIVE) && has(ROOT, XATTR_ITEM_ID));
+    assert!(has(ROOT, XATTR_ROOT) && has(ROOT, XATTR_DRIVE) && has(ROOT, XATTR_ITEM_ID) && has(ROOT, XATTR_FOLDER_STATE));
     assert!(list(ROOT).is_empty(), "a copy of the folder carries no registration");
     let file = fixture.show_onedrive_file("a.txt", b"hello");
     let node = file.local_item_id;
@@ -642,4 +642,40 @@ fn the_sync_mark_per_case() {
         assert_eq!(decide_sync_mark(&unsent, false, false, answer.as_ref(), false), Some(SyncMark::Pending), "{answer:?}");
     }
     assert_eq!((SyncMark::Pending.as_str(), SyncMark::Uploading.as_str(), SyncMark::Blocked.as_str()), ("pending", "uploading", "blocked"), "the words Dolphin's emblem reads");
+}
+
+#[test]
+fn folder_state_uses_descendant_counts_and_prioritizes_errors_and_activity() {
+    let fixture = ItemFixture::new();
+    let lookup = lookup(&fixture);
+    let docs = fixture.show_onedrive_directory("docs").local_item_id;
+    let nested = fixture.show_onedrive_directory("docs/nested").local_item_id;
+    let badge = |item| find_xattr(&fixture, &lookup, item, XATTR_FOLDER_STATE).unwrap();
+    assert_eq!(badge(docs), "hydrated", "no file to fetch");
+
+    let remote = fixture.show_onedrive_file("docs/nested/remote.txt", b"remote").local_item_id;
+    assert_eq!(badge(docs), "online-only");
+    assert_eq!(badge(nested), "online-only");
+    assert_eq!(find_xattr(&fixture, &lookup, remote, XATTR_FOLDER_STATE), Err(Errno::ENODATA));
+    assert_eq!(find_xattr(&fixture, &lookup, docs, XATTR_STATE), Err(Errno::ENODATA), "the file attribute is unchanged");
+
+    fixture.write_rows(move |store| store.item_store().set_item_pin(docs, true));
+    assert_eq!(badge(docs), "kept");
+    assert_eq!(badge(nested), "kept");
+    fixture.write_rows(move |store| store.adjust_folder_badge_downloads(remote, 1));
+    assert_eq!(badge(docs), "syncing", "an active download beats a pin");
+
+    let local = fixture.make_own_file("docs/nested/local.txt", b"local").local_item_id;
+    fixture.write_rows(move |store| store.set_folder_badge_plan([(local, konedrive_tree::FolderBadgePlanMark::Blocked)].into()));
+    assert_eq!(badge(docs), "blocked", "a blocked upload beats the active download");
+    assert_eq!(badge(nested), "blocked");
+    fixture.write_rows(move |store| store.set_folder_badge_plan(Default::default()));
+    fixture.write_rows(move |store| store.adjust_folder_badge_downloads(remote, -1));
+    assert_eq!(badge(docs), "syncing", "the local file is still waiting to upload");
+
+    fixture.write_rows(move |store| store.item_store().apply(&LocalVersionChange::Removed { item: local }));
+    fixture.write_rows(move |store| store.item_store().set_item_pin(docs, false));
+    assert_eq!(badge(docs), "online-only", "only the remote file remains");
+    fixture.land_copy(remote, b"remote");
+    assert_eq!(badge(docs), "hydrated");
 }

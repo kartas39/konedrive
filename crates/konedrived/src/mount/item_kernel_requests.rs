@@ -743,7 +743,12 @@ impl ItemKernelRequests {
     /// downloaded.
     pub(super) fn queue_open_to_overwrite(&self, node: LocalItemId, reply: ReplyTo<OpenedFile>) {
         let write_operations = Arc::clone(&self.write_operations);
-        self.queue_change(reply, move || write_operations.open_to_overwrite(node).map(|opened| OpenedFile { fh: opened.fh, keeps_cache: false }));
+        let bridge = Arc::clone(&self.inotify_bridge);
+        self.queue_change(reply, move || {
+            let opened = write_operations.open_to_overwrite(node)?;
+            bridge.announce_parent_badges(node);
+            Ok(OpenedFile { fh: opened.fh, keeps_cache: false })
+        });
     }
 
     /// mkdir, mknod, create. `ItemWriteOperations::make` on the write-operation thread:
@@ -763,8 +768,10 @@ impl ItemKernelRequests {
             return reply(self.lookup.find_entry(directory, name).map(|entry| MadeEntry { entry, fh: Fh::NOT_OPENED }));
         }
         let (write_operations, reply_attributes, name) = (Arc::clone(&self.write_operations), Arc::clone(&self.reply_attributes), name.to_owned());
+        let bridge = Arc::clone(&self.inotify_bridge);
         self.queue_change(reply, move || {
             let mut made = write_operations.make(directory, &name, kind)?;
+            bridge.announce_directory_badges([directory]);
             if is_executable && made.item.kind == ItemKind::File && write_operations.set_executable_bit(made.item.local_item_id, true).is_ok() {
                 made.item.is_executable = true;
             }
@@ -780,7 +787,12 @@ impl ItemKernelRequests {
             return reply(decide_announced_removal(self.lookup.find_entry(directory, name).map(drop)));
         }
         let (write_operations, name) = (Arc::clone(&self.write_operations), name.to_owned());
-        self.queue_change(reply, move || write_operations.remove(directory, &name, asked_kind));
+        let bridge = Arc::clone(&self.inotify_bridge);
+        self.queue_change(reply, move || {
+            write_operations.remove(directory, &name, asked_kind)?;
+            bridge.announce_directory_badges([directory]);
+            Ok(())
+        });
     }
 
     /// rename. `ItemWriteOperations::rename` on the write-operation thread: the disk, then
@@ -788,7 +800,12 @@ impl ItemKernelRequests {
     /// read-only folder.
     pub(super) fn queue_rename(&self, directory: LocalItemId, name: &OsStr, new_directory: LocalItemId, new_name: &OsStr, mode: RenameMode, reply: ReplyTo<()>) {
         let (write_operations, name, new_name) = (Arc::clone(&self.write_operations), name.to_owned(), new_name.to_owned());
-        self.queue_change(reply, move || write_operations.rename(directory, &name, new_directory, &new_name, mode));
+        let bridge = Arc::clone(&self.inotify_bridge);
+        self.queue_change(reply, move || {
+            write_operations.rename(directory, &name, new_directory, &new_name, mode)?;
+            bridge.announce_directory_badges([directory, new_directory]);
+            Ok(())
+        });
     }
 
     /// setattr with a size, on the mount's thread: what must be on disk first
@@ -823,8 +840,10 @@ impl ItemKernelRequests {
     /// answered as getattr answers, with the `fh` ([`WriteReplyAttributes`]).
     pub(super) fn queue_truncate(&self, node: LocalItemId, fh: Option<Fh>, size: u64, reply: ReplyTo<FileAttr>) {
         let (write_operations, reply_attributes) = (Arc::clone(&self.write_operations), Arc::clone(&self.reply_attributes));
+        let bridge = Arc::clone(&self.inotify_bridge);
         self.queue_change(reply, move || {
             write_operations.truncate(node, fh, size)?;
+            bridge.announce_parent_badges(node);
             reply_attributes.find_attributes(node, fh)
         });
     }
@@ -839,8 +858,10 @@ impl ItemKernelRequests {
             return reply(self.answer_getattr(node, fh));
         }
         let (write_operations, reply_attributes) = (Arc::clone(&self.write_operations), Arc::clone(&self.reply_attributes));
+        let bridge = Arc::clone(&self.inotify_bridge);
         self.queue_change(reply, move || {
             write_operations.set_modified_time(node, fh, mtime, mtime_nsec)?;
+            bridge.announce_parent_badges(node);
             reply_attributes.find_attributes(node, fh)
         });
     }
@@ -909,10 +930,14 @@ impl ItemKernelRequests {
     /// writer out. Queued whatever the access mode is: the close of a file that was open
     /// when the folder went read-only is written.
     pub(super) fn answer_release(&self, fh: Fh) {
-        if self.item_handles.find_file_to_write(fh).is_none() {
+        let Some((item, _)) = self.item_handles.find_file_to_write(fh) else {
             return self.item_handles.close_reader(fh);
-        }
+        };
         let write_operations = Arc::clone(&self.write_operations);
-        self.write_operation_thread.run(move || write_operations.close_writer(fh));
+        let bridge = Arc::clone(&self.inotify_bridge);
+        self.write_operation_thread.run(move || {
+            write_operations.close_writer(fh);
+            bridge.announce_parent_badges(item);
+        });
     }
 }

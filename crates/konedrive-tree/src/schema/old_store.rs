@@ -6,15 +6,14 @@
 //! that call with the origin left out.
 //!
 //! **Answers for:** `docs/design/decisions.md` §3.10: a store of any other version than
-//! this build's is rebuilt, as one that was lost is, but for the version just before,
-//! which is brought to this build's in place where the change between the two only adds or
-//! makes an index anew — a rebuild loses the pins and the activity log, which an added
+//! this build's is rebuilt, as one that was lost is, but for the supported previous versions,
+//! which are brought to this build's in place — a rebuild loses the pins and the activity log, which an added
 //! column or an index made from the rows is no reason for.
 //! The cases, by what the file says of itself:
 //!
 //! - *this build's version*: used as it is.
 //! - *no file, or a database with no table*: the schema is made.
-//! - *the version before* (`MIGRATED_VERSION`): migrated in place, in one
+//! - *version 30 or 31*: migrated in place, in one
 //!   transaction with the new version's number; what it held is all there.
 //! - *any other version* — an older one (a folder of a version that kept placeholders
 //!   is refused before that, which is not this decision), a newer daemon's — *no
@@ -28,15 +27,15 @@
 //! (`sync_tasks::start_order::cancel_upload_sessions_of_old_store`), so that their empty
 //! files do not hold names in OneDrive. Here they are only counted.
 //!
-//! **The migration step**: version 31 makes the index of the files a thumbnail is made for
-//! anew, `items_thumbnail_type` in place of `items_image_or_video`, and adds the column
-//! `is_written` of `thumbnail_marks`, to a store of version 30; a store of any older
-//! version is rebuilt.
+//! **The migration steps**: version 31 replaces the thumbnail index and adds
+//! `thumbnail_marks.is_written`. Version 32 adds and backfills the counts for
+//! folder badges, without rebuilding the store.
 //!
 //! **Tested without the rest:**
 // test: a_store_of_todays_version_is_used
 // test: a_store_of_an_older_version_is_rebuilt_and_never_migrated
 // test: a_store_of_the_version_before_is_migrated_in_place_and_keeps_what_it_held
+// test: a_store_of_version_31_backfills_folder_badges_in_place
 // test: a_store_of_an_unknown_version_is_rebuilt
 // test: a_file_that_is_no_database_is_rebuilt
 // test: a_store_that_cannot_be_read_for_another_reason_is_left_alone
@@ -51,12 +50,9 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension};
 
-use super::{at_version, thumbnail_type_index, SCHEMA_VERSION};
+use super::{at_version, folder_badges, thumbnail_type_index, SCHEMA_VERSION};
 use crate::item_store::IS_WRITTEN_COLUMN;
 use crate::{meta, TreeError};
-
-/// The version before this build's: the one a store is brought from in place ([`migrate`]).
-const MIGRATED_VERSION: &str = "30";
 
 /// What the file at the store's path says of itself, before anything is changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,20 +118,21 @@ pub fn decide_old_store(stored: &StoredVersion) -> OldStoreDecision {
     match stored {
         StoredVersion::NoStore => OldStoreDecision::Make,
         StoredVersion::Version(version) if version == SCHEMA_VERSION => OldStoreDecision::Use,
-        StoredVersion::Version(version) if version == MIGRATED_VERSION => OldStoreDecision::Migrate,
+        StoredVersion::Version(version) if matches!(version.as_str(), "30" | "31") => OldStoreDecision::Migrate,
         StoredVersion::Version(_) | StoredVersion::NoVersion | StoredVersion::NotADatabase => OldStoreDecision::Rebuild,
     }
 }
 
-/// Brings the store behind `conn`, which is of [`MIGRATED_VERSION`], to this build's version:
-/// the index of the files a thumbnail is made for holds the documents too
-/// (`items_thumbnail_type`, made from the rows, in place of `items_image_or_video`), and the
-/// column `is_written` of `thumbnail_marks`, every mark taken for one of a thumbnail
-/// written. One transaction with the version's number: a crash or an error leaves the
-/// store at the version it had.
-fn migrate(conn: &Connection) -> Result<(), TreeError> {
-    let step = format!("DROP INDEX items_image_or_video; {} ALTER TABLE thumbnail_marks ADD COLUMN {IS_WRITTEN_COLUMN};", thumbnail_type_index());
-    at_version(conn, SCHEMA_VERSION, |tx| Ok(tx.execute_batch(&step)?))
+/// Upgrades the two supported versions in place, keeping their rows and backfilling the
+/// directory badge counters. The steps and version number commit together.
+fn migrate(conn: &Connection, from: &str) -> Result<(), TreeError> {
+    at_version(conn, SCHEMA_VERSION, |tx| {
+        if from == "30" {
+            let step = format!("DROP INDEX items_image_or_video; {} ALTER TABLE thumbnail_marks ADD COLUMN {IS_WRITTEN_COLUMN};", thumbnail_type_index());
+            tx.execute_batch(&step)?;
+        }
+        Ok(folder_badges::install(tx, true)?)
+    })
 }
 
 /// Whether SQLite says of the file that it is no database, or is corrupt.
@@ -302,9 +299,10 @@ impl crate::TreeStore {
                 Ok((Self::open_file(path)?, StoreOrigin::MadeEmpty { loss: None }))
             }
             OldStoreDecision::Migrate => {
-                migrate(&conn)?;
+                let StoredVersion::Version(version) = stored else { unreachable!("only a known version is migrated") };
+                migrate(&conn, &version)?;
                 drop(conn);
-                tracing::info!("{} was of version {MIGRATED_VERSION} and is of version {SCHEMA_VERSION} now; what it held is kept", path.display());
+                tracing::info!("{} was of version {version} and is of version {SCHEMA_VERSION} now; what it held is kept", path.display());
                 Ok((Self::open_file(path)?, StoreOrigin::Kept))
             }
             OldStoreDecision::Rebuild => {

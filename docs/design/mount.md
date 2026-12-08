@@ -218,7 +218,7 @@ holds the user's content, not OneDrive's. No program can write a mark: the mount
 store (§7), and without the cTag a clean copy of an older content could not be told from an edit.
 
 The attributes a program reads through the mount (`user.konedrive.item-id`, `.state`, `.pin`,
-`.sync`) are not these marks: the mount answers them from the row and the plan
+`.sync`, `.folder-state`) are not these marks: the mount answers them from the row and the plan
 (`item_lookup.rs`), lists none of them, and writes nothing on disk. Dolphin's emblems read them
 ([desktop.md](desktop.md)).
 

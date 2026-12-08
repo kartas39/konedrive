@@ -86,7 +86,7 @@ use std::time::Duration;
 
 use konedrive_graph::drive::DriveQuota;
 use konedrive_graph::pool::TransferPool;
-use konedrive_tree::{FolderStep, FullListingCause, LocalItemId, PlanFault, Reason, Store, SyncPlan, SyncStep, WaitReason};
+use konedrive_tree::{FolderBadgePlanMark, FolderStep, FullListingCause, LocalItemId, PlanFault, Reason, Store, SyncPlan, SyncStep, WaitReason};
 use tokio_util::sync::CancellationToken;
 
 use crate::sync_parts::published_plan::{decide_is_shown_blocked, ItemAnswer, PublishedPlan};
@@ -1008,7 +1008,7 @@ impl SyncPlanTask {
         // What the mark of an item is answered from changes with the answers: the items whose answer turned to or from "blocked" are said to whoever watches the folder.
         let has_refusal_for_good = |item: &LocalItemId| round.memories.get(item).is_some_and(|memory| memory.refusal.is_some());
         let answers_before = parts.published_plan.list_answers();
-        let marks_changed: Vec<LocalItemId> = answers_before
+        let mut marks_changed: BTreeSet<LocalItemId> = answers_before
             .keys()
             .chain(answers.keys())
             .copied()
@@ -1016,10 +1016,22 @@ impl SyncPlanTask {
             .into_iter()
             .filter(|item| decide_is_shown_blocked(answers_before.get(item), has_refusal_for_good(item)) != decide_is_shown_blocked(answers.get(item), has_refusal_for_good(item)))
             .collect();
+        let folder_marks = answers.iter().filter_map(|(&item, answer)| {
+            let mark = match answer {
+                ItemAnswer::Excluded(_) => FolderBadgePlanMark::Excluded,
+                _ if decide_is_shown_blocked(Some(answer), false) => FolderBadgePlanMark::Blocked,
+                _ => return None,
+            };
+            Some((item, mark))
+        }).collect();
+        match parts.store.call(move |store| store.set_folder_badge_plan(folder_marks)).await {
+            Ok(changed) => marks_changed.extend(changed),
+            Err(error) => tracing::warn!("the plan's folder badge marks could not be stored: {error}"),
+        }
         parts.published_plan.publish(answers);
         parts.published_plan.publish_unsent_not_to_send_count(round.unsent_not_to_send_count);
         if !marks_changed.is_empty() {
-            (parts.marks_announcer)(marks_changed);
+            (parts.marks_announcer)(marks_changed.into_iter().collect());
         }
         (parts.unsent_count_report)(round.unsent_to_send_count);
 

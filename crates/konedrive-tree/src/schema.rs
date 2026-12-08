@@ -1,7 +1,5 @@
-//! The store's schema: its version, what a new store is created with, and
-//! when a store is rebuilt ([`old_store`]): one of the version before, where the
-//! change between the two only adds or makes an index anew, is brought to this one in
-//! place, and one of any other version is rebuilt.
+//! The store's schema: its version, what a new store is created with, and how
+//! an older store is migrated in place or rebuilt ([`old_store`]).
 
 use std::path::Path;
 
@@ -15,18 +13,21 @@ use crate::{meta, TreeError, TreeStore};
 /// What becomes of a store an older version of the daemon left.
 mod old_store;
 
+/// The counters on directory rows for the Dolphin emblems.
+mod folder_badges;
+
+pub use folder_badges::{FolderBadgeCounts, FolderBadgePlanMark};
+
 pub use old_store::{decide_old_store, find_stored_version, list_old_store_upload_sessions, OldStoreDecision, RebuildLoss, StoreOrigin, StoredVersion};
 
 /// The schema this daemon reads and writes, kept in `meta` as
-/// `schema_version`. A store of the version before, where the change between the two
-/// only adds or makes an index anew, is brought to this one in place; a store of any
-/// other version — an earlier one, or a newer daemon's — is rebuilt from a full listing
-/// ([`decide_old_store`]).
+/// `schema_version`. The two previous versions are brought to this one in place;
+/// other versions are rebuilt from a full listing ([`decide_old_store`]).
 ///
 /// A change of what a table holds, a column, an index, a trigger or a
 /// stored word is a new version and a new step: nothing is added to a store
 /// outside one.
-pub const SCHEMA_VERSION: &str = "31";
+pub const SCHEMA_VERSION: &str = "32";
 
 /// The index of the files a thumbnail is made for, which version 31 made in place of
 /// `items_image_or_video`, as the schema of a new store makes it and as the step from
@@ -292,7 +293,10 @@ impl TreeStore {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get::<_, String>(0))?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        Ok(Self { path: Some(path.to_path_buf()), ..Self::prepare(conn)? })
+        let mut store = Self::prepare(conn)?;
+        folder_badges::clear_transient(&store.conn)?;
+        store.path = Some(path.to_path_buf());
+        Ok(store)
     }
 
     /// A second connection to the store at `path`, for reading only:
@@ -320,7 +324,10 @@ impl TreeStore {
     fn prepare(conn: Connection) -> Result<Self, TreeError> {
         let tables: i64 = conn.query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table'", [], |row| row.get(0))?;
         if tables == 0 {
-            at_version(&conn, SCHEMA_VERSION, |tx| Ok(tx.execute_batch(&schema())?))?;
+            at_version(&conn, SCHEMA_VERSION, |tx| {
+                tx.execute_batch(&schema())?;
+                Ok(folder_badges::install(tx, false)?)
+            })?;
         }
         let has_meta: i64 =
             conn.query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'meta'", [], |row| row.get(0))?;
