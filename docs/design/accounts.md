@@ -232,19 +232,21 @@ the wallet is not searched: only the tokens this configuration records having ma
 
 **The folder.** Each account records its folder in its own directory too,
 `accounts/<id>/folder.toml`, as `config.toml` records it (`config/folder_record.rs`): written after
-`config.toml`'s root, removed before it (a record that cannot be removed leaves `config.toml`
-recording the folder too, so that a record never outlives its folder), and made at the start for an
-account that has none. By it the folder of a gone account is given back as a Forget leaves it: a
-stale mount taken off, the write bits given back (the tidy step took them off,
-[decisions.md](decisions.md) §2.11), and Baloo's exclusion taken off where this daemon added it. It
-is given back only while no folder is registered, and only where it is still the folder: the
-directory at its path carries the root id recorded, as a bring-up tells it (§7.1). A folder that is,
-holds or lies in one an account in `config.toml` has, or the daemon runs — compared as their paths
-resolve, and as the same directory — is that account's now, and is not touched. Where the folder is
-not at its path any more — nothing is, or another directory made there — no mode is touched, and
-only Baloo's exclusion of the path is taken off. One with no record (its account went before the
-record was kept) is left as it is. The places entries of a gone account are not the daemon's: the
-window drops them when it next writes them ([desktop.md](desktop.md) §4).
+`config.toml`'s root, and removed by a Forget before anything else (a record that cannot be removed
+refuses the Forget, so that a record never outlives its folder); every start makes it say what
+`config.toml` does, a folder or none. By it the folder of a gone account is given back as a Forget
+leaves it, at its path as it resolves: a stale mount taken off, the write bits given back (the tidy
+step took them off, [decisions.md](decisions.md) §2.11), and Baloo's exclusion taken off where this
+daemon added it. It is given back only while no folder is registered, and only where it is still the
+folder: the directory at its path carries the root id recorded, as a bring-up tells it (§7.1). A
+folder that is, holds or lies in one an account in `config.toml` has, or the daemon runs — compared
+as their paths resolve, and as the same directory — is that account's now, and is not touched;
+nothing at a folder's path, a stale mount included, is touched before it is known to be the gone
+account's alone. Where the folder is not at its path any more — nothing is, or another directory
+made there — no mode is touched, and only Baloo's exclusion of the path is taken off. One with no
+record (its account went before the record was kept) is left as it is. The places entries of a gone
+account are not the daemon's: the window drops them when it next writes them
+([desktop.md](desktop.md) §4).
 
 Nothing is touched while `config.toml` is missing, cannot be read or is poisoned. Whether an item is
 there is asked without an unlock, and it is deleted only while the wallet is open and asks nothing:
@@ -371,7 +373,8 @@ account's drive, recorded in `config.toml`, and its sync started, which mounts i
   its write bits back, removes the store, and takes off the Baloo exclusion this daemon added. The
   folder is a plain directory again, with the files that were downloaded and the user's own. It is
   never refused for unsent changes: a client warns first with `UploadQueue.UnsentCount`, and those
-  files stay only on this computer.
+  files stay only on this computer. The account's own record of the folder goes first (§4.4); one
+  that cannot be removed refuses the Forget with `Failed`, before anything is changed.
 
 ## 8. Adding and removing
 

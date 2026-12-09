@@ -6,12 +6,12 @@
 
 use std::collections::BTreeSet;
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use super::{remove_account_dir, AccountManager};
 use crate::account::secret::{SecretError, Slot};
-use crate::account::unowned_token::{decide, decide_folder, unowned_slots, AtPath, Cleanup, FolderCleanup, ItemPresence, Recorded, Version1Owner};
+use crate::account::unowned_token::{decide, decide_at_path, decide_folder, unowned_slots, AtPath, Cleanup, FolderCleanup, ItemPresence, Recorded, Version1Owner};
 use crate::config::{folder_record, AccountId, RootConfig};
 
 /// How long the manager waits for each answer of the wallet it asks with `changing` held,
@@ -19,9 +19,9 @@ use crate::config::{folder_record, AccountId, RootConfig};
 /// not come ends the clean-up until the next start.
 pub(super) const WALLET_ANSWER: Duration = Duration::from_secs(10);
 
-/// How long the clean-up waits to learn what stands at a gone account's folder, with
-/// `changing` and every registration held: a mount there that no longer answers keeps it no
-/// longer. What is not learned in time waits for the next start.
+/// How long the clean-up waits to learn where a gone account's folder and the others lead, and
+/// what stands at the folder's path, with `changing` and every registration held: a mount that
+/// no longer answers keeps it no longer. What is not learned in time waits for the next start.
 const FOLDER_ANSWER: Duration = Duration::from_secs(10);
 
 impl AccountManager {
@@ -90,11 +90,12 @@ impl AccountManager {
     }
 
     /// What is left of `slot`'s account once it has no token: its folder is seen to as its
-    /// record there says ([`decide_folder`]), then its directory is removed, which holds what
-    /// nothing reads any more. Anything not done keeps the directory, as the record by which the
-    /// next start tries again. No folder is registered meanwhile: the folders of the accounts
-    /// there are — those the daemon runs, and `in_config`, those `config.toml` has — are what
-    /// a gone account's folder may be now. Version 1's item has neither.
+    /// record there says ([`decide_folder`], then [`decide_at_path`]), then its directory is
+    /// removed, which holds what nothing reads any more. Anything not done keeps the directory,
+    /// as the record by which the next start tries again. No folder is registered meanwhile:
+    /// the folders of the accounts there are — those the daemon runs, and `in_config`, those
+    /// `config.toml` has — are what a gone account's folder may be now, and nothing at its path
+    /// is touched before it is known to be none of them. Version 1's item has neither.
     async fn remove_what_is_left(&self, slot: &Slot, in_config: &[PathBuf]) {
         let Slot::Account(id) = slot else { return };
         let Some(paths) = self.paths.account(id) else { return };
@@ -102,25 +103,33 @@ impl AccountManager {
         let held = self.registry.hold_registrations().await;
         let mut folders = held.folders.clone();
         folders.extend_from_slice(in_config);
-        // The folder is compared with the others as they resolve: a path spelled another way
-        // may name one of them.
-        let (resolved, at_path, folders) = match &record {
-            Ok(Some(record)) => look_at(record, folders).await,
-            Ok(None) => (None, AtPath::NotIt, folders),
+        // Compared as the paths resolve: a path spelled another way may name one of the others.
+        let resolved = match &record {
+            Ok(Some(record)) => resolve(record, folders).await,
+            Ok(None) => None,
             Err(e) => {
                 tracing::warn!("{e}");
-                (None, AtPath::Unreadable, folders)
+                None
             }
         };
         let recorded = match (&record, &resolved) {
-            (Ok(Some(_)), Some(resolved)) => Recorded::Folder(resolved),
             (Ok(None), _) => Recorded::Nothing,
+            (Ok(Some(_)), Some((resolved, _))) => Recorded::Folder(resolved),
             _ => Recorded::Unreadable,
         };
+        let cleanup = match decide_folder(recorded, resolved.as_ref().map_or(&[][..], |(_, folders)| folders)) {
+            FolderCleanup::LookAtPath { baloo } => match &resolved {
+                Some((resolved, _)) => decide_at_path(look_at(resolved).await, baloo),
+                None => FolderCleanup::Unreachable,
+            },
+            cleanup => cleanup,
+        };
         let left = format!("the folder of the account {id}, which config.toml no longer has");
-        let done = match (decide_folder(recorded, at_path, &folders), record.as_ref().ok().and_then(Option::as_ref)) {
-            (FolderCleanup::GiveBack { baloo }, Some(record)) => {
-                let path = record.path.clone();
+        let done = match (cleanup, record.as_ref().ok().and_then(Option::as_ref), &resolved) {
+            (FolderCleanup::GiveBack { baloo }, Some(record), Some((resolved, _))) => {
+                // At the path as it resolves, which the table of mounts names; Baloo's
+                // exclusion at the path it was added at.
+                let path = resolved.path.clone();
                 let given_back = tokio::task::spawn_blocking(move || crate::mount::give_back_folder(&path)).await.unwrap_or(false);
                 let searched = self.include_in_baloo(record, baloo).await;
                 if given_back && searched {
@@ -130,16 +139,16 @@ impl AccountManager {
                 }
                 given_back && searched
             }
-            (FolderCleanup::Elsewhere { baloo }, Some(record)) => {
+            (FolderCleanup::Elsewhere { baloo }, Some(record), _) => {
                 tracing::info!("{} is not {left} any more; its modes are not touched", record.path.display());
                 self.include_in_baloo(record, baloo).await
             }
-            (FolderCleanup::InUse, Some(record)) => {
+            (FolderCleanup::InUse, Some(record), _) => {
                 tracing::info!("{}, {left}, is another account's now; it is not touched", record.path.display());
                 true
             }
-            (FolderCleanup::Unreachable, _) => false,
-            _ => true,
+            (FolderCleanup::Unknown, ..) => true,
+            _ => false,
         };
         drop(held);
         if !done {
@@ -162,38 +171,71 @@ impl AccountManager {
     }
 }
 
-/// What stands at the path of `record`'s folder, once a stale mount is taken off it — a daemon
-/// that died may have left one on a folder `config.toml` no longer records, which the tidy step
-/// does not see — with `record` and `folders` as they resolve: a path through a symbolic link
-/// or `..` is the path it leads to, and a folder that is the same directory as `record`'s is
-/// its path. In [`FOLDER_ANSWER`] at most: what is not learned by then is
-/// [`AtPath::Unreadable`], with no record to compare.
-async fn look_at(record: &RootConfig, folders: Vec<PathBuf>) -> (Option<RootConfig>, AtPath, Vec<PathBuf>) {
-    let (unresolved, shown) = (folders.clone(), record.path.display().to_string());
+/// `record` and `folders` as their paths resolve ([`resolved`]), a folder that is the same
+/// directory as `record`'s being its path. Only read, and in [`FOLDER_ANSWER`] at most: `None`
+/// when it is not learned by then.
+async fn resolve(record: &RootConfig, folders: Vec<PathBuf>) -> Option<(RootConfig, Vec<PathBuf>)> {
     let record = record.clone();
-    let looked = tokio::task::spawn_blocking(move || {
-        crate::mount::unmount_stale_mount(&record.path);
-        let at_path = match crate::folder::root::is_recorded_folder(&record.path, &record.id) {
-            Ok(true) => AtPath::TheFolder,
-            Ok(false) => AtPath::NotIt,
-            Err(e) => {
-                tracing::warn!("cannot tell what is at {}: {e}", record.path.display());
-                AtPath::Unreadable
-            }
-        };
-        let resolve = |path: &PathBuf| std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
-        let identity = |path: &PathBuf| std::fs::metadata(path).ok().map(|metadata| (metadata.dev(), metadata.ino()));
-        let path = resolve(&record.path);
+    let shown = record.path.display().to_string();
+    let resolving = tokio::task::spawn_blocking(move || {
+        let identity = |path: &Path| std::fs::metadata(path).ok().map(|metadata| (metadata.dev(), metadata.ino()));
+        let path = resolved(&record.path);
         let here = identity(&record.path);
-        let folders = folders.iter().map(|folder| if here.is_some() && identity(folder) == here { path.clone() } else { resolve(folder) }).collect();
-        (Some(RootConfig { path, ..record }), at_path, folders)
+        let folders = folders.iter().map(|folder| if here.is_some() && identity(folder) == here { path.clone() } else { resolved(folder) }).collect();
+        (RootConfig { path, ..record }, folders)
     });
-    match tokio::time::timeout(FOLDER_ANSWER, looked).await {
-        Ok(Ok(looked)) => looked,
-        Ok(Err(_)) => (None, AtPath::Unreadable, unresolved),
+    match tokio::time::timeout(FOLDER_ANSWER, resolving).await {
+        Ok(resolved) => resolved.ok(),
         Err(_) => {
-            tracing::warn!("what is at {shown} did not answer in time");
-            (None, AtPath::Unreadable, unresolved)
+            tracing::warn!("the paths of {shown} and the other folders did not resolve in time");
+            None
+        }
+    }
+}
+
+/// `path` as it resolves: its longest leading part that is there, with symbolic links and `..`
+/// resolved, then the rest of it as written, its `..` taken lexically. Blocking.
+fn resolved(path: &Path) -> PathBuf {
+    let parts: Vec<Component<'_>> = path.components().collect();
+    for there in (1..=parts.len()).rev() {
+        let Ok(mut resolved) = std::fs::canonicalize(parts[..there].iter().collect::<PathBuf>()) else { continue };
+        for part in &parts[there..] {
+            match part {
+                Component::ParentDir => {
+                    resolved.pop();
+                }
+                Component::Normal(name) => resolved.push(name),
+                _ => {}
+            }
+        }
+        return resolved;
+    }
+    path.to_path_buf()
+}
+
+/// What stands at the path of `record`'s folder, the gone account's own: a stale mount is taken
+/// off it first — a daemon that died may have left one on a folder `config.toml` no longer
+/// records, which the tidy step does not see — then the directory there is read. The read, and
+/// only it, is waited for [`FOLDER_ANSWER`] at most: one not done by then is
+/// [`AtPath::Unreadable`].
+async fn look_at(record: &RootConfig) -> AtPath {
+    let path = record.path.clone();
+    if tokio::task::spawn_blocking(move || crate::mount::unmount_stale_mount(&path)).await.is_err() {
+        return AtPath::Unreadable;
+    }
+    let (path, root_id) = (record.path.clone(), record.id.clone());
+    let reading = tokio::task::spawn_blocking(move || crate::folder::root::is_recorded_folder(&path, &root_id));
+    match tokio::time::timeout(FOLDER_ANSWER, reading).await {
+        Ok(Ok(Ok(true))) => AtPath::TheFolder,
+        Ok(Ok(Ok(false))) => AtPath::NotIt,
+        Ok(Ok(Err(e))) => {
+            tracing::warn!("cannot tell what is at {}: {e}", record.path.display());
+            AtPath::Unreadable
+        }
+        Ok(Err(_)) => AtPath::Unreadable,
+        Err(_) => {
+            tracing::warn!("what is at {} did not answer in time", record.path.display());
+            AtPath::Unreadable
         }
     }
 }
@@ -205,3 +247,6 @@ fn token_name(slot: &Slot) -> String {
         Slot::Account(id) => format!("the refresh token of the account {id}"),
     }
 }
+
+#[cfg(test)]
+mod tests;

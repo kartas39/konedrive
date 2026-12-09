@@ -212,10 +212,10 @@ async fn a_forget_takes_the_accounts_own_record_of_its_folder_with_it() {
     assert!(!record.exists());
 }
 
-/// A record that cannot be removed leaves `config.toml` recording the folder too: the two
-/// never part, so a record never outlives its folder.
+/// A record that cannot be removed refuses the Forget before anything is changed: the folder
+/// stays registered, and recorded in both.
 #[tokio::test]
-async fn a_record_that_cannot_be_removed_keeps_the_folder_recorded() {
+async fn a_forget_whose_record_cannot_go_is_refused_and_changes_nothing() {
     // SAFETY: no arguments, no failure. Root removes a file whatever the directory's mode.
     if unsafe { libc::geteuid() } == 0 {
         return;
@@ -226,13 +226,16 @@ async fn a_record_that_cannot_be_removed_keeps_the_folder_recorded() {
     let record = service.wiring.persist.record.clone();
     let root = crate::folder::root::SyncRoot { path: folder.path().to_owned(), root_id: "root-id".into() };
     service.save_root(Some(&crate::account_folder::persisted::Persisted::of(&root, false))).unwrap();
+    stage_folder(&service, folder.path(), Sync::Stopped(Why::CannotStart(store_failed())), None).await;
     let directory = record.parent().unwrap().to_owned();
     std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o555)).unwrap();
 
-    assert!(service.save_root(None).is_err());
+    let refused = service.unregister_root().await;
     std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(matches!(refused, Err(SyncError::Config(_))), "{refused:?}");
+    assert!(service.root().is_some(), "the folder stays registered");
     assert!(record.exists());
-    assert!(service.persisted_root().is_some(), "config.toml records the folder still");
+    assert!(service.persisted_root().is_some(), "and recorded in config.toml");
 }
 
 #[tokio::test]

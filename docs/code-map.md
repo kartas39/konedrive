@@ -563,7 +563,7 @@ The daemon as a whole: the accounts and their objects on the bus.
   chosen, and the account made when it succeeds.
 - `manager/unowned_tokens.rs` — the start's clean-up after the accounts that are gone: the
   refresh tokens no account owns deleted while the wallet is open, never unlocking it, then their
-  accounts' folders given back and their directories removed.
+  accounts' folders given back and their directories removed. `[tests]`
 - `startup.rs` — `Daemon`: the configuration's lock, the migration, the start.
 - `stop.rs` — the stop on SIGTERM or SIGINT, with its bound; `Tasks`, the tasks whose end
   stops the daemon. `[tests]`

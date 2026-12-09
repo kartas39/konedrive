@@ -110,6 +110,9 @@ pub(crate) enum FolderCleanup {
     /// The folder is, holds or lies in one an account `config.toml` has, or the daemon runs:
     /// that account's now, and not touched.
     InUse,
+    /// The folder is the gone account's alone: what stands at its path is looked at, a stale
+    /// mount taken off it first, and [`decide_at_path`] says the rest.
+    LookAtPath { baloo: bool },
     /// The folder is not at its path any more — nothing is, or a directory that is another: no
     /// mode is touched, and Baloo's exclusion of the path is taken off where this daemon added
     /// it (`baloo`).
@@ -119,10 +122,10 @@ pub(crate) enum FolderCleanup {
     GiveBack { baloo: bool },
 }
 
-/// What is done with the folder `recorded` says, the record of an account gone from
-/// `config.toml`: `at_path` is what stands at its path, and `folders` are the folders of the
-/// accounts `config.toml` has and of those the daemon runs.
-pub(crate) fn decide_folder(recorded: Recorded<'_>, at_path: AtPath, folders: &[PathBuf]) -> FolderCleanup {
+/// Whose the folder `recorded` says is, the record of an account gone from `config.toml`, before
+/// anything at its path is touched: `folders` are the folders of the accounts `config.toml` has
+/// and of those the daemon runs, compared with the record's as their paths resolve.
+pub(crate) fn decide_folder(recorded: Recorded<'_>, folders: &[PathBuf]) -> FolderCleanup {
     let record = match recorded {
         Recorded::Nothing => return FolderCleanup::Unknown,
         Recorded::Unreadable => return FolderCleanup::Unreachable,
@@ -131,7 +134,12 @@ pub(crate) fn decide_folder(recorded: Recorded<'_>, at_path: AtPath, folders: &[
     if folders.iter().any(|folder| folder.starts_with(&record.path) || record.path.starts_with(folder)) {
         return FolderCleanup::InUse;
     }
-    let baloo = record.baloo_excluded;
+    FolderCleanup::LookAtPath { baloo: record.baloo_excluded }
+}
+
+/// What is done with the gone account's own folder ([`FolderCleanup::LookAtPath`]) when
+/// `at_path` stands at its path; `baloo`: whether this daemon excluded the path from Baloo.
+pub(crate) fn decide_at_path(at_path: AtPath, baloo: bool) -> FolderCleanup {
     match at_path {
         AtPath::TheFolder => FolderCleanup::GiveBack { baloo },
         AtPath::NotIt => FolderCleanup::Elsewhere { baloo },

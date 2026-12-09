@@ -117,6 +117,10 @@ impl SyncService {
             }
             return Err(SyncError::NoRoot);
         };
+        // The account's own record of the folder goes first: one that outlived the folder would have
+        // the start's clean-up give back a folder forgotten long before, should the account leave
+        // `config.toml`. One that cannot go refuses the Forget before anything is changed.
+        crate::config::folder_record::write(&self.wiring.persist.record, None).map_err(SyncError::Config)?;
         // The folder is gone from the state, and with it everything kept with it — and the try after a take-down
         // that waited: its timer finds no folder taken down. The copy of the record this call holds has the parts
         // the stopped sync kept; the state's own went with the folder.
