@@ -230,13 +230,8 @@ impl Program {
                 self.update(commands);
                 self.show_window(event.token);
             }
-            TrayDeed::OpenFolder(path) => {
-                self.runtime.spawn(async move {
-                    if let Err(error) = opener::open_folder(&path, event.token.as_deref()).await {
-                        tracing::warn!("could not open {path}: {error}");
-                    }
-                });
-            }
+            // With the tray host's token, which the file manager takes itself.
+            TrayDeed::OpenFolder(path) => self.spawn_opening(Opening::Folder(path), event.token),
             TrayDeed::Quit => {
                 let _ = slint::quit_event_loop();
             }
@@ -336,8 +331,9 @@ impl Program {
                 });
             }
             Opening::Folder(path) => {
+                let Some(bus) = self.bus() else { return };
                 self.runtime.spawn(async move {
-                    if let Err(error) = opener::open_folder(&path, token.as_deref()).await {
+                    if let Err(error) = opener::show_folder(&bus, &path, token.as_deref()).await {
                         tracing::warn!("could not open {path}: {error}");
                     }
                 });
