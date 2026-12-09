@@ -1,6 +1,6 @@
-# The guarded harness for the write phase's test account (`docs/design/writes.md` §12). It writes to a
+# The guarded harness for the write phase's test account (`docs/design/writes.md` §8.1). It writes to a
 # real OneDrive, so it is never run by `cargo test`: only its guards' tests are, against
-# wiremock. How to run it: docs/design/writes.md, "Running against the test account".
+# wiremock. How to run it: docs/developing.md, "The guarded upload harness".
 [package]
 name = "konedrive-write-test"
 version.workspace = true

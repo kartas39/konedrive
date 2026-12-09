@@ -2,7 +2,7 @@
 
 How `konedrived` serves a folder: the mount, the backing directory, the kernel's requests, reading
 and downloading, freeing up space, the start-up check, the end of a mount, and how file managers
-learn of changes. The terms are those of [README.md](README.md), "The words".
+learn of changes. The terms are those of the [Glossary](README.md#glossary).
 
 ## 1. Scope
 
