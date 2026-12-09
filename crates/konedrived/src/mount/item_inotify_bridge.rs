@@ -74,8 +74,13 @@ pub(crate) struct ItemInotifyBridge {
     thread: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
     /// Told each change as it is queued ([`watch_queue`](Self::watch_queue)).
     #[cfg(test)]
-    queue_watcher: std::sync::OnceLock<Box<dyn Fn(&[ItemAnnouncement]) + Send + Sync>>,
+    queue_watcher: std::sync::OnceLock<QueueWatcher>,
 }
+
+/// What a test is told each change by as it is queued
+/// ([`ItemInotifyBridge::watch_queue`]).
+#[cfg(test)]
+type QueueWatcher = Box<dyn Fn(&[ItemAnnouncement]) + Send + Sync>;
 
 impl ItemInotifyBridge {
     /// The bridge's queue, with no thread: made by the mount's build. The queue (`new`,
