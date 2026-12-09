@@ -826,3 +826,32 @@ fn a_dialogs_buttons_stay_in_the_least_window() {
         }
     }
 }
+
+/// The top of the text `label`.
+fn text_top(window: &MainWindow, label: &str) -> f32 {
+    labelled(window, label).first().unwrap_or_else(|| panic!("no {label}")).absolute_position().y
+}
+
+/// The files moving now take the room of their rows: with none moving one way, its card is one
+/// line, not the room of three files.
+#[test]
+fn the_files_moving_now_take_the_room_of_their_rows() {
+    let mut app = one_account();
+    app.transfers_shown = true;
+    let (window, live) = live(app);
+    let gap = || text_top(&window, "Uploading now") - text_top(&window, "Downloading now");
+    let _ = labelled(&window, "Downloading now");
+    assert_eq!(labelled(&window, "Nothing downloading now").len(), 1);
+    let empty = gap();
+
+    let file = |name: &str| konedrive_dbus::rows::Transfer { path: format!("/home/u/OneDrive/{name}"), done: 1 << 20, total: 4 << 20 };
+    live.app.borrow_mut().list.record_mut(PATH).unwrap().transfers.downloads = vec![file("a.txt"), file("b.txt")];
+    live.show();
+    let _ = labelled(&window, "Downloading now");
+    assert!(labelled(&window, "Nothing downloading now").is_empty());
+    assert_eq!(labelled(&window, "b.txt").len(), 1);
+    let two = gap();
+    assert!(empty < 100.0, "an empty card is one line, the gap is {empty}");
+    // Two rows of 66 px in place of the line.
+    assert!(two > empty + 66.0 && two < empty + 2.0 * 66.0, "two files take two rows: {empty} then {two}");
+}

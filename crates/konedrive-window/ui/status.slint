@@ -241,7 +241,7 @@ component TransferLine inherits VerticalLayout {
     }
 }
 
-// One way's files moving now, in a card always as tall as three rows and a line.
+// One way's files moving now, in a card as tall as its rows; with none, one dim line.
 component TransferSection inherits VerticalLayout {
     in property <string> title;
     in property <string> empty-text;
@@ -251,20 +251,18 @@ component TransferSection inherits VerticalLayout {
         title: root.title;
     }
     FormCard {
-        Rectangle {
-            height: 3 * 66px + 28px;
-            VerticalLayout {
-                alignment: start;
-                for row in root.rows: TransferLine {
-                    file: row;
-                }
-            }
-            if root.rows.length == 0: DimLabel {
-                text: root.empty-text;
-            }
+        for row in root.rows: TransferLine {
+            file: row;
+        }
+        if root.rows.length == 0: FormTextRow {
+            text: root.empty-text;
+            text-color: K.dim-text;
+        }
+        if root.more != "": HorizontalLayout {
+            padding-left: K.grid;
+            padding-right: K.grid;
+            padding-bottom: K.large;
             DimLabel {
-                x: K.grid;
-                y: parent.height - self.height - K.small;
                 text: root.more;
             }
         }
