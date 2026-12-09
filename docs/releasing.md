@@ -93,12 +93,13 @@ waits its turn.
 
 Not in the release: on the pull requests (`.github/workflows/tests.yml`).
 
-**A pull request into `main`** runs the fast tests:
+**A pull request into `main`** runs every test of the workspace:
 
-- the unit tests of the daemon, the Graph client, the reasons and the tree store
-  (`cargo test -p konedrived -p konedrive-graph -p konedrive-reason -p konedrive-tree --lib --features konedrived/dev-tools`),
-  directly on GitHub's runner, as its unprivileged user. `sudo` only sets the runner up
-  (`dbus-daemon` for the private buses);
+- the tests of every crate but the window, unit and integration tests alike, with the
+  test-account harness's own tests against wiremock
+  (`cargo test --workspace --all-features --exclude konedrive-window`), directly on GitHub's
+  runner, as its unprivileged user. `sudo` only sets the runner up (`dbus-daemon` for the private
+  buses). The harness itself, which writes to a real account, never runs there;
 - the window's tests, its dead code and its doc comments, on the runner too (`fontconfig` and
   `freetype` set it up); its first build downloads Skia's prebuilt library;
 - the Dolphin plugins' tests (`ctest`), in a `debian:13` container, where Qt and KDE Frameworks
@@ -106,8 +107,8 @@ Not in the release: on the pull requests (`.github/workflows/tests.yml`).
 - the catalogue of sentences and the generated files, with the structure rules
   (`.github/workflows/structure.yml`).
 
-The suite that mounts a folder (`tests/fuse-probe/run.sh`) runs by hand, in a `virtme-ng` VM on a
-developer's machine.
+The tests that need a mounted folder are ignored there: they run in the VM suite
+(`tests/fuse-probe/run.sh`), by hand, in a `virtme-ng` VM on a developer's machine.
 
 **The Rust of the tests is fixed** (`RUST_VERSION` in `tests.yml` and `structure.yml`), so that a
 new compiler does not fail a pull request by itself; it is moved by hand, in a pull request. The
