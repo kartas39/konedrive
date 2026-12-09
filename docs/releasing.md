@@ -74,8 +74,11 @@ git tag -d vX.Y.Z
 - **Publishing failed.** Rerun it. A rerun replaces the files of a release that exists already,
   and publishes one left as a draft. The repository is deployed after it.
 - **Deploying the repository failed.** The release is published already. Rerun the failed jobs:
-  `deploy` alone runs again, with the same site. Do it before the next tag: a deploy replaces the
-  whole site, so a late one would take the newer release out of the repository.
+  `deploy` alone runs again, with the same site.
+- **`deploy` refused: a newer release is published.** A deploy replaces the whole site, so the
+  run of an older tag, rerun after a newer release, deploys nothing: its site would take the newer
+  release out of the repository. The repository stays as the newer release left it. Rerun a failed
+  run before the next tag to avoid this.
 
 A published version keeps its tag and its release. A fix to it is released as the next version.
 

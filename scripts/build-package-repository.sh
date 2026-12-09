@@ -19,12 +19,19 @@
 #   deb/dists/stable/          Release, signed as InRelease and Release.gpg, and the Packages
 #                              index of main for amd64 and arm64, under by-hash/ too
 #
-# The apt indexes are also kept under their hashes (Acquire-By-Hash): GitHub Pages lets a cache
-# keep a file for 10 minutes, and apt then reads an index by the name the new Release gives it,
-# never an older copy under a name that did not change.
+# The apt indexes are also kept under their hashes (Acquire-By-Hash). GitHub Pages lets a cache
+# keep a file for 10 minutes, so for those minutes a client may read either site's InRelease:
 #
-# Needs gpg, rpmsign (rpm), createrepo_c and apt-ftparchive (apt-utils): the release workflow runs
-# it on Debian 13.
+#   - the new one names the new indexes by hash, so no older copy under an unchanged name is read;
+#   - the published one names the indexes it was made with, which this site keeps beside its own:
+#     they are fetched from URL, each checked against its hash. Without them (the first publish,
+#     the site out of reach) the site is built all the same, and the log says so.
+#
+# Every index the new Release names is checked to be there by its hash, and the build stops if one
+# is not.
+#
+# Needs gpg, rpmsign (rpm), createrepo_c, apt-ftparchive (apt-utils) and curl: the release workflow
+# runs it on Debian 13.
 set -eu
 
 url=${1:?usage: $0 URL SITE NEW [EARLIER...]}
@@ -98,6 +105,56 @@ apt-ftparchive \
 mv "$site/deb/Release" "$dists/Release"
 sign --clearsign --output "$dists/InRelease" "$dists/Release"
 sign --armor --detach-sign --output "$dists/Release.gpg" "$dists/Release"
+
+# The indexes a Release or an InRelease names, as "TYPE HASH PATH" lines: the Packages indexes of
+# main, by the hashes by-hash keeps them under.
+indexes() {
+    awk '/^[^ ]/ { type = ""; if ($1 == "SHA256:" || $1 == "SHA512:") type = substr($1, 1, length($1) - 1); next }
+        type != "" { print type, $1, $3 }' "$1" |
+        grep -E '^SHA(256|512) [0-9a-f]+ main/binary-[a-z0-9]+/Packages(\.gz)?$' || true
+}
+
+file_hash() {
+    case $1 in
+        SHA256) sha256sum <"$2" | cut -d ' ' -f 1 ;;
+        SHA512) sha512sum <"$2" | cut -d ' ' -f 1 ;;
+    esac
+}
+
+# The indexes the published site's InRelease names, beside the new ones (above).
+published=$(mktemp -d)
+if curl -fsS --max-time 60 -o "$published/InRelease" "$url/deb/dists/stable/InRelease" 2>"$published/error"; then
+    indexes "$published/InRelease" >"$published/list"
+    kept=0
+    lost=0
+    while read -r type hash path; do
+        index=$(dirname "$path")/by-hash/$type/$hash
+        [ ! -f "$dists/$index" ] || continue
+        if curl -fsS --max-time 60 -o "$published/index" "$url/deb/dists/stable/$index" 2>/dev/null &&
+            [ "$(file_hash "$type" "$published/index")" = "$hash" ]; then
+            mkdir -p "$(dirname "$dists/$index")"
+            mv "$published/index" "$dists/$index"
+            kept=$((kept + 1))
+        else
+            lost=$((lost + 1))
+        fi
+    done <"$published/list"
+    echo "Kept $kept indexes of the published site beside the new ones; $lost could not be fetched."
+else
+    echo "Kept no index of the published site: its InRelease could not be read ($(cat "$published/error"))."
+fi
+rm -rf "$published"
+
+# Every index the new Release names is there by its hash.
+named=$(indexes "$dists/Release")
+[ -n "$named" ] || { echo "$dists/Release names no index" >&2; exit 1; }
+echo "$named" | while read -r type hash path; do
+    if [ ! -f "$dists/$(dirname "$path")/by-hash/$type/$hash" ]; then
+        echo "$path is not under by-hash/$type/$hash, which the Release names" >&2
+        exit 1
+    fi
+done
+
 cat >"$site/deb/konedrive.sources" <<EOF
 Types: deb
 URIs: $url/deb

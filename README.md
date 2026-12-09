@@ -46,6 +46,7 @@ Add KOneDrive's package repository and install. The system's updates then bring 
 
 ```
 # Fedora
+sudo dnf install dnf5-plugins
 sudo dnf config-manager addrepo --from-repofile=https://kartas39.github.io/konedrive/rpm/konedrive.repo
 sudo dnf install konedrive konedrive-kde
 
@@ -55,6 +56,7 @@ sudo zypper install konedrive konedrive-kde
 
 # Debian, Ubuntu
 sudo wget -qO /etc/apt/keyrings/konedrive.asc https://kartas39.github.io/konedrive/konedrive.asc
+gpg --show-keys /etc/apt/keyrings/konedrive.asc     # the fingerprint: 145E 4B52 8FDC 2ED9 8ADF 58EE C379 20A8 9213 8E88
 sudo wget -qO /etc/apt/sources.list.d/konedrive.sources https://kartas39.github.io/konedrive/deb/konedrive.sources
 sudo apt update
 sudo apt install konedrive konedrive-kde

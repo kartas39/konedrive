@@ -277,7 +277,7 @@ jobs:
         run: |
           apt-get update -q
           DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-            ca-certificates gh gnupg rpm createrepo-c apt-utils
+            ca-certificates curl gh gnupg rpm createrepo-c apt-utils
 
       - name: Check out
         uses: actions/checkout@v7
@@ -453,19 +453,35 @@ jobs:
   # The package repository on GitHub Pages, once the release page has the same
   # packages: only a release, from the Pages artifact this run built. A failed
   # deploy leaves the release as it is; rerunning this job alone deploys the
-  # same site again (docs/releasing.md).
+  # same site again (docs/releasing.md). A run of an older tag, rerun after a
+  # newer release, deploys nothing: its site would take the newer release away.
   deploy:
     needs: [version, publish]
     if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
+      - name: Check that no newer release is published
+        run: |
+          tags=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 \
+              --json tagName --jq '.[].tagName')
+          newest=$(echo "$tags" | sed -n 's/^v\([0-9.]*\)$/\1/p' | sort -V | tail -n 1)
+          if [ "$newest" != "$VERSION" ]; then
+            echo "::error::$newest is published after $VERSION: this run's site would take it out of the repository, so it is not deployed"
+            exit 1
+          fi
+
       - name: Deploy the package repository
         id: deploy
         uses: actions/deploy-pages@v5
