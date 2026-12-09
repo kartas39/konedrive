@@ -8,7 +8,7 @@ Every release gets four files for each architecture: a `.deb` and an `.rpm` of e
 release workflow builds them once and publishes them on GitHub Releases (`docs/releasing.md`).
 Debian 12 has no KDE Frameworks 6, so it gets `konedrive` alone. There is no package repository.
 
-The user's side of this page is in `docs/user-guide.md` ("Install", "Upgrading and removing") and
+The user's side of this page is in `docs/user-guide.md` ("Install", "Upgrade", "Remove") and
 in `docs/developing.md` ("Switching from the developer install to the packages").
 
 ## 1. The two packages
