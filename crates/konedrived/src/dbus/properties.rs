@@ -124,7 +124,8 @@ fn count(n: usize) -> u32 {
 properties! {
     /// Announced the moment they change, each change by itself: a client that reads between
     /// two changes a coalescing window apart would keep the first for good (a pause and its
-    /// resume), and the tray says once that OneDrive is full.
+    /// resume), and the tray says once that OneDrive is full. What one change changed of them
+    /// goes out in one message with what it changed of [`DECIDED`].
     AT_ONCE:
     /// From the published state, as `State` and `LastError` are: a folder that could not be
     /// brought up reads `error` and still says which folder it is.
@@ -151,7 +152,8 @@ properties! {
 
 properties! {
     /// What the daemon decides of the account as a whole (`status::overall`): each announced
-    /// the moment it changes, and only then — whatever else changed under them.
+    /// the moment it changes, and only then — whatever else changed under them — with
+    /// [`AT_ONCE`].
     DECIDED:
     /// The state and the reason for it.
     OVERALL: konedrive_dbus::overall::Overall = FOLDER, "Overall", |s| overall::reason(s.sign_in, &s.snapshot, s.downloads.len()).into();
@@ -166,7 +168,7 @@ properties! {
     /// one message: a listing changes the counters with every page, and a download its
     /// entry with every read.
     /// And once more ahead of an `Overall` that changed, so that its reason never arrives
-    /// before the count a client says with it (`signals::decide`).
+    /// before the count a client says with it (`signals::announce_at_once`).
     COALESCED:
     ITEMS_LISTED: u64 = FOLDER, "ItemsListed", |s| s.snapshot.cycle.items_listed;
     ITEMS_PLACED: u64 = FOLDER, "ItemsPlaced", |s| s.snapshot.cycle.items_placed;

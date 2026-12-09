@@ -35,13 +35,12 @@ Properties change through `PropertiesChanged`. One table, `dbus/properties.rs`, 
 | Kind | Properties | Sent |
 |---|---|---|
 | coalesced | counters, `Conflicts.Count`, busy `Transfers` ones | at most every 250 ms |
-| at once | state, path, errors, pause, hold, `Writable`, `LiveChanges` | on change |
-| decided | `Overall`, `Trouble`, `NotUpdated` | on change, after pending counters |
+| at once | state, path, errors, pause, hold, `Writable`, `LiveChanges`, `Overall`, `Trouble`, `NotUpdated` | on change; a new `Overall` after pending counters |
 
 So a drive of many items cannot flood the bus, and a reason never arrives before its count.
-Each change of an object goes out as one `PropertiesChanged` of each interface it touches, carrying
+Everything else a change touches goes out as one `PropertiesChanged` of each interface, carrying
 every property it changed: a client never reads `signed-out` with the name of the account that
-signed out.
+signed out, nor `Paused` with the `Overall` from before the pause.
 
 ### 2.2 The account's state
 

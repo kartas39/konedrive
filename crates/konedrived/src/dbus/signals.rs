@@ -28,8 +28,8 @@ pub(crate) const COALESCE: Duration = Duration::from_millis(250);
 
 /// What the properties of [`COALESCED`] were last sent from. Whoever sends them holds it
 /// from reading the published state until the message is out: [`coalesce`] on its schedule,
-/// and [`decide`] ahead of an `Overall` that changed. So neither sends a value older than
-/// one the other has sent, and neither sends again what the other did.
+/// and [`announce_at_once`] ahead of an `Overall` that changed. So neither sends a value
+/// older than one the other has sent, and neither sends again what the other did.
 pub(crate) type Sent = Arc<Mutex<Seen>>;
 
 /// Turns the changes of `service`'s published state into signals of the folder's
@@ -45,41 +45,25 @@ pub(crate) async fn start_signals(
     let emitter = folder.signal_emitter().to_owned();
     // Every subscription is taken here, not inside its task: a change that lands between
     // now and the task's first poll is announced, not taken for where things stood.
-    let mut changes = service.state().subscribe();
-    let mut previous = Seen { snapshot: changes.borrow_and_update().clone(), ..Seen::default() };
-    // A second subscription, for the properties that change with every page of a listing
-    // and every read of a download: sent on their own schedule, they never hold up the
-    // ones sent at once.
+    // One for the properties that change with every page of a listing and every read of a
+    // download: sent on their own schedule, they never hold up the ones sent at once.
     let mut counters = service.state().subscribe();
     let mut downloads = service.report().transfers.subscribe();
     let shown: Sent = Arc::new(Mutex::new(Seen { snapshot: counters.borrow_and_update().clone(), downloads: downloads.borrow_and_update().clone(), ..Seen::default() }));
     let mut added = service.report().activity.subscribe();
-    // A third, for what is decided of the account as a whole: it follows the account's
-    // sign-in and whether anything downloads too.
+    // And one for the properties sent at once, what is decided of the account as a whole
+    // among them: it follows the account's sign-in and whether anything downloads too.
     let (mut whole, mut sign_in, mut moving) = (service.state().subscribe(), service.account().changes(), service.report().transfers.subscribe());
-    let decided_from = seen(&mut whole, &mut sign_in, &mut moving);
-    let decided_emitter = emitter.clone();
-    let decided = tokio::spawn(decide(whole, sign_in, moving, decided_from, Arc::clone(&shown), move |changed| {
-        let emitter = decided_emitter.clone();
+    let at_once_from = seen(&mut whole, &mut sign_in, &mut moving);
+    let (at_once_emitter, source_of) = (emitter.clone(), Arc::clone(&service));
+    let at_once = tokio::spawn(announce_at_once(whole, sign_in, moving, at_once_from, Arc::clone(&shown), move || source_of.root_source(), move |changed| {
+        let emitter = at_once_emitter.clone();
         async move {
             if let Err(e) = emit(&emitter, changed).await {
-                tracing::warn!("cannot emit PropertiesChanged for the account's overall state: {e}");
+                tracing::warn!("cannot emit PropertiesChanged for the folder: {e}");
             }
         }
     }));
-
-    let (at_once, source_of) = (emitter.clone(), Arc::clone(&service));
-    let states = tokio::spawn(async move {
-        while changes.changed().await.is_ok() {
-            // Nothing sent at once is read from the downloads.
-            let current = Seen { snapshot: changes.borrow_and_update().clone(), ..Seen::default() };
-            let changed = changed_at_once(&previous, &current, || source_of.root_source());
-            if let Err(e) = emit(&at_once, changed).await {
-                tracing::warn!("cannot emit PropertiesChanged for the folder: {e}");
-            }
-            previous = current;
-        }
-    });
     let coalesced_emitter = emitter.clone();
     let coalesced = tokio::spawn(coalesce(counters, downloads, shown, move |changed| {
         let emitter = coalesced_emitter.clone();
@@ -105,16 +89,19 @@ pub(crate) async fn start_signals(
             }
         }
     });
-    Ok(vec![states, coalesced, activity, decided])
+    Ok(vec![at_once, coalesced, activity])
 }
 
-/// The properties of [`AT_ONCE`] whose value in `new` is not the one in `old`, and with
-/// `Path`, `Source`, read by `source` then: the folder's record, decided when the folder is
-/// registered and kept with it, changes only when the path does, and goes out in the same
-/// message. The record is in the view before the path is published
+/// The properties of [`AT_ONCE`] and [`DECIDED`] whose value in `new` is not the one in
+/// `old`, together, and with `Path`, `Source`, read by `source` then: the folder's record,
+/// decided when the folder is registered and kept with it, changes only when the path does,
+/// and goes out in the same message. The record is in the view before the path is published
 /// (`SyncService::publish`). Pure but for `source`.
 fn changed_at_once(old: &Seen, new: &Seen, source: impl FnOnce() -> String) -> Changed {
     let mut changed = properties::changed(AT_ONCE, old, new);
+    for (interface, decided) in properties::changed(DECIDED, old, new) {
+        changed.entry(interface).or_default().extend(decided);
+    }
     if let Some(folder) = changed.get_mut(PATH.interface).filter(|folder| folder.contains_key(PATH.name)) {
         folder.insert(SOURCE, source().into());
     }
@@ -130,21 +117,24 @@ pub(crate) fn seen(
     Seen { snapshot: state.borrow_and_update().clone(), downloads: downloads.borrow_and_update().clone(), sign_in: account.borrow_and_update().state }
 }
 
-/// Hands `emit` the properties of [`DECIDED`] — `Overall`, `Trouble` and `NotUpdated` —
-/// whenever what they say changes since they were last sent (`shown` at first), each change
-/// by itself and at once; nothing for a change of the published state, the sign-in or the
-/// downloads that leaves all three as they were. Returns when one of the three goes away.
+/// Hands `emit` the properties of [`AT_ONCE`] and [`DECIDED`] that changed since they were
+/// last sent (`shown` at first), each change by itself and at once, in ONE call: a pause's
+/// `Paused` goes out with the `Overall` it gives, an error's `LastError` with its `Trouble`,
+/// and a client never reads one without the other (`changed_at_once`, which reads `Source`
+/// through `source`). Nothing for a change of the published state, the sign-in or the
+/// downloads that leaves them all as they were. Returns when one of the three goes away.
 ///
 /// An `Overall` that changed never arrives ahead of what a client says with it: the
 /// properties of [`COALESCED`] that changed since `counters` are handed to `emit` first, in
 /// a call of their own, whatever is left of their wait. A client that reads "conflicts"
 /// has the conflicts' count already, and one that reads "transferring" what is moving.
-pub(crate) async fn decide<F, Fut>(
+pub(crate) async fn announce_at_once<F, Fut>(
     mut state: watch::Receiver<SyncSnapshot>,
     mut account: watch::Receiver<AccountSnapshot>,
     mut downloads: watch::Receiver<BTreeMap<u64, Transfer>>,
     mut shown: Seen,
     counters: Sent,
+    source: impl Fn() -> String,
     mut emit: F,
 ) where
     F: FnMut(Changed) -> Fut,
@@ -168,7 +158,7 @@ pub(crate) async fn decide<F, Fut>(
         // Held from the read on: see `Sent`.
         let mut sent = counters.lock().await;
         let now = seen(&mut state, &mut account, &mut downloads);
-        let changed = properties::changed(DECIDED, &shown, &now);
+        let changed = changed_at_once(&shown, &now, &source);
         if changed.get(OVERALL.interface).is_some_and(|folder| folder.contains_key(OVERALL.name)) {
             let ahead = properties::changed(COALESCED, &sent, &now);
             if !ahead.is_empty() {
@@ -187,8 +177,8 @@ pub(crate) async fn decide<F, Fut>(
 /// Hands `emit` the properties of [`COALESCED`] that changed since they were last sent
 /// (`shown` at first) — at most once per [`COALESCE`]: a change during the wait is sent
 /// when it is over, together with every other. Nothing is sent for a change that leaves
-/// all of them as they were (a `State` change, say), or that [`decide`] has sent ahead of
-/// an `Overall` (it shares `shown`). Returns when either side goes away.
+/// all of them as they were (a `State` change, say), or that [`announce_at_once`] has sent
+/// ahead of an `Overall` (it shares `shown`). Returns when either side goes away.
 pub(crate) async fn coalesce<F, Fut>(
     mut state: watch::Receiver<SyncSnapshot>,
     mut downloads: watch::Receiver<BTreeMap<u64, Transfer>>,
