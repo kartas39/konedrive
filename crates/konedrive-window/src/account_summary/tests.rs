@@ -68,8 +68,10 @@ fn every_account_says_its_state_what_needs_the_user_and_its_space() {
     assert_eq!((second.quota_part, second.quota_used.as_str(), second.quota_left.as_str()), (0.0, "", ""));
 }
 
+/// An upload that found no room makes OneDrive full whatever its sizes say; the bar still shows
+/// the part the sizes under it say.
 #[test]
-fn a_full_onedrive_shows_its_bar_whole() {
+fn a_onedrive_the_daemon_finds_full_is_full_at_the_part_it_uses() {
     let mut list = list(&[FIRST]);
     let record = list.record_mut(FIRST).unwrap();
     record.account.quota_used = 99 * GIB;
@@ -77,6 +79,6 @@ fn a_full_onedrive_shows_its_bar_whole() {
     record.queue.quota_full = true;
     let summary = summary(list.record(FIRST).unwrap(), 0);
     assert_eq!(summary.quota_level, QuotaLevel::Full);
-    assert_eq!(summary.quota_part, 1.0);
+    assert_eq!(summary.quota_part, 0.99);
     assert_eq!(summary.quota_left, "1.00 GiB");
 }

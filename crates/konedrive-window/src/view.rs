@@ -53,7 +53,9 @@ impl View {
             }
             None => String::new(),
         };
-        let current_index = record.and_then(|record| list.records().iter().position(|other| other.path == record.path));
+        let index_of = |path: &zbus::zvariant::OwnedObjectPath| list.records().iter().position(|other| &other.path == path);
+        let current_index = record.and_then(|record| index_of(&record.path));
+        let dialog_index = app.dialog.as_ref().and_then(|dialog| dialog.account.as_ref()).and_then(index_of);
         let window = WindowData {
             page: app.page.into(),
             has_service: presence.has_service,
@@ -73,6 +75,7 @@ impl View {
                 None => "",
             }
             .into(),
+            dialog_account: dialog_index.map_or(-1, |index| index as i32),
             dialog_text: dialog_text.into(),
             rename_name: record.map(|record| record.account.label.as_str()).unwrap_or_default().into(),
             registration_client_id: record.map(|record| record.registration_to_edit().client_id.as_str()).unwrap_or_default().into(),

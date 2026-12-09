@@ -60,12 +60,8 @@ pub fn summary(record: &AccountRecord, now: i64) -> AccountSummary {
     let (initial, color) = avatar(record.label());
     let used = record.account.quota_used;
     let total = record.account.quota_total;
-    let quota_level = quota_level(used, total, record.queue.quota_full);
-    let quota_part = match quota_level {
-        QuotaLevel::Full => 1.0,
-        _ if total > 0 => (used as f64 / total as f64).clamp(0.0, 1.0) as f32,
-        _ => 0.0,
-    };
+    // The bar says what the sizes under it say, also when the daemon calls OneDrive full first.
+    let quota_part = if total > 0 { (used as f64 / total as f64).clamp(0.0, 1.0) as f32 } else { 0.0 };
     let size = |bytes: u64| if total > 0 { data_size::text(bytes) } else { String::new() };
     AccountSummary {
         id: record.id.as_str().into(),
@@ -77,7 +73,7 @@ pub fn summary(record: &AccountRecord, now: i64) -> AccountSummary {
         icon: icon(status.state).into(),
         headline: status.headline.into(),
         issues: issues_view::badge(Some(record)),
-        quota_level,
+        quota_level: quota_level(used, total, record.queue.quota_full),
         quota_part,
         quota_used: size(used).into(),
         quota_left: size(total.saturating_sub(used)).into(),

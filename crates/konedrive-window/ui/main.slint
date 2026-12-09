@@ -197,7 +197,7 @@ export component MainWindow inherits Window {
         }
     }
     if Store.window.dialog == "disconnect": PromptDialog {
-        title: "Disconnect " + Store.accounts[Store.window.current].label + "?";
+        title: "Disconnect " + Store.accounts[Store.window.dialog-account].label + "?";
         text: Store.window.dialog-text;
         accept-text: "Disconnect";
         accepted => {

@@ -354,6 +354,15 @@ export component Sidebar inherits Rectangle {
                 alignment: start;
                 padding: K.small;
                 spacing: 2px;
+                // With no account to show and no service, Status says why and starts it.
+                if Store.accounts.length == 0 && Store.window.show-status: SidebarEntry {
+                    text: "Status";
+                    icon: "cloud_off";
+                    selected: root.page == "status";
+                    clicked => {
+                        root.show-page("status");
+                    }
+                }
                 for account[index] in Store.accounts: AccountRow {
                     account: account;
                     selected: root.account-page && index == Store.window.current;

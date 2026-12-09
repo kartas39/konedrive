@@ -63,6 +63,8 @@ export struct WindowData {
     // typedAnotherFolder (a folder typed, with no dialog of the desktop); or chooseFolder, the
     // desktop's dialog that picks a folder, over the window; or none.
     dialog: string,
+    // The account the dialog is about, at its place in the accounts; or -1.
+    dialog-account: int,
     // What a dialog about the account shown says of it: its question, with the account's folder,
     // what it holds and what is not uploaded; the service's log for serviceLog.
     dialog-text: string,

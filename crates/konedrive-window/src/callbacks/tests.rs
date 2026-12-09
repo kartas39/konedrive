@@ -116,6 +116,41 @@ fn with_no_service_status_offers_to_start_it() {
     assert_eq!(*recorder.actions.borrow(), [Action::StartService, Action::ShowServiceLog]);
 }
 
+/// With no service and no account, the sidebar still leads back to Status from Settings.
+#[test]
+fn with_no_service_the_sidebar_leads_back_to_status() {
+    let (window, live) = live(App::new(AccountList::new(String::new(), "1", "c"), DesktopSettings::default(), "/home/u".into()));
+    click(&window, "Settings");
+    assert_eq!(live.app.borrow().page, "settings");
+    assert!(labelled(&window, "Add Account").is_empty(), "adding needs the service");
+    click(&window, "Status");
+    assert_eq!(live.app.borrow().page, "status");
+    assert!(!labelled(&window, "Start Service").is_empty());
+}
+
+/// The tabs are as wide as each other, whether Issues has a count or not.
+#[test]
+fn the_tabs_keep_their_width_with_a_count() {
+    let (window, live) = live(one_account());
+    window.window().set_size(slint::LogicalSize::new(1000.0, 700.0));
+    let widths = || {
+        ["Status", "Issues", "Account Settings"].map(|label| {
+            labelled(&window, label)
+                .into_iter()
+                .find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Tab))
+                .unwrap_or_else(|| panic!("the tab {label}"))
+                .size()
+                .width
+        })
+    };
+    let without = widths();
+    live.app.borrow_mut().list.record_mut(PATH).unwrap().queue.blocked_count = 12;
+    live.show();
+    let with = widths();
+    assert_eq!(without, with);
+    assert!(with.iter().all(|width| *width == with[0]), "{with:?}");
+}
+
 #[test]
 fn the_tabs_and_the_sidebar_lead_to_each_page() {
     let app = one_account();
