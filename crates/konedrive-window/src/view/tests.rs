@@ -19,7 +19,7 @@ fn rows_are_changed_one_by_one() {
 }
 
 #[test]
-fn the_view_of_two_accounts_names_the_one_shown() {
+fn the_view_of_two_accounts_holds_both_and_which_is_shown() {
     let mut list = AccountList::new(String::new(), "0.2.5", "c");
     let paths: Vec<OwnedObjectPath> = ["/org/konedrive/Accounts/aaaaaaaaaaaa", "/org/konedrive/Accounts/bbbbbbbbbbbb"]
         .iter()
@@ -29,10 +29,8 @@ fn the_view_of_two_accounts_names_the_one_shown() {
     let app = App::new(list, DesktopSettings::default(), "/home/u".into());
     let view = View::of(&app, 0);
     assert_eq!(view.window.page, "status");
-    assert_eq!(view.window.title, "Status · aaaaaaaaaaaa");
     assert_eq!(view.window.current, 0);
-    assert_eq!(view.window.switcher_label, "aaaaaaaaaaaa");
-    assert_eq!(view.accounts.len(), 2);
+    assert_eq!(view.accounts.iter().map(|account| account.label.as_str()).collect::<Vec<_>>(), ["aaaaaaaaaaaa", "bbbbbbbbbbbb"]);
     assert_eq!(view.window.version_line, "Version 0.2.5");
-    assert!(view.window.show_status && !view.window.show_add_entry);
+    assert!(view.window.show_status && view.window.show_account_settings);
 }

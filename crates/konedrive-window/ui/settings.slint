@@ -1,5 +1,5 @@
-// OneDrive Settings (the account chosen in the sidebar), Settings (the whole app's) and the
-// page that adds a OneDrive.
+// Account Settings (the account chosen in the sidebar), Settings (the whole app's) and the
+// page that adds an account.
 
 import { Button, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
 import { K, Icons } from "theme.slint";
@@ -68,11 +68,11 @@ component FreeSpaceReserve inherits VerticalLayout {
     }
 }
 
-// The settings of the OneDrive chosen in the sidebar — an account, its folder and how it
+// The settings of the account chosen in the sidebar — its folder and how it
 // syncs, as one: its name and Microsoft account, two-way sync, its folder (or another one), its
 // previews and the free space its downloads leave, what is never uploaded, signing out, and
 // disconnecting it. Signing in again and opening the folder are on Status.
-export component OneDriveSettingsPage inherits Rectangle {
+export component AccountSettingsPage inherits Rectangle {
     property <string> new-pattern;
     background: K.page;
     ScrollView {
@@ -342,7 +342,7 @@ export component OneDriveSettingsPage inherits Rectangle {
                 top-margin: K.large * 3;
                 // One Remove at a time: it forgets the folder first, which can take a while.
                 FormButtonRow {
-                    text: "Disconnect This OneDrive…";
+                    text: "Disconnect This Account…";
                     description: "KOneDrive stops syncing this folder and signs out of the account. Nothing in OneDrive is deleted.";
                     icon: "person_delete";
                     enabled: Store.account-settings.remove-enabled;
@@ -360,7 +360,7 @@ export component OneDriveSettingsPage inherits Rectangle {
 
 // The whole app's settings: start at login, download progress, Places, the tray icons, the
 // check for new versions, when every account pauses by itself (metered connections,
-// battery), and Quit. Each OneDrive's own things are on its OneDrive Settings page.
+// battery), and Quit. Each account's own things are in its Account Settings.
 export component SettingsPage inherits Rectangle {
     property <int> battery: Store.app-settings.on-battery;
     changed battery => {
@@ -482,10 +482,10 @@ export component SettingsPage inherits Rectangle {
     }
 }
 
-// Adding a OneDrive. With no account yet, what adding one means, and Sign In, which asks how the
-// OneDrive syncs and then opens Microsoft's sign-in in the browser, or Sign In with Own
+// Adding an account. With no account yet, what adding one means, and Sign In, which asks how the
+// account syncs and then opens Microsoft's sign-in in the browser, or Sign In with Own
 // Application, which asks for the user's own app registration first; one more is added from the
-// switcher, whose entries ask the same. While it waits, its link can be copied and the sign-in
+// sidebar's Add Account, whose menu asks the same. While it waits, its link can be copied and the sign-in
 // given up; a sign-in that adds nothing says why, with both to try again. Once the account is
 // added, the window shows its Status and the dialog that picks its folder.
 export component SignInPage inherits Rectangle {
@@ -497,7 +497,7 @@ export component SignInPage inherits Rectangle {
             FormCard {
                 top-margin: K.large * 2;
                 if Store.sign-in.intro: FormPlaceholder {
-                    text: "Add your OneDrive";
+                    text: "Add your account";
                     explanation: "Sign in with your Microsoft account in the browser, then choose an empty folder: your OneDrive shows up in it, and files download when you open them.";
                     icon: "cloud";
                 }
@@ -510,7 +510,7 @@ export component SignInPage inherits Rectangle {
                     text: "Sign In…";
                     icon: "arrow_right";
                     clicked => {
-                        Store.add-onedrive();
+                        Store.add-account();
                     }
                 }
                 if !Store.sign-in.adding: FormButtonRow {

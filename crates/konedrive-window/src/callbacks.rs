@@ -24,7 +24,7 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
     let store = window.global::<Store>();
     store.on_show_page({ let h = handler.clone(); move |name| h.act(Action::ShowPage(name.into())) });
     store.on_select_account({ let h = handler.clone(); move |index| h.act(Action::SelectAccount(usize::try_from(index).unwrap_or_default())) });
-    store.on_add_onedrive({ let h = handler.clone(); move || h.act(Action::AddOneDrive) });
+    store.on_add_account({ let h = handler.clone(); move || h.act(Action::AddAccount) });
     store.on_open_url({ let h = handler.clone(); move |url| h.act(Action::OpenUrl(url.into())) });
     store.on_open_dialog({ let h = handler.clone(); move |kind| h.act(Action::OpenDialog(kind.into())) });
     store.on_close_dialog({ let h = handler.clone(); move || h.act(Action::CloseDialog) });

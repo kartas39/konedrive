@@ -1,51 +1,70 @@
-// What the pages show and what their buttons ask for. The program decides all of it
-// (src/app.rs and the *_view.rs modules) and sets it here; the pages only lay it out.
+// What the window knows and what its buttons ask for. The program sets it (src/app.rs and the
+// *_view.rs modules): every account as it is now, the account shown in full, and the app's own
+// state. Where each thing goes, and the words around it, are the pages' to choose.
 
-// One account in the switcher's menu.
-export struct AccountEntry {
-    label: string,
-    email: string,
-    icon: string,
-    initial: string,
-    color: color,
+// How full an account's OneDrive is: not known yet; room left; 90 % or more used; full, or an
+// upload found no room.
+export enum QuotaLevel {
+    unknown,
+    normal,
+    nearly-full,
+    full,
 }
 
-// The window as a whole: the page shown, the sidebar and its foot, the dialog open over the page.
+// One account as it is now: who it is, the state of its sync, what needs the user, and the
+// space of its OneDrive.
+export struct AccountSummary {
+    id: string,
+    label: string,
+    email: string,
+    // Its avatar: its initials on a colour of its own.
+    initial: string,
+    color: color,
+    // ok, syncing, warning, paused or offline; the state's icon; what is said of it in a few
+    // words, as the head of Status says it.
+    state: string,
+    icon: string,
+    headline: string,
+    // What Issues lists that needs the user.
+    issues: int,
+    // The space: how full, the part used, and the sizes used and left; the sizes are empty while
+    // the total is not known.
+    quota-level: QuotaLevel,
+    quota-part: float,
+    quota-used: string,
+    quota-left: string,
+}
+
+// The window as a whole: the page shown, the account shown, the app's version, the dialog open
+// over the page.
 export struct WindowData {
-    // signIn, status, issues, oneDriveSettings or settings.
+    // signIn, status, issues, accountSettings or settings.
     page: string,
     // The KOneDrive service answers.
     has-service: bool,
-    // The page's title, with the account's name when there are several.
-    title: string,
-    // The sidebar's entries shown.
-    show-add-entry: bool,
+    // The pages that have something to show now.
     show-status: bool,
     show-issues: bool,
-    show-onedrive-settings: bool,
-    // The switcher: the account shown, or none yet.
+    show-account-settings: bool,
+    // The account shown, at its place in the accounts; or none yet.
     has-current: bool,
     current: int,
     // The id of the account shown: what was typed for one is not another's.
     current-id: string,
-    switcher-label: string,
-    switcher-email: string,
-    switcher-initial: string,
-    switcher-color: color,
-    others-need-attention: bool,
-    status-icon: string,
-    issues-badge: int,
-    // The foot of the sidebar.
+    // This build's version; a newer release, or empty; where the releases are; a service that
+    // runs another build.
     version-line: string,
-    release-text: string,
+    newer-release: string,
     release-url: string,
     service-version-line: string,
     // The dialog open: freeUp, unpinAll, rename, anotherFolder, disconnect, serviceLog,
-    // modeChoice (how a OneDrive being added syncs), ownApplication (adding a OneDrive with the
-    // user's own app registration), appRegistration (changing it); or chooseFolder, the
+    // modeChoice (how an account being added syncs), ownApplication (adding an account with the
+    // user's own app registration), appRegistration (changing it), typedFolder or
+    // typedAnotherFolder (a folder typed, with no dialog of the desktop); or chooseFolder, the
     // desktop's dialog that picks a folder, over the window; or none.
     dialog: string,
-    dialog-title: string,
+    // What a dialog about the account shown says of it: its question, with the account's folder,
+    // what it holds and what is not uploaded; the service's log for serviceLog.
     dialog-text: string,
     // Rename's name when it opened.
     rename-name: string,
@@ -201,7 +220,7 @@ export struct IssuesData {
     skipped-more: string,
 }
 
-// OneDrive Settings of the account shown.
+// Account Settings of the account shown.
 export struct AccountSettingsData {
     available: bool,
     signed-in: bool,
@@ -272,7 +291,7 @@ export struct RegistrationCheck {
 
 export global Store {
     in property <WindowData> window;
-    in property <[AccountEntry]> accounts;
+    in property <[AccountSummary]> accounts;
     in property <ServiceData> service;
 
     in property <StatusData> status;
@@ -295,7 +314,7 @@ export global Store {
     // The window.
     callback show-page(string);
     callback select-account(int);
-    callback add-onedrive();
+    callback add-account();
     callback open-url(string);
     callback open-dialog(string);
     callback close-dialog();
@@ -307,11 +326,11 @@ export global Store {
     // The dialog of an app registration accepted, with its client ID and its tenant: Next of an
     // adding, Sign In… of a change.
     callback registration-accepted(string, string);
-    // Sign In… of the dialog that asks how a OneDrive being added syncs: read-only or
+    // Sign In… of the dialog that asks how an account being added syncs: read-only or
     // read-write.
     callback add-in-mode(string);
     pure callback registration-check(string, string) -> RegistrationCheck;
-    // What is typed in the dialog that adds a OneDrive with an app registration of the user's
+    // What is typed in the dialog that adds an account with an app registration of the user's
     // own: it stays for the next try while the window runs.
     in-out property <string> own-client-id;
     in-out property <string> own-tenant;
@@ -344,7 +363,7 @@ export global Store {
     callback show-both(string, string);
     callback dismiss-conflict(string);
 
-    // OneDrive Settings.
+    // Account Settings.
     callback refresh-account-info();
     callback set-two-way(bool);
     callback cancel-mode-switch();
@@ -367,7 +386,7 @@ export global Store {
     callback set-on-battery(int);
     callback quit();
 
-    // Adding a OneDrive.
+    // Adding an account.
     callback cancel-add();
     callback copy-add-link();
 }

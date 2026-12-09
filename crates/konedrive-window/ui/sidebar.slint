@@ -1,26 +1,26 @@
-// The sidebar: the account switcher at its head, the pages of the OneDrive chosen there,
-// Settings after a separator, and the version at its foot.
+// The sidebar: every account, with the state of its sync, what needs the user and the space of
+// its OneDrive, the one shown marked; Add Account under them; at its foot Settings, the whole
+// app's, and the version.
 
+import { ScrollView } from "std-widgets.slint";
 import { K, Icons } from "theme.slint";
-import { Store } from "store.slint";
-import { KIcon, Label, DimLabel, SmallLabel, HSeparator, Badge, Avatar, LinkLabel, KeyActivation } from "controls.slint";
+import { Store, AccountSummary, QuotaLevel } from "store.slint";
+import { KIcon, Label, SmallLabel, HSeparator, Badge, Avatar, LinkLabel, KeyActivation } from "controls.slint";
 
-// One page in the sidebar, as a Fluent navigation item: a fill while its page is shown, and
-// the accent's mark at its start.
+// An entry of the sidebar, as a Fluent navigation item: a fill while it is chosen, and the
+// accent's mark at its start.
 component SidebarEntry inherits Rectangle {
-    in property <string> name;
     in property <string> text;
     in property <string> icon;
-    in property <int> badge;
-    in property <string> page;
+    in property <bool> selected;
     callback clicked();
     height: 36px;
     border-radius: 4px;
-    background: page == name ? K.selected : area.has-hover ? K.hover : transparent;
+    background: root.selected ? K.selected : area.has-hover ? K.hover : transparent;
     accessible-role: tab;
     accessible-label: root.text;
     accessible-item-selectable: true;
-    accessible-item-selected: root.page == root.name;
+    accessible-item-selected: root.selected;
     accessible-action-default => {
         root.clicked();
     }
@@ -31,7 +31,7 @@ component SidebarEntry inherits Rectangle {
         height: 16px;
         border-radius: 1.5px;
         background: K.highlight;
-        visible: root.page == root.name;
+        visible: root.selected;
     }
     HorizontalLayout {
         padding-left: K.large;
@@ -49,10 +49,123 @@ component SidebarEntry inherits Rectangle {
             text: root.text;
             overflow: elide;
         }
+    }
+    KeyActivation {
+        activated => {
+            root.clicked();
+        }
+    }
+    area := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// An account in the sidebar: its avatar; its name and the count of what needs the user; the
+// state of its sync; and how full its OneDrive is, as a bar with the space used and the space
+// left under it, in the caution colour from 90 % and in the critical colour when full. While the
+// space is not known the bar and its line stay empty, so that every account takes the same
+// height. A click shows the account.
+component AccountRow inherits Rectangle {
+    in property <AccountSummary> account;
+    in property <bool> selected;
+    callback clicked();
+    property <color> level-color: root.account.quota-level == QuotaLevel.full ? K.negative
+        : root.account.quota-level == QuotaLevel.nearly-full ? K.neutral : K.highlight;
+    property <bool> known: root.account.quota-level != QuotaLevel.unknown;
+    border-radius: 4px;
+    background: root.selected ? K.selected : area.has-hover ? K.hover : transparent;
+    accessible-role: tab;
+    accessible-label: root.account.label;
+    accessible-description: root.account.headline;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.selected;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: 16px;
+        border-radius: 1.5px;
+        background: K.highlight;
+        visible: root.selected;
+    }
+    HorizontalLayout {
+        padding: K.large;
+        spacing: K.large + 2px;
         VerticalLayout {
-            alignment: center;
-            Badge {
-                count: root.badge;
+            alignment: start;
+            Avatar {
+                initial: root.account.initial;
+                tint: root.account.color;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: K.small;
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.account.label;
+                    color: K.text;
+                    font-size: K.font;
+                    font-weight: 600;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                if root.account.issues > 0: VerticalLayout {
+                    alignment: center;
+                    Badge {
+                        count: root.account.issues;
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: K.small;
+                VerticalLayout {
+                    alignment: center;
+                    KIcon {
+                        name: root.account.icon;
+                        size: 16px;
+                    }
+                }
+                SmallLabel {
+                    horizontal-stretch: 1;
+                    text: root.account.headline;
+                    overflow: elide;
+                }
+            }
+            Rectangle {
+                height: K.large;
+            }
+            Rectangle {
+                height: 4px;
+                border-radius: 2px;
+                background: root.known ? K.track : transparent;
+                Rectangle {
+                    x: 0;
+                    width: max(parent.height, parent.width * root.account.quota-part);
+                    border-radius: parent.border-radius;
+                    background: root.level-color;
+                    visible: root.known;
+                }
+            }
+            HorizontalLayout {
+                padding-top: 3px;
+                spacing: K.small;
+                SmallLabel {
+                    horizontal-stretch: 1;
+                    text: root.account.quota-used != "" ? root.account.quota-used + " used" : "";
+                    overflow: elide;
+                }
+                SmallLabel {
+                    text: root.account.quota-left != "" ? root.account.quota-left + " left" : "";
+                    color: root.account.quota-level == QuotaLevel.normal ? K.dim-text : root.level-color;
+                    horizontal-alignment: right;
+                }
             }
         }
     }
@@ -68,15 +181,10 @@ component SidebarEntry inherits Rectangle {
     }
 }
 
-// A line of the switcher's menu, as KDE's menu has it: for an account, a radio button that says
-// whether it is the one shown, the state of its sync, its name and its email; for Add Another
-// OneDrive, its icon under the radio buttons' column.
-component AccountMenuRow inherits Rectangle {
-    in property <bool> radio;
-    in property <bool> checked;
+// A line of Add Account's menu, as KDE's menu has it: its icon and its name.
+component MenuRow inherits Rectangle {
     in property <string> icon;
     in property <string> label;
-    in property <string> email;
     // Under the pointer, or reached with the arrow keys.
     in property <bool> highlighted;
     callback activated();
@@ -84,12 +192,8 @@ component AccountMenuRow inherits Rectangle {
     height: 32px;
     border-radius: 4px;
     background: root.highlighted ? K.hover : transparent;
-    // The entries that add a OneDrive, which are no radio buttons, say so where they are made.
-    accessible-role: radio-button;
-    accessible-checkable: root.radio;
-    accessible-checked: root.checked;
+    accessible-role: button;
     accessible-label: root.label;
-    accessible-description: root.email;
     accessible-action-default => {
         root.activated();
     }
@@ -97,25 +201,6 @@ component AccountMenuRow inherits Rectangle {
         padding-left: 11px;
         padding-right: 11px;
         spacing: 8px;
-        // Fluent's radio button, at the menu's size: a ring, filled with the accent and a dot
-        // when checked.
-        VerticalLayout {
-            alignment: center;
-            Rectangle {
-                width: 16px;
-                height: 16px;
-                border-radius: self.width / 2;
-                border-width: root.radio && !root.checked ? 1px : 0px;
-                border-color: K.dim-text;
-                background: root.radio && root.checked ? K.highlight : transparent;
-                Rectangle {
-                    width: 6px;
-                    height: 6px;
-                    border-radius: self.width / 2;
-                    background: root.radio && root.checked ? K.highlighted-text : transparent;
-                }
-            }
-        }
         VerticalLayout {
             alignment: center;
             KIcon {
@@ -126,12 +211,6 @@ component AccountMenuRow inherits Rectangle {
             horizontal-stretch: 1;
             text: root.label;
             overflow: elide;
-        }
-        if root.email != "": DimLabel {
-            max-width: 14 * K.grid;
-            text: root.email;
-            overflow: elide;
-            vertical-alignment: center;
         }
     }
     TouchArea {
@@ -146,77 +225,32 @@ component AccountMenuRow inherits Rectangle {
     }
 }
 
-// The OneDrive the pages show, and a menu to switch to another or add one more. A warning sign
-// on it means another account needs attention.
-component AccountSwitcher inherits Rectangle {
+// Add Account. With no account yet it shows the page that adds one; with accounts, a menu of the
+// two ways to add one more: with KOneDrive's app registration, or with the user's own.
+component AddAccountEntry inherits Rectangle {
+    in property <bool> selected;
+    callback show-sign-in();
     callback add-requested();
     callback add-own-application-requested();
-    // An item of the menu is the account at its place in the list: the menu closes when an
-    // account comes or goes.
+    // An account coming or going closes the menu.
     property <int> count: Store.accounts.length;
     changed count => {
         menu.close();
     }
-    height: 52px;
-    background: area.has-hover ? K.hover : transparent;
-    accessible-role: button;
-    accessible-label: Store.window.switcher-label;
-    accessible-description: Store.window.others-need-attention ? "Another account needs your attention" : "";
-    accessible-action-default => {
-        menu.show();
-    }
-    HorizontalLayout {
-        padding: K.large;
-        spacing: K.large;
-        if Store.window.has-current: Avatar {
-            initial: Store.window.switcher-initial;
-            tint: Store.window.switcher-color;
-        }
-        // With no account, a person rather than the initials of nothing.
-        if !Store.window.has-current: VerticalLayout {
-            alignment: center;
-            KIcon {
-                name: "person";
-                size: K.icon-medium;
-            }
-        }
-        VerticalLayout {
-            horizontal-stretch: 1;
-            alignment: center;
-            Text {
-                text: Store.window.switcher-label;
-                color: K.text;
-                font-size: K.font;
-                font-weight: 700;
-                overflow: elide;
-            }
-            if Store.window.switcher-email != "": SmallLabel {
-                text: Store.window.switcher-email;
-                overflow: elide;
-            }
-        }
-        if Store.window.others-need-attention: VerticalLayout {
-            alignment: center;
-            KIcon {
-                name: "warning";
-            }
-        }
-        VerticalLayout {
-            alignment: center;
-            KIcon {
-                name: "chevron_down";
-            }
-        }
-    }
-    KeyActivation {
-        radius: 0px;
-        activated => {
-            menu.show();
-        }
-    }
-    area := TouchArea {
+    height: entry.height;
+    entry := SidebarEntry {
+        width: parent.width;
+        text: "Add Account";
+        icon: "person_add";
+        selected: root.selected;
+        accessible-role: button;
+        accessible-item-selectable: false;
         clicked => {
-            menu.show();
+            if Store.accounts.length == 0 {
+                root.show-sign-in();
+            } else {
+                menu.show();
+            }
         }
     }
     menu := PopupWindow {
@@ -235,30 +269,21 @@ component AccountSwitcher inherits Rectangle {
             // The keys while the menu is open: the arrows go through its lines, Return and Space
             // choose, Escape closes; Tab stays in it.
             keys := FocusScope {
-                // The line reached: an account at its place in the list, or Add Another
-                // OneDrive or Add OneDrive with Own Application after them; none at first.
+                // The line reached: 0 or 1; none at first.
                 property <int> highlighted: -1;
-                property <int> lines: Store.accounts.length + 2;
                 init => {
                     self.focus();
                 }
                 key-pressed(event) => {
-                    if event.text == Key.DownArrow {
-                        self.highlighted = Math.mod(self.highlighted + 1, self.lines);
-                        return accept;
-                    }
-                    if event.text == Key.UpArrow {
-                        self.highlighted = self.highlighted <= 0 ? self.lines - 1 : self.highlighted - 1;
+                    if event.text == Key.DownArrow || event.text == Key.UpArrow {
+                        self.highlighted = self.highlighted == 0 ? 1 : 0;
                         return accept;
                     }
                     if event.text == Key.Return || event.text == " " {
-                        if self.highlighted >= 0 && self.highlighted < Store.accounts.length {
-                            menu.close();
-                            Store.select-account(self.highlighted);
-                        } else if self.highlighted == Store.accounts.length {
+                        if self.highlighted == 0 {
                             menu.close();
                             root.add-requested();
-                        } else if self.highlighted == Store.accounts.length + 1 {
+                        } else if self.highlighted == 1 {
                             menu.close();
                             root.add-own-application-requested();
                         }
@@ -275,48 +300,24 @@ component AccountSwitcher inherits Rectangle {
                 }
                 VerticalLayout {
                     padding: 4px;
-                    for account[index] in Store.accounts: AccountMenuRow {
-                        radio: true;
-                        checked: index == Store.window.current;
-                        icon: account.icon;
-                        label: account.label;
-                        email: account.email;
-                        highlighted: index == keys.highlighted;
-                        hovered => {
-                            keys.highlighted = index;
-                        }
-                        activated => {
-                            menu.close();
-                            Store.select-account(index);
-                        }
-                    }
-                    if Store.accounts.length > 0: Rectangle {
-                        height: 9px;
-                        Rectangle {
-                            height: 1px;
-                            background: K.separator;
-                        }
-                    }
-                    AccountMenuRow {
-                        accessible-role: button;
+                    MenuRow {
                         icon: "person_add";
-                        label: "Add Another OneDrive…";
-                        highlighted: keys.highlighted == Store.accounts.length;
+                        label: "Add Account…";
+                        highlighted: keys.highlighted == 0;
                         hovered => {
-                            keys.highlighted = Store.accounts.length;
+                            keys.highlighted = 0;
                         }
                         activated => {
                             menu.close();
                             root.add-requested();
                         }
                     }
-                    AccountMenuRow {
-                        accessible-role: button;
+                    MenuRow {
                         icon: "person_add";
-                        label: "Add OneDrive with Own Application…";
-                        highlighted: keys.highlighted == Store.accounts.length + 1;
+                        label: "Add Account with Own Application…";
+                        highlighted: keys.highlighted == 1;
                         hovered => {
-                            keys.highlighted = Store.accounts.length + 1;
+                            keys.highlighted = 1;
                         }
                         activated => {
                             menu.close();
@@ -340,99 +341,73 @@ component FootLine inherits TextInput {
 export component Sidebar inherits Rectangle {
     in property <string> page;
     callback show-page(string);
+    callback select-account(int);
     callback add-requested();
     callback add-own-application-requested();
+    property <bool> account-page: root.page == "status" || root.page == "issues" || root.page == "accountSettings";
     background: K.window;
     VerticalLayout {
-        if Store.accounts.length > 0: AccountSwitcher {
-            add-requested => {
-                root.add-requested();
-            }
-            add-own-application-requested => {
-                root.add-own-application-requested();
-            }
-        }
-        VerticalLayout {
-            padding-left: K.small;
-            padding-right: K.small;
-            padding-top: K.small;
-            spacing: 2px;
-            // With no account: adding one.
-            if Store.window.show-add-entry: SidebarEntry {
-                name: "signIn";
-                page: root.page;
-                text: "Add OneDrive";
-                icon: "person_add";
-                clicked => {
-                    root.show-page(self.name);
-                }
-            }
-            // The pages of the OneDrive chosen above.
-            if Store.window.show-status: SidebarEntry {
-                name: "status";
-                page: root.page;
-                text: "Status";
-                icon: Store.window.status-icon;
-                clicked => {
-                    root.show-page(self.name);
-                }
-            }
-            if Store.window.show-issues: SidebarEntry {
-                name: "issues";
-                page: root.page;
-                text: "Issues";
-                icon: "warning";
-                badge: Store.window.issues-badge;
-                clicked => {
-                    root.show-page(self.name);
-                }
-            }
-            if Store.window.show-onedrive-settings: SidebarEntry {
-                name: "oneDriveSettings";
-                page: root.page;
-                text: "OneDrive Settings";
-                icon: "cloud";
-                clicked => {
-                    root.show-page(self.name);
-                }
-            }
-            VerticalLayout {
-                padding-top: K.small;
-                padding-bottom: K.small;
-                HSeparator { }
-            }
-            // The whole app's.
-            SidebarEntry {
-                name: "settings";
-                page: root.page;
-                text: "Settings";
-                icon: "settings";
-                clicked => {
-                    root.show-page(self.name);
-                }
-            }
-        }
-        Rectangle {
+        // The accounts and Add Account, scrolled when the window is too short for them.
+        ScrollView {
             vertical-stretch: 1;
+            VerticalLayout {
+                alignment: start;
+                padding: K.small;
+                spacing: 2px;
+                for account[index] in Store.accounts: AccountRow {
+                    account: account;
+                    selected: root.account-page && index == Store.window.current;
+                    clicked => {
+                        root.select-account(index);
+                    }
+                }
+                // Adding needs the service.
+                if Store.window.has-service: AddAccountEntry {
+                    selected: root.page == "signIn";
+                    show-sign-in => {
+                        root.show-page("signIn");
+                    }
+                    add-requested => {
+                        root.add-requested();
+                    }
+                    add-own-application-requested => {
+                        root.add-own-application-requested();
+                    }
+                }
+            }
         }
         HSeparator { }
-        // This build's version, on every page; KOneDrive's releases on GitHub, which say when a
-        // newer one is out; and a service that runs another build.
+        // The foot: Settings, the whole app's; this build's version, on every page;
+        // KOneDrive's releases on GitHub, which say when a newer one is out; and a service that
+        // runs another build.
         VerticalLayout {
             padding: K.small;
             spacing: 2px;
-            FootLine {
-                text: Store.window.version-line;
-            }
-            LinkLabel {
-                text: Store.window.release-text;
+            SidebarEntry {
+                text: "Settings";
+                icon: "settings";
+                selected: root.page == "settings";
                 clicked => {
-                    Store.open-url(Store.window.release-url);
+                    root.show-page("settings");
                 }
             }
-            if Store.window.service-version-line != "": FootLine {
-                text: Store.window.service-version-line;
-                color: K.neutral;
+            VerticalLayout {
+                padding-left: K.small;
+                padding-top: K.small;
+                spacing: 2px;
+                FootLine {
+                    text: Store.window.version-line;
+                }
+                LinkLabel {
+                    text: Store.window.newer-release == "" ? "KOneDrive on GitHub" : "New version available: " + Store.window.newer-release;
+                    clicked => {
+                        Store.open-url(Store.window.release-url);
+                    }
+                }
+                if Store.window.service-version-line != "": FootLine {
+                    text: Store.window.service-version-line;
+                    color: K.neutral;
+                }
             }
         }
     }

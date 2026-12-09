@@ -45,7 +45,7 @@ export component VSeparator inherits Rectangle {
     background: K.separator;
 }
 
-// A rounded count of what needs the user, as on the Issues entry of the sidebar.
+// A rounded count of what needs the user, as on an account in the sidebar and on its Issues tab.
 export component Badge inherits Rectangle {
     in property <int> count;
     visible: count > 0;
@@ -61,18 +61,19 @@ export component Badge inherits Rectangle {
     }
 }
 
-// A person picture: the name's first letter on a colour of its own.
+// A person picture: the name's initials on a colour of its own.
 export component Avatar inherits Rectangle {
     in property <string> initial;
     in property <color> tint;
-    width: K.icon-medium;
-    height: K.icon-medium;
+    in property <length> size: K.icon-medium;
+    width: root.size;
+    height: root.size;
     border-radius: self.width / 2;
     background: tint;
     Text {
         text: initial;
         color: #ffffff;
-        font-size: 15px;
+        font-size: root.size * 15 / 32;
         font-weight: 600;
     }
 }

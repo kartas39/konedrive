@@ -173,6 +173,14 @@ connection with no limit.
 **The state is the daemon's.** The words and icon of an account come from `Folder.Overall` alone.
 The window says only one thing by itself: that the service is not running.
 
+**What the window holds and what its pages choose.** The Store (`ui/store.slint`) holds what there
+is: every account as it is now (`AccountSummary`), the details of the one shown, and the app's own
+state. The `.slint` pages choose where each thing goes and the words around it, so a change of
+layout changes no Rust. Rust prepares only what Slint cannot: sizes, times, plurals and sentences.
+The sidebar shows every account's state, its count of issues and how full its OneDrive is:
+`account_summary::quota_level` calls it nearly full from 90 % of `Account.QuotaTotal`, and full at
+the total or while `UploadQueue.QuotaFull`.
+
 **Adding an account** asks for the mode, then calls `Accounts.SignIn` and waits for its
 `SignInFinished`. The folder comes from the desktop's FileChooser portal. Without one, or with no
 answer in 5 s, the window takes a typed path. Before `Folder.Register`, `folder_choice::check` (a

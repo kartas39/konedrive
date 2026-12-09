@@ -79,7 +79,7 @@ fn a_refused_disconnect_is_said_on_its_account() {
     assert!(account_settings(&list, list.record(PATH), "/").removing);
     assert!(!account_settings(&list, list.record(PATH), "/").remove_enabled);
     list.apply_daemon(DaemonEvent::Removed { path, answer: Err("busy".into()) });
-    assert_eq!(account_settings(&list, list.record(PATH), "/").remove_error, "This OneDrive was not disconnected: busy");
+    assert_eq!(account_settings(&list, list.record(PATH), "/").remove_error, "This account was not disconnected: busy");
 }
 
 #[test]

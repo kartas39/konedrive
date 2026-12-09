@@ -14,7 +14,7 @@ component StorageBar inherits VerticalLayout {
     if Store.status.has-total: Rectangle {
         height: 0.6 * K.grid;
         border-radius: self.height / 2;
-        background: K.dark ? #fcfcfc1f : #2326291f;
+        background: K.track;
         Rectangle {
             x: 0;
             width: parent.width * max(Store.status.used-part, Store.status.local-part);

@@ -53,13 +53,13 @@ pub enum Message {
 pub enum Action {
     ShowPage(String),
     SelectAccount(usize),
-    /// Add Another OneDrive, and Sign In on the page that adds one: the dialog that asks how the
-    /// OneDrive syncs; while an adding waits for its browser, its page instead.
-    AddOneDrive,
-    /// Add OneDrive with Own Application, and Sign In with Own Application: the dialog that asks
+    /// Add Account…, and Sign In on the page that adds one: the dialog that asks how the
+    /// account syncs; while an adding waits for its browser, its page instead.
+    AddAccount,
+    /// Add Account with Own Application, and Sign In with Own Application: the dialog that asks
     /// for the app registration; while an adding waits for its browser, its page instead.
     AddWithOwnApplication,
-    /// Sign In… of the dialog that asks how a OneDrive being added syncs, with the mode chosen.
+    /// Sign In… of the dialog that asks how an account being added syncs, with the mode chosen.
     AddInMode(String),
     OpenUrl(String),
     OpenDialog(String),
@@ -67,7 +67,7 @@ pub enum Action {
     AcceptDialog,
     Rename(String),
     /// The dialog of an app registration accepted: Next of an adding, which asks how the
-    /// OneDrive syncs, or Sign In… of a change.
+    /// account syncs, or Sign In… of a change.
     RegistrationAccepted(AppRegistration),
 
     SyncNow,
@@ -149,7 +149,7 @@ pub enum Command {
 }
 
 /// The dialog open over the page, and the account it was opened for; for the dialog that asks
-/// how a OneDrive being added syncs, the app registration it is added with.
+/// how an account being added syncs, the app registration it is added with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dialog {
     pub kind: String,
@@ -604,7 +604,7 @@ impl App {
                     self.list_effects(effects, &mut commands);
                 }
             }
-            Action::AddOneDrive => self.choose_mode(AppRegistration::default()),
+            Action::AddAccount => self.choose_mode(AppRegistration::default()),
             Action::AddWithOwnApplication => {
                 if self.list.adding.is_some() {
                     self.show_page(SIGN_IN);
@@ -616,7 +616,7 @@ impl App {
                 if mode == READ_ONLY || mode == READ_WRITE {
                     match self.dialog.take() {
                         Some(Dialog { kind, registration: Some(registration), .. }) if kind == MODE_CHOICE => {
-                            self.add_onedrive(&registration, &mode, &mut commands);
+                            self.add_account(&registration, &mode, &mut commands);
                         }
                         other => self.dialog = other,
                     }
@@ -770,7 +770,7 @@ impl App {
         commands
     }
 
-    /// The dialog that asks how a OneDrive added with `registration` syncs, before its sign-in.
+    /// The dialog that asks how an account added with `registration` syncs, before its sign-in.
     /// While another adding waits, its page.
     fn choose_mode(&mut self, registration: AppRegistration) {
         if self.list.adding.is_some() {
@@ -780,9 +780,9 @@ impl App {
         }
     }
 
-    /// Adding a OneDrive with `registration` in `mode`: Microsoft's sign-in in the browser at
+    /// Adding an account with `registration` in `mode`: Microsoft's sign-in in the browser at
     /// once, and the page that waits for it. While another adding waits, its page.
-    fn add_onedrive(&mut self, registration: &AppRegistration, mode: &str, commands: &mut Vec<Command>) {
+    fn add_account(&mut self, registration: &AppRegistration, mode: &str, commands: &mut Vec<Command>) {
         if self.list.adding.is_none() {
             self.list.clear_add_error();
             let effects = self.list.add_account(registration, mode);

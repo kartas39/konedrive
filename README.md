@@ -7,9 +7,9 @@ takes no space until you open it: then it downloads by itself. You can keep any 
 this computer, or free up its space again. It works on KDE Plasma, GNOME and other desktops, and
 Dolphin shows the state of every file.
 
-| Status | Issues | OneDrive Settings |
+| Status | Issues | Account Settings |
 | --- | --- | --- |
-| ![Status page](docs/screenshots/status.png) | ![Issues page](docs/screenshots/issues.png) | ![OneDrive Settings page](docs/screenshots/onedrive-settings.png) |
+| ![Status page](docs/screenshots/status.png) | ![Issues page](docs/screenshots/issues.png) | ![Account Settings page](docs/screenshots/account-settings.png) |
 
 ## Features
 
