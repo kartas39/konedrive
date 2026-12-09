@@ -304,9 +304,9 @@ A client ID is a GUID. A tenant is letters, digits, `.` and `-`: a tenant ID, a 
 `organizations` or `consumers`. Two empty strings, or `DEFAULT_CLIENT_ID` at `common`, mean
 konedrive's own.
 
-**A change** (`Account.SetAppRegistration`) answers the URL of a sign-in with the new registration.
-Nothing changes until that sign-in reaches the account's own drive: another drive is another
-OneDrive, and is refused. Then, under the token manager's refresh lock:
+**A change** (`Account.SetAppRegistration`) answers the URL of a sign-in with the new registration;
+`SetAppRegistrationWithDeviceCode` answers a device code instead (§8.4). Nothing changes until that
+sign-in reaches the account's own drive: another drive is another OneDrive, and is refused. Then, under the token manager's refresh lock:
 
 1. `client_id`, `tenant` and `login_hint` are written to `config.toml`;
 2. the new refresh token is stored; if the Secret Service refuses it, `config.toml` is written
@@ -322,7 +322,8 @@ keys; **Change…** gives them back.
 
 An account is added only by signing in. `Accounts.SignIn(client_id, tenant, mode)` starts a sign-in
 for a new account, with that registration (§8.1) and the mode the user chose (§10). It answers a
-number and the URL to open. The window asks the mode first; `konedrivectl account add` needs
+number and the URL to open; `Accounts.SignInWithDeviceCode`, with the same arguments, answers a
+number and a device code (§8.4). The window asks the mode first; `konedrivectl account add` needs
 `--mode`. `SignIn` is refused `InvalidArgs` for what is no app registration or mode, and `Failed`
 when `config.toml` cannot be read or the listener cannot be bound.
 
@@ -334,7 +335,7 @@ the running one.
 
 `Accounts.SignInFinished(sign_in, outcome, message, account)` ends every sign-in: `signed-in` with
 the new account, `cancelled`, `already-added` with the account that has the drive (§6.2), or
-`failed` with why. `Accounts.CancelSignIn` is never refused and waits for nothing.
+`failed` with why, an expired device code's included. `Accounts.CancelSignIn` is never refused and waits for nothing.
 
 **The account is made** under the manager's `changing` lock:
 
@@ -368,6 +369,29 @@ Remove is never refused for unsent changes: the caller warns first, with
 If step 2 or 3 fails, the account stays an account, removable again. What the earlier steps did
 stays done: the folder stays forgotten, and after step 2 the account is signed out. The refusal
 says what was done.
+
+### 8.4 A sign-in with a device code
+
+A sign-in with a device code (RFC 8628) is for a computer with no browser at hand, such as over
+SSH. The person signs in on any device, at the address Microsoft gives, with the code it gives. The
+methods ending in `WithDeviceCode` start one wherever a sign-in in the browser starts: adding an
+account (`Accounts.SignInWithDeviceCode`), signing in again (`Account.BeginSignInWithDeviceCode`),
+the switch to read-write (`Account.SetModeWithDeviceCode`) and a change of app registration
+(`Account.SetAppRegistrationWithDeviceCode`). Each answers the code, the address and how many
+seconds the code works; where no sign-in is needed, empty strings and 0.
+
+The daemon asks `<authority>/devicecode` for the code with the scopes the sign-in in the browser
+would ask, then polls `<authority>/token` at the interval Microsoft gives
+(`konedrive_graph::device_code`): slower when asked to slow down, and up to a minute apart while
+Microsoft cannot be reached. The tokens it ends with go where the browser's go: the drive checks
+(§6.2), then the account made (§8.2), the mode (§10) or the registration (§8.1). A code that
+expires, a sign-in the person declined, or any other refusal ends the sign-in with `LastError`, or
+`SignInFinished`'s `failed`, saying why; `CancelSignIn` ends it as it ends the browser's. When
+Microsoft gives no code, the method is refused with `Failed` and why: an app registration of one's
+own needs "Allow public client flows" (AADSTS70002).
+
+A device code cannot be pinned to the account: Microsoft takes no email to fill in. The drive
+checks after the sign-in refuse another Microsoft account, as they do for the browser's.
 
 ## 9. From a version-1 configuration
 
@@ -410,7 +434,8 @@ The account's side (`account/mode.rs`):
   sign-in that adds an account, by the mode chosen. A read-only request answered with a token that
   can write is used to read only (F66).
 - **To read-write**, `Account.SetMode` answers the URL of a sign-in pinned to the account: the
-  password asked again, the email filled in. Only a grant of `Files.ReadWrite` for the account's own
+  password asked again, the email filled in. `SetModeWithDeviceCode` answers a device code
+  instead, which cannot be pinned; the drive checks refuse another account (§8.4). Only a grant of `Files.ReadWrite` for the account's own
   drive stores the token and writes `mode = "read-write"`. Anything else changes only `LastError`.
 - **To read-only** needs no sign-in: the next refresh asks for `Files.Read`. With changes unsent,
   the switch waits for them unless forced ([writes.md](writes.md) §2.3).

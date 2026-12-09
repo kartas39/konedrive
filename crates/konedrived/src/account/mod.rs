@@ -45,6 +45,7 @@ pub mod quota;
 pub mod secret;
 mod sign_in;
 pub(crate) use account_trouble::Refused;
+pub use attempt::UserCode;
 pub(crate) use sign_in::{claim_new, new_account_access, signed_in_sentence, NewAccountAccess};
 pub mod state;
 #[cfg(any(test, feature = "testing"))]
@@ -60,7 +61,7 @@ use tokio::sync::{oneshot, Mutex};
 use crate::account::cache::AccountInfo;
 use crate::account::quota::Quota;
 use crate::account::account_trouble::{AccountTrouble, AppRegistrationFailure, ReadWriteFailure, SignInFailure};
-use crate::account::attempt::{Attempt, SignedIn};
+use crate::account::attempt::{Attempt, BrowserAttempt, DeviceCodeAttempt, SignedIn};
 use crate::config::{
     AccountConfig, AccountId, AccountPaths, AppRegistration, Config, ConfigError, ConfigStore, DriveId, Mode, Origin, WriteStanding,
 };
@@ -295,10 +296,10 @@ pub struct AccountService {
     me: Weak<AccountService>,
 }
 
-/// An account's own attempt ([`attempt`]): what interrupts its wait for the browser, and
+/// An account's own attempt ([`attempt`]): what interrupts its wait for the tokens, and
 /// the generation it was started with.
 struct SignInAttempt {
-    browser: Attempt,
+    attempt: Attempt,
     cancel: oneshot::Receiver<()>,
     generation: u64,
 }

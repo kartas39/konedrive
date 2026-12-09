@@ -43,6 +43,32 @@
       <arg name="sign_in" type="u" direction="out"/>
       <arg name="url" type="s" direction="out"/>
     </method>
+    <!-- SignIn with a device code (OAuth 2.0 device authorization grant),
+         for a computer reached over SSH or with no browser: the person
+         enters user_code at verification_uri on any device and signs in
+         there; nothing listens on this computer. Answers the sign-in's number,
+         the code, the address and how many seconds the code works for
+         (Microsoft's expires_in, 900 today). The daemon polls Microsoft until
+         the person has signed in, and the refresh token never leaves it. It
+         is SignIn in everything else: the arguments, the scope of the mode,
+         the account made only once it has succeeded, its number among
+         SignIn's, one at a time with SignIn's (either ends the other as
+         "cancelled"), CancelSignIn, and SignInFinished, whose "failed" says
+         why: the code expired, the sign-in was declined, or Microsoft's
+         error. It cannot be pinned to an account: the person chooses on
+         Microsoft's page which account signs in. Refused as SignIn is, with
+         Failed instead of a listener that cannot be bound when Microsoft
+         gives no code; its message says why (a registration without "Allow
+         public client flows": AADSTS70002). -->
+    <method name="SignInWithDeviceCode">
+      <arg name="client_id" type="s" direction="in"/>
+      <arg name="tenant" type="s" direction="in"/>
+      <arg name="mode" type="s" direction="in"/>
+      <arg name="sign_in" type="u" direction="out"/>
+      <arg name="user_code" type="s" direction="out"/>
+      <arg name="verification_uri" type="s" direction="out"/>
+      <arg name="expires_in" type="u" direction="out"/>
+    </method>
     <!-- Cancels the sign-in with that number, and says whether it did. Never
          refused. cancelled is true when this call ended the sign-in:
          SignInFinished "cancelled" follows. It is false, and nothing changes,
@@ -53,19 +79,19 @@
       <arg name="sign_in" type="u" direction="in"/>
       <arg name="cancelled" type="b" direction="out"/>
     </method>
-    <!-- Sent exactly once for every sign-in SignIn answered, unless the
-         daemon stopped first. outcome:
+    <!-- Sent exactly once for every sign-in SignIn or SignInWithDeviceCode
+         answered, unless the daemon stopped first. outcome:
          "signed-in": the account was made and is in List; message is its
            label: its email; "<email> 2", "<email> 3", ... when another
            account has that label; "Personal", "Personal 2", ... when there
            is no email or it cannot be a label; account is its path. List
            changes before this is sent;
-         "cancelled": CancelSignIn or a newer SignIn; message is empty and
-           account is "/";
+         "cancelled": CancelSignIn or a newer SignIn or SignInWithDeviceCode;
+           message is empty and account is "/";
          "already-added": the drive is another account's; message is that
            account's label and account its path;
-         "failed": anything else, the timeout included; message says why and
-           account is "/".
+         "failed": anything else, the timeout and an expired device code
+           included; message says why and account is "/".
          Only "signed-in" made an account. -->
     <signal name="SignInFinished">
       <arg name="sign_in" type="u"/>

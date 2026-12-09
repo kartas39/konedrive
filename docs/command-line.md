@@ -26,6 +26,7 @@ konedrivectl account remove Family [--yes]      # says what it deleted and what 
 konedrivectl status                             # the sign-in state
 konedrivectl logout                             # sign out and delete the stored token
 konedrivectl login                              # sign in again
+konedrivectl login --device-code                # sign in with a code, on any device
 ```
 
 - `account add` needs `--mode`: `read-only`, or `read-write` for two-way sync. The sign-in asks
@@ -33,8 +34,11 @@ konedrivectl login                              # sign in again
 - `account remove` forgets the folder, signs the account out, and deletes its token and its data
   on this computer. The folder keeps the downloaded files and your own. If changes were not
   uploaded, it says how many and asks first. `--yes` skips the question.
-- Over SSH or without a desktop, set `KONEDRIVE_NO_BROWSER=1`. `account add` and `login` then
-  print the sign-in address, to open on another device.
+- Over SSH or without a browser here, add `--device-code` to `account add`, `login`,
+  `account mode read-write` or `account app-registration`. The command prints a code and an
+  address: open the address on any device, such as a phone, enter the code and sign in. The command
+  waits until you have. `KONEDRIVE_NO_BROWSER=1` keeps the sign-in page from opening in the browser
+  here: the address is printed only.
 
 **Your own app registration** ([user-guide.md](user-guide.md#your-own-app-registration)):
 

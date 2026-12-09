@@ -7,7 +7,8 @@
 use crate::account::secret::SecretError;
 use crate::config::{AccountId, ConfigError};
 
-/// Why a sign-in in the browser gave no tokens, or why the tokens it gave are no sign-in.
+/// Why a sign-in in the browser or with a device code gave no tokens, or why the tokens it
+/// gave are no sign-in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignInFailure {
     /// The user cancelled the wait: nothing is said.
@@ -28,6 +29,12 @@ pub enum SignInFailure {
     NoRefreshToken,
     /// Graph did not say which drive the token is for: why.
     Unidentified { detail: String },
+    /// Microsoft gave no device code: why.
+    DeviceCodeNotIssued { detail: String },
+    /// The person declined the sign-in with the device code.
+    DeviceCodeDeclined,
+    /// The device code expired before the sign-in was finished.
+    DeviceCodeExpired,
 }
 
 /// Why a sign-in whose tokens came is refused for the account it was for, or for a new
