@@ -108,10 +108,14 @@ The user guide and the README show that fingerprint.
   gpg --armor --export-secret-keys | gh secret set PACKAGE_SIGNING_KEY --env package-signing
   ```
 
-  The next release is signed with it. A release whose deploy failed before the key change is
-  rerun whole, not `deploy` alone: only a whole run signs the site with the new key.
+  The next release is signed with it, and its deploy puts a site signed with it on Pages. A
+  release whose deploy failed before the key change is not rerun: its site is signed with the old
+  key, and a whole rerun cannot deploy again, as its run holds a Pages artifact already.
 
-  dnf and zypper then ask each user to trust the new key, which they take from the site. On
+  dnf and zypper then ask each user to trust the new key, which they take from the site, and keep
+  the old one too: each user removes it, on Fedora with `sudo rpmkeys --delete` and the old
+  fingerprint (lowercase, no spaces), on openSUSE with `sudo rpmkeys --delete` and its last 8
+  digits (lowercase). The earlier releases' RPMs, signed with it, then no longer install. On
   Debian and Ubuntu each user redoes the user guide's key steps
   ([user-guide.md](user-guide.md#install)): download the key, check its fingerprint, install it.
   The source file stays as it is.
