@@ -124,8 +124,8 @@ package is its daemon, which runs as your user and serves the folder as a
 FUSE mount; the konedrivectl command line; and the window, with its tray icon
 and notifications, where OneDrive accounts are added and each one's folder,
 space, transfers and history are shown. The Dolphin plugins for KDE Plasma
-are konedrive-kde. An account is read-only until you switch it to upload the
-changes made on this computer.
+are konedrive-kde. Each OneDrive is added read-only or for two-way sync, as
+you choose, and can be switched later.
 
 %package        kde
 Summary:        KOneDrive for KDE Plasma: the Dolphin plugins
