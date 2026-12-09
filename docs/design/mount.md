@@ -241,11 +241,12 @@ A read through a handle opened not on disk is decided against the row as it is n
 An answer that starts elsewhere or ends early fails the read with `EIO`. A file read as ranges holds
 a transfer pool slot like an open, so what a program reads goes before background downloads.
 
-### 5.2 The threshold
+### 5.2 When the whole download is due
 
-Once the bytes read as ranges reach `[transfers] download_after` (1 MiB by default; 0 downloads at
-the first read), or the whole of a smaller file, the file is downloaded whole in the background.
-Reads continue as ranges, then from the download, then from the landed copy. A program that reads
+The whole download is due once the bytes read as ranges reach `[transfers] download_after` (1 MiB
+by default; 0 downloads at the first read), or the whole of a smaller file: the file is downloaded
+whole in the background. The bytes are counted for one content: a new content of the file counts
+from nothing. Reads continue as ranges, then from the download, then from the landed copy. A program that reads
 only a file's start downloads nothing more. Why: a peek costs a range, and a full read gets one
 checked download.
 
@@ -256,9 +257,9 @@ downloads at the first read, not at the open.
 
 ### 5.3 The whole download
 
-`ItemDownloader` downloads one item's given content for a `DownloadAsker`: a read past the
-threshold, an open for writing, `Files.Hydrate`, or the plan's step for a pinned file. A second ask
-for the same content joins the running download.
+`ItemDownloader` downloads one item's given content for a `DownloadAsker`: a read or an open that
+made its whole download due (§5.2), an open for writing, `Files.Hydrate`, or the plan's step for a
+pinned file. A second ask for the same content joins the running download.
 
 1. **Fetch** into a nameless file. Each fetch reads the item's metadata afresh and streams from
    where the bytes stop. A failed try's unfinished file of the same cTag is resumed.

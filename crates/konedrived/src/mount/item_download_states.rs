@@ -8,8 +8,8 @@
 //! download of its key it is, whether anything but the plan asked for it, whether the
 //! plan asks for it — and from which versions, where the plan started it —, and whether
 //! its landing has begun; of an unfinished file kept, whether the plan alone left it;
-//! whether the mount stopped; and how many bytes of each item were read as ranges since
-//! the last download a read started. Changed by the downloader, by read and by the
+//! whether the mount stopped; and how many bytes of each content of an item were read as
+//! ranges since the last download a read started. Changed by the downloader, by read and by the
 //! plan's steps towards the folder alone, through the functions here; no I/O.
 //!
 //! **Answers for:** who dedups (a download of the same
@@ -54,7 +54,7 @@
 // test: an_asking_for_another_content_of_the_item_starts_another_download
 // test: every_waiter_is_answered_when_the_download_ends_however_it_ends
 // test: a_failed_download_keeps_its_unfinished_file_for_the_next_asking_of_that_content
-// test: the_bytes_read_as_ranges_reach_the_threshold_once_and_are_forgotten_with_the_item
+// test: the_bytes_read_of_each_content_make_its_whole_download_due_once_and_are_forgotten_with_the_item
 // test: every_download_is_aborted_and_its_waiters_answered_when_the_mount_stops
 // test: a_download_only_the_plan_asked_for_is_aborted_when_the_plan_withdraws_and_an_asking_after_it_starts_another
 // test: a_download_anything_but_the_plan_asked_for_goes_on_when_the_plan_withdraws_and_lands_by_the_content_alone
@@ -67,7 +67,7 @@
 // test: a_download_onedrive_answered_with_another_content_is_remembered_until_the_next_download_of_the_key_is_answered
 // test: a_download_asked_for_after_the_stop_is_not_started
 // test: a_download_of_the_plans_is_told_when_anything_else_asks_for_it
-// test: the_count_of_bytes_read_as_ranges_starts_over_once_it_reached_the_threshold
+// test: the_count_of_bytes_read_as_ranges_starts_over_once_the_whole_download_was_due
 // test: the_whole_download_is_due_by_the_bytes_read_at_a_read_and_by_the_whole_file_at_an_open
 // test: no_more_than_the_latest_contents_onedrive_answered_with_another_are_remembered
 // test: the_failure_of_a_download_onedrive_did_not_answer_is_kept_with_what_is_remembered_of_its_key
@@ -333,7 +333,7 @@ pub(super) fn decide_landing_condition(key: &DownloadKey, planned_from: Option<&
 /// The download states of one mount.
 pub(crate) struct ItemDownloadStates {
     states: std::sync::Mutex<States>,
-    bytes_read_as_ranges: std::sync::Mutex<HashMap<LocalItemId, u64>>,
+    bytes_read_as_ranges: std::sync::Mutex<HashMap<DownloadKey, u64>>,
     /// `[transfers] download_after`.
     download_after: u64,
     /// The number of the download started last.
@@ -619,7 +619,7 @@ impl ItemDownloadStates {
         };
         if outcome.is_ok() {
             // Downloaded: what was read of it as ranges counts no more.
-            crate::panic::lock(&self.bytes_read_as_ranges).remove(&key.item);
+            crate::panic::lock(&self.bytes_read_as_ranges).remove(key);
         }
         WaitersToAnswer { waiters, outcome }
     }
@@ -732,32 +732,33 @@ impl ItemDownloadStates {
         crate::panic::lock(&self.states).by_key.iter().any(|(key, state)| key.item == item && matches!(state, State::Running { .. }))
     }
 
-    /// `reading` of `item`, a file `file_size` long that is not on disk, counted: the bytes
-    /// of a read as ranges added to what was read of it before; whether the whole download
-    /// is due now ([`is_whole_download_due`]). Asked at every open of such a file and at
-    /// every read of it as ranges.
+    /// `reading` of the content `key` of a file that is not on disk, counted: the bytes of a
+    /// read as ranges added to what was read of that content before; whether the whole
+    /// download of it is due now ([`is_whole_download_due`]), by the content's size. Asked
+    /// at every open of such a file and at every read of it as ranges. Each content has a
+    /// count of its own: bytes read of one never count for another.
     /// The count starts over once it answered yes: a download that ends without landing
     /// is not started again by the next read, but by as many bytes read again.
-    pub(super) fn count_reading(&self, item: LocalItemId, reading: FileReading, file_size: u64) -> bool {
+    pub(super) fn is_whole_download_due_after(&self, key: &DownloadKey, reading: FileReading) -> bool {
         let mut bytes_read_as_ranges = crate::panic::lock(&self.bytes_read_as_ranges);
-        let read_before = bytes_read_as_ranges.get(&item).copied().unwrap_or(0);
+        let read_before = bytes_read_as_ranges.get(key).copied().unwrap_or(0);
         let bytes_read = match reading {
-            FileReading::Open => read_before,
+            FileReading::Opened => read_before,
             FileReading::Read { bytes } => read_before + bytes,
         };
-        let is_due = is_whole_download_due(reading, bytes_read, file_size, self.download_after);
+        let is_due = is_whole_download_due(reading, bytes_read, key.content.size(), self.download_after);
         match (is_due, reading) {
-            (true, _) => drop(bytes_read_as_ranges.remove(&item)),
-            (false, FileReading::Read { .. }) => drop(bytes_read_as_ranges.insert(item, bytes_read)),
+            (true, _) => drop(bytes_read_as_ranges.remove(key)),
+            (false, FileReading::Read { .. }) => drop(bytes_read_as_ranges.insert(key.clone(), bytes_read)),
             // An open reads nothing: it leaves no count behind.
-            (false, FileReading::Open) => {}
+            (false, FileReading::Opened) => {}
         }
         is_due
     }
 
     /// Nothing is kept of `item` any more: its row is gone, or it shows another content.
     /// Called by the steps towards the folder that remove an item or take OneDrive's
-    /// content: no count of bytes read outlives its item.
+    /// content: no count of bytes read outlives its item, whatever content it is of.
     pub(crate) fn forget_item(&self, item: LocalItemId) {
         // The unfinished files of every content of it, and what was remembered of each; a
         // download of it that runs is left to its landing, which finds the row changed.
@@ -770,7 +771,7 @@ impl ItemDownloadStates {
             }
             State::Failed { .. } | State::AnotherContent { .. } => key.item != item,
         });
-        crate::panic::lock(&self.bytes_read_as_ranges).remove(&item);
+        crate::panic::lock(&self.bytes_read_as_ranges).retain(|key, _| key.item != item);
     }
 
     /// The items of the unfinished files kept that the plan alone left: by a download the
@@ -836,7 +837,7 @@ pub(super) struct RunningDownloadFile {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FileReading {
     /// The file was opened to be read.
-    Open,
+    Opened,
     /// `bytes` of it were read as ranges.
     Read { bytes: u64 },
 }
@@ -854,7 +855,7 @@ pub(super) enum FileReading {
 ///   and reads none of it downloads nothing.
 pub(super) fn is_whole_download_due(reading: FileReading, bytes_read: u64, file_size: u64, download_after: u64) -> bool {
     match reading {
-        FileReading::Open => bytes_read >= file_size,
+        FileReading::Opened => bytes_read >= file_size,
         FileReading::Read { .. } => bytes_read >= download_after.min(file_size),
     }
 }

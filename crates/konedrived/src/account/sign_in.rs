@@ -280,14 +280,13 @@ impl AccountService {
         // rotated refresh token to the wallet before this deletes it.
         self.tokens.forget().await.map_err(|e| AccountError::Failed(e.to_string()))?;
         crate::account::cache::remove(&self.cache);
-        self.state.update(|s| {
+        // Nothing is granted any more: read-only until the next sign-in, which asks for the
+        // mode config.toml keeps; said with the sign-out.
+        self.update_with_mode(|s| {
             s.state = SignInState::SignedOut;
             s.clear_error();
             s.clear_account();
         });
-        // Nothing is granted any more: read-only until the next sign-in, which asks for the
-        // mode config.toml keeps.
-        self.recompute_mode();
         Ok(())
     }
 
@@ -339,7 +338,11 @@ impl AccountService {
             info.drive_id = drive.id.clone();
         });
         let mut signed_in = false;
-        self.state.update(|s| {
+        // Says again, with the name, why a read-write account runs read-only, if it does: the
+        // drive may have just been recorded, or be another than config.toml's, and clearing the
+        // error cleared the reason. A drive that is not the recorded one turns a read-write
+        // account read-only.
+        self.update_with_mode(|s| {
             if s.state == SignInState::SignedIn {
                 signed_in = true;
                 s.display_name = display_name.clone();
@@ -353,10 +356,6 @@ impl AccountService {
         if signed_in {
             self.quota.read(&drive.quota);
         }
-        // Says again why a read-write account runs read-only, if it does: the drive may have
-        // just been recorded, or be another than config.toml's, and the line above cleared the
-        // reason. A drive that is not the recorded one turns a read-write account read-only.
-        self.recompute_mode();
         // The folder's upload queue decides by the quota just read whether OneDrive is still full.
         let uploads = crate::panic::lock(&self.uploads).as_ref().and_then(Weak::upgrade);
         if let Some(uploads) = uploads {
@@ -559,15 +558,15 @@ impl AccountService {
         }
         self.secrets.store(refresh_token).await.map_err(|e| Refused::NotStored { detail: e.to_string() })?;
         self.tokens.seed_as(tokens, asked).await;
-        self.state.update(|s| {
+        // What the sign-in granted, and the drive it reached, decide the mode (§10): a
+        // read-write account that signed in again with Files.ReadWrite, to its own drive, is
+        // read-write again, said with `signed-in`. Neither is on the bus by itself.
+        self.record_live_drive(identity.drive.as_str());
+        self.record_granted(asked, &tokens.granted(asked));
+        self.update_with_mode(|s| {
             s.state = SignInState::SignedIn;
             s.clear_error();
         });
-        // What the sign-in granted, and the drive it reached, decide the mode (§10): a
-        // read-write account that signed in again with Files.ReadWrite, to its own drive, is
-        // read-write again.
-        self.record_live_drive(identity.drive.as_str());
-        self.note_granted(asked, &tokens.granted(asked));
         Ok(())
     }
 

@@ -12,6 +12,11 @@ fn key(item: i64, ctag: &str) -> DownloadKey {
 }
 
 /// The plan's pin, as its step asks: with the versions the step was planned from.
+/// The content `ctag` of item `item`, `size` bytes long.
+fn sized(item: i64, ctag: &str, size: u64) -> DownloadKey {
+    DownloadKey { item: LocalItemId::new(item), content: ContentVersion::Hashed { size, mtime: 1_700_000_000, mtime_nsec: 0, hash: None, ctag: Some(ctag.into()) } }
+}
+
 fn plan_pin() -> DownloadAsker {
     let planned_from = ItemVersions {
         local_item_id: LocalItemId::new(5),
@@ -179,20 +184,23 @@ fn a_failed_download_keeps_its_unfinished_file_for_the_next_asking_of_that_conte
 }
 
 #[test]
-fn the_bytes_read_as_ranges_reach_the_threshold_once_and_are_forgotten_with_the_item() {
+fn the_bytes_read_of_each_content_make_its_whole_download_due_once_and_are_forgotten_with_the_item() {
     let download_states = download_states();
-    let item = LocalItemId::new(5);
-    assert!(!download_states.count_reading(item, FileReading::Read { bytes: 60 }, 1000));
-    assert!(!download_states.count_reading(LocalItemId::new(6), FileReading::Read { bytes: 60 }, 1000), "each item has a count of its own");
-    assert!(download_states.count_reading(item, FileReading::Read { bytes: 40 }, 1000), "100 bytes of it were read");
+    let (item, file, its_next) = (LocalItemId::new(5), sized(5, "c1", 1000), sized(5, "c2", 1000));
+    assert!(!download_states.is_whole_download_due_after(&file, FileReading::Read { bytes: 60 }));
+    assert!(!download_states.is_whole_download_due_after(&sized(6, "c1", 1000), FileReading::Read { bytes: 60 }), "each item has a count of its own");
+    assert!(!download_states.is_whole_download_due_after(&its_next, FileReading::Read { bytes: 60 }), "and each content of it: bytes read of one never count for another");
+    assert!(download_states.is_whole_download_due_after(&file, FileReading::Read { bytes: 40 }), "100 bytes of it were read");
     download_states.forget_item(item);
-    assert!(!download_states.count_reading(item, FileReading::Read { bytes: 60 }, 1000), "counted from nothing again");
-    // A file smaller than the threshold reaches it once all of it was read.
-    assert!(download_states.count_reading(LocalItemId::new(7), FileReading::Read { bytes: 30 }, 30));
-    // A download that ended well ends the count too.
-    let run = start_anew(&download_states, &key(5, "c1"));
+    assert!(!download_states.is_whole_download_due_after(&file, FileReading::Read { bytes: 60 }), "counted from nothing again");
+    assert!(!download_states.is_whole_download_due_after(&its_next, FileReading::Read { bytes: 40 }), "of every content of it");
+    // Of a file smaller than `download_after`, once all of it was read.
+    assert!(download_states.is_whole_download_due_after(&sized(7, "c1", 30), FileReading::Read { bytes: 30 }));
+    // A download that ended well ends the count of its content too, and of that one alone.
+    let run = start_anew(&download_states, &file);
     download_states.finish(&run, Ok(())).answer();
-    assert!(!download_states.count_reading(item, FileReading::Read { bytes: 60 }, 1000));
+    assert!(!download_states.is_whole_download_due_after(&file, FileReading::Read { bytes: 60 }));
+    assert!(download_states.is_whole_download_due_after(&its_next, FileReading::Read { bytes: 60 }), "40 and 60 bytes of the other");
     // The unfinished files of the item go with it, whatever content they were of; a
     // download of it that runs is left to its landing.
     let download_states = self::download_states();
@@ -536,15 +544,15 @@ async fn a_download_of_the_plans_is_told_when_anything_else_asks_for_it() {
 }
 
 #[test]
-fn the_count_of_bytes_read_as_ranges_starts_over_once_it_reached_the_threshold() {
+fn the_count_of_bytes_read_as_ranges_starts_over_once_the_whole_download_was_due() {
     let download_states = download_states();
-    let item = LocalItemId::new(5);
-    assert!(!download_states.count_reading(item, FileReading::Read { bytes: 99 }, 1000));
-    assert!(download_states.count_reading(item, FileReading::Read { bytes: 1 }, 1000), "100 bytes of it were read: a download is started");
+    let file = sized(5, "c1", 1000);
+    assert!(!download_states.is_whole_download_due_after(&file, FileReading::Read { bytes: 99 }));
+    assert!(download_states.is_whole_download_due_after(&file, FileReading::Read { bytes: 1 }), "100 bytes of it were read: a download is started");
     // The download ended without landing, or still runs: the next reads start none.
-    assert!(!download_states.count_reading(item, FileReading::Read { bytes: 4 }, 1000));
-    assert!(!download_states.count_reading(item, FileReading::Read { bytes: 95 }, 1000));
-    assert!(download_states.count_reading(item, FileReading::Read { bytes: 1 }, 1000), "as many bytes read again");
+    assert!(!download_states.is_whole_download_due_after(&file, FileReading::Read { bytes: 4 }));
+    assert!(!download_states.is_whole_download_due_after(&file, FileReading::Read { bytes: 95 }));
+    assert!(download_states.is_whole_download_due_after(&file, FileReading::Read { bytes: 1 }), "as many bytes read again");
 }
 
 #[test]
@@ -552,12 +560,12 @@ fn the_whole_download_is_due_by_the_bytes_read_at_a_read_and_by_the_whole_file_a
     const DOWNLOAD_AFTER: u64 = 100;
     // (what happened, the bytes read by then, the file's size, `download_after`): whether the whole download is due.
     let cases = [
-        ("an empty file at its open: 0 of 0 bytes is the whole file", FileReading::Open, 0, 0, DOWNLOAD_AFTER, true),
-        ("a file that is not empty at its open", FileReading::Open, 0, 30, DOWNLOAD_AFTER, false),
+        ("an empty file at its open: 0 of 0 bytes is the whole file", FileReading::Opened, 0, 0, DOWNLOAD_AFTER, true),
+        ("a file that is not empty at its open", FileReading::Opened, 0, 30, DOWNLOAD_AFTER, false),
         ("a small file read whole", FileReading::Read { bytes: 10 }, 30, 30, DOWNLOAD_AFTER, true),
-        ("a big file whose bytes read reach the threshold", FileReading::Read { bytes: 40 }, 100, 1000, DOWNLOAD_AFTER, true),
+        ("a big file whose bytes read reach download_after", FileReading::Read { bytes: 40 }, 100, 1000, DOWNLOAD_AFTER, true),
         ("a peek at a big file", FileReading::Read { bytes: 60 }, 60, 1000, DOWNLOAD_AFTER, false),
-        ("download_after 0, at the open", FileReading::Open, 0, 1000, 0, false),
+        ("download_after 0, at the open", FileReading::Opened, 0, 1000, 0, false),
         ("download_after 0, at the first read", FileReading::Read { bytes: 1 }, 1, 1000, 0, true),
     ];
     for (case, reading, bytes_read, file_size, download_after, is_due) in cases {
@@ -565,12 +573,12 @@ fn the_whole_download_is_due_by_the_bytes_read_at_a_read_and_by_the_whole_file_a
     }
     // Counted: an open asks with what was read before, and leaves no count behind.
     let download_states = download_states();
-    let (empty, file) = (LocalItemId::new(5), LocalItemId::new(6));
-    assert!(download_states.count_reading(empty, FileReading::Open, 0), "an empty file is downloaded at its open");
-    assert!(!download_states.count_reading(file, FileReading::Open, 1000));
-    assert!(!download_states.count_reading(file, FileReading::Read { bytes: 60 }, 1000));
-    assert!(!download_states.count_reading(file, FileReading::Open, 1000), "a second open reads nothing more");
-    assert!(download_states.count_reading(file, FileReading::Read { bytes: 40 }, 1000), "100 bytes of it were read, through both opens");
+    let (empty, file) = (sized(5, "c1", 0), sized(6, "c1", 1000));
+    assert!(download_states.is_whole_download_due_after(&empty, FileReading::Opened), "an empty file is downloaded at its open");
+    assert!(!download_states.is_whole_download_due_after(&file, FileReading::Opened));
+    assert!(!download_states.is_whole_download_due_after(&file, FileReading::Read { bytes: 60 }));
+    assert!(!download_states.is_whole_download_due_after(&file, FileReading::Opened), "a second open reads nothing more");
+    assert!(download_states.is_whole_download_due_after(&file, FileReading::Read { bytes: 40 }), "100 bytes of it were read, through both opens");
     assert!(crate::panic::lock(&download_states.bytes_read_as_ranges).is_empty(), "no count is left of either");
 }
 

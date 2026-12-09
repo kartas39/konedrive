@@ -30,17 +30,19 @@ The full reference is `dbus/*.xml`, one file per interface, with each member's m
 - **No versions.** No name carries a version, because the daemon and its clients are installed at
   one version ([packaging.md](packaging.md) §1).
 
-Properties change through `PropertiesChanged`. One table, `dbus/properties.rs`, decides how:
+Properties change through `PropertiesChanged`. Tables decide how: the folder's in
+`dbus/properties.rs`, the account's in `dbus/account.rs`.
 
 | Kind | Properties | Sent |
 |---|---|---|
 | coalesced | counters, `Conflicts.Count`, busy `Transfers` ones | at most every 250 ms |
-| at once | state, path, errors, pause, hold, `Writable`, `LiveChanges`, `Overall`, `Trouble`, `NotUpdated` | on change; a new `Overall` after pending counters |
+| at once | state, `Path`, `Source`, errors, pause, hold, `Writable`, `LiveChanges`, `Overall`, `Trouble`, `NotUpdated`; every `Account` property | on change; a new `Overall` after pending counters |
 
 So a drive of many items cannot flood the bus, and a reason never arrives before its count.
-Everything else a change touches goes out as one `PropertiesChanged` of each interface, carrying
-every property it changed: a client never reads `signed-out` with the name of the account that
-signed out, nor `Paused` with the `Overall` from before the pause.
+What one change sends at once goes out as one `PropertiesChanged` of each interface, carrying every
+property it changed: a client never reads `signed-out` with the name of the account that signed
+out, nor `Paused` with the `Overall` from before the pause. `IgnorePatterns`, `FreeSpaceReserve` and
+`Thumbnails` are not in a table: the call that sets one sends it, by itself.
 
 ### 2.2 The account's state
 

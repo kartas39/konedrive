@@ -5,7 +5,7 @@ use std::sync::mpsc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
-use konedrive_tree::{ContentPresence, Item, LocalVersionChange};
+use konedrive_tree::{ContentPresence, Item, ItemPlace, LocalVersionChange};
 
 use super::download_source::{decide_answer_use, decide_refusal, find_gravest_refusal, AnswerUse};
 use super::*;
@@ -1136,32 +1136,27 @@ fn a_content_onedrive_keeps_stating_another_one_for_is_told_once() {
 }
 
 /// Whoever reads the state of a file on the announcement of its download's end reads the
-/// end, landed or failed: the download states say by then that it runs no more. Its waiter
+/// end, whatever the end: the download states say by then that it runs no more. Its waiter
 /// hears after the announcement (#358).
 #[test]
 fn the_end_of_a_download_is_announced_once_its_states_say_it_runs_no_more() {
     let fixture = ItemFixture::new();
-    let (landed, failed) = (fixture.show_onedrive_file("landed.txt", b"landed"), fixture.show_onedrive_file("failed.txt", b"failed"));
-    // Each announcement of a file's change, with whether its download ran then.
-    let read_at_announcements: Arc<Mutex<Vec<(LocalItemId, bool)>>> = Arc::default();
-    let (download_states, read) = (Arc::clone(&fixture.download_states), Arc::clone(&read_at_announcements));
-    fixture.inotify_bridge.watch_queue(move |announcements| {
-        for announcement in announcements {
-            if let ItemAnnouncement::ContentChanged { item, .. } = announcement {
-                read.lock().unwrap().push((*item, download_states.is_downloading(*item)));
-            }
-        }
-    });
-    let source = HeldSource::open(&fixture);
-    let downloader = make_downloader(&fixture, &source);
+    let row = fixture.show_onedrive_file("report.txt", b"the report");
+    let (states, item) = (&fixture.download_states, row.local_item_id);
+    let place = ItemPlace { parent_local_item_id: item, name: "report.txt".into() };
+    let landed = ItemLandingOutcome::Landed { place: place.clone(), path: "report.txt".into() };
+    let ends: [DownloadEnd; 4] = [Ok(landed), Ok(ItemLandingOutcome::Failed { errno: libc::EIO }), Err(DownloadRefusal::SignedOut), Err(DownloadRefusal::AnotherContent)];
+    for end in ends {
+        let (waiter, mut heard) = oneshot::channel();
+        let ItemDownloadStart::Started { run, .. } = states.start_or_join(&key_of(&row), &DownloadAsker::Read, Some(waiter)) else { panic!("started") };
+        assert!(states.is_downloading(item));
 
-    assert_eq!(hear(ask(&downloader, &landed, DownloadAsker::Read)), Ok(()));
-    source.refuse(Some(|| SourceError::SignedOut("401".into())));
-    assert_eq!(hear(ask(&downloader, &failed, DownloadAsker::Read)), Err(libc::EIO));
-
-    let (landed_item, failed_item) = (landed.local_item_id, failed.local_item_id);
-    assert_eq!(*read_at_announcements.lock().unwrap(), [(landed_item, true), (landed_item, false), (failed_item, true), (failed_item, false)], "downloading at the start; at the end, no more");
-    assert_eq!((presence_of(&fixture, &landed), presence_of(&fixture, &failed)), (ContentPresence::OnDisk, ContentPresence::NotOnDisk));
+        let mut read_at_announcement = None;
+        let announcement = ItemAnnouncement::ContentChanged { item, place: place.clone() };
+        end_download(states, &run, &end, Some(announcement), |_| read_at_announcement = Some((states.is_downloading(item), heard.try_recv().is_ok())));
+        assert_eq!(read_at_announcement, Some((false, false)), "{end:?}: no more downloading, and the waiter not told yet");
+        assert_eq!(heard.try_recv(), Ok(decide_waiters_answer(&end)), "{end:?}: the waiter hears last");
+    }
 }
 
 /// `Transfers` shows a download for exactly as long as it holds its slot of the pool.

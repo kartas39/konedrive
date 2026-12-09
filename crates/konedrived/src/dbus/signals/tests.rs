@@ -69,7 +69,7 @@ async fn the_overall_state_is_sent_when_it_changes_and_not_again_when_it_does_no
     let log = Arc::clone(&sent);
     let (mut states, mut accounts, mut downloads) = (state.subscribe(), account.subscribe(), transfers.subscribe());
     let shown = seen(&mut states, &mut accounts, &mut downloads);
-    tokio::spawn(announce_at_once(states, accounts, downloads, shown, Sent::default(), move |changed| {
+    tokio::spawn(emit_at_once(states, accounts, downloads, shown, Sent::default(), move |changed| {
         log.lock().unwrap().push(changed);
         std::future::ready(())
     }));
@@ -152,7 +152,7 @@ async fn the_overall_state_is_sent_when_it_changes_and_not_again_when_it_does_no
 }
 
 /// The reason never arrives ahead of its count: a first conflict while the coalescing task
-/// waits out its 250 ms is announced with its count first, and the reason after it. The
+/// waits out its 250 ms is emitted with its count first, and the reason after it. The
 /// count is not sent a second time when the wait is over.
 #[tokio::test(start_paused = true)]
 async fn a_reason_is_not_sent_ahead_of_the_count_it_speaks_of() {
@@ -176,7 +176,7 @@ async fn a_reason_is_not_sent_ahead_of_the_count_it_speaks_of() {
     let from = seen(&mut states, &mut accounts, &mut downloads);
     let counters: Sent = Arc::new(tokio::sync::Mutex::new(from.clone()));
     let log = Arc::clone(&sent);
-    tokio::spawn(announce_at_once(states, accounts, downloads, from, Arc::clone(&counters), move |changed| {
+    tokio::spawn(emit_at_once(states, accounts, downloads, from, Arc::clone(&counters), move |changed| {
         log.lock().unwrap().push(changed);
         std::future::ready(())
     }));
@@ -237,7 +237,7 @@ async fn what_a_change_says_of_the_folder_and_of_the_whole_goes_out_in_one_messa
     let log = Arc::clone(&sent);
     let (mut states, mut accounts, mut downloads) = (state.subscribe(), account.subscribe(), transfers.subscribe());
     let shown = seen(&mut states, &mut accounts, &mut downloads);
-    tokio::spawn(announce_at_once(states, accounts, downloads, shown, Sent::default(), move |changed| {
+    tokio::spawn(emit_at_once(states, accounts, downloads, shown, Sent::default(), move |changed| {
         log.lock().unwrap().push(changed);
         std::future::ready(())
     }));

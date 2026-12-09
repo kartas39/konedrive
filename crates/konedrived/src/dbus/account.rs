@@ -1,14 +1,13 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use tokio::task::JoinHandle;
-use zbus::object_server::InterfaceRef;
-use zbus::zvariant::{ObjectPath, Value};
+use zbus::zvariant::ObjectPath;
 use zbus::{interface, Connection};
 
 use crate::account::{AccountService, UserCode};
 use crate::account::state::AccountSnapshot;
 use crate::dbus::fault::Result;
+use crate::dbus::properties::{emit, find_changed};
 #[cfg(feature = "dev-tools")]
 use crate::dbus::token_export::TokenExport;
 
@@ -20,6 +19,13 @@ fn told(code: Option<UserCode>) -> (String, String, u32) {
 
 pub(crate) struct Account {
     service: Arc<AccountService>,
+}
+
+impl Account {
+    /// `Account` of `service`'s account, to be put on the bus ([`export`]).
+    pub(crate) fn new(service: Arc<AccountService>) -> Self {
+        Self { service }
+    }
 }
 
 #[interface(name = "org.konedrive.Account")]
@@ -89,81 +95,81 @@ impl Account {
 
     #[zbus(property)]
     async fn label(&self) -> String {
-        self.service.state().get().label
+        LABEL.read_from(&self.service.state().get())
     }
 
     /// The client ID of the account's own app registration; empty for konedrive's.
     #[zbus(property)]
     async fn client_id(&self) -> String {
-        self.service.state().get().registration.own_client_id().to_owned()
+        CLIENT_ID.read_from(&self.service.state().get())
     }
 
     /// The tenant its own app registration signs in at, as stored; empty for `common`.
     #[zbus(property)]
     async fn tenant(&self) -> String {
-        self.service.state().get().registration.tenant().as_stored().to_owned()
+        TENANT.read_from(&self.service.state().get())
     }
 
     /// The mode the account runs in (`docs/design/accounts.md` §10), not only the one `config.toml` asks
     /// for: `LastError` says why the two differ.
     #[zbus(property)]
     async fn mode(&self) -> String {
-        self.service.mode().as_str().to_owned()
+        MODE.read_from(&self.service.state().get())
     }
 
     #[zbus(property)]
     async fn state(&self) -> String {
-        self.service.state().get().state.as_str().to_owned()
+        STATE.read_from(&self.service.state().get())
     }
 
     #[zbus(property)]
     async fn last_error(&self) -> String {
-        self.service.state().get().published_error()
+        LAST_ERROR.read_from(&self.service.state().get())
     }
 
     /// The user asked for read-only while changes were unsent: the account is read-write
     /// still, sends them, and switches by itself when none is left.
     #[zbus(property)]
     async fn read_only_wanted(&self) -> bool {
-        self.service.state().get().read_only_wish.is_some()
+        READ_ONLY_WANTED.read_from(&self.service.state().get())
     }
 
     /// While `ReadOnlyWanted`: how many changes are still to send before the switch. 0 otherwise.
     #[zbus(property)]
     async fn unsent_before_read_only(&self) -> u64 {
-        self.service.state().get().read_only_wish.map_or(0, |wish| wish.unsent)
+        UNSENT_BEFORE_READ_ONLY.read_from(&self.service.state().get())
     }
 
     #[zbus(property)]
     async fn display_name(&self) -> String {
-        self.service.state().get().display_name
+        DISPLAY_NAME.read_from(&self.service.state().get())
     }
 
     #[zbus(property)]
     async fn email(&self) -> String {
-        self.service.state().get().email
+        EMAIL.read_from(&self.service.state().get())
     }
 
     #[zbus(property)]
     async fn quota_used(&self) -> u64 {
-        self.service.state().get().quota.used
+        QUOTA_USED.read_from(&self.service.state().get())
     }
 
     #[zbus(property)]
     async fn quota_total(&self) -> u64 {
-        self.service.state().get().quota.total
+        QUOTA_TOTAL.read_from(&self.service.state().get())
     }
 
     /// Graph's `quota.remaining` as last read, less what went up since (`crate::account::quota`).
     #[zbus(property)]
     async fn quota_remaining(&self) -> u64 {
-        self.service.state().get().quota.remaining
+        QUOTA_REMAINING.read_from(&self.service.state().get())
     }
 
     /// Graph's `quota.state` as last read: `normal`, `nearing`, `critical`, `exceeded`.
     #[zbus(property)]
     async fn quota_state(&self) -> String {
-        self.service.state().get().quota.state
+        QUOTA_STATE.read_from(&self.service.state().get())
     }
 }
 
@@ -180,14 +186,17 @@ pub(crate) async fn export(connection: &Connection, path: &ObjectPath<'_>, servi
     let mut changes = service.state().subscribe();
     let mut previous = changes.borrow_and_update().clone();
     let server = connection.object_server();
-    server.at(path, Account { service: Arc::clone(&service) }).await?;
+    server.at(path, Account::new(Arc::clone(&service))).await?;
     #[cfg(feature = "dev-tools")]
     server.at(path, TokenExport { service: Arc::clone(&service) }).await?;
     let iface = server.interface::<_, Account>(path).await?;
+    // One `PropertiesChanged` for one change of the state, carrying every property it
+    // changed: a client never reads `signed-out` with the name of the account that signed out.
     Ok(tokio::spawn(async move {
         while changes.changed().await.is_ok() {
             let current = changes.borrow_and_update().clone();
-            if let Err(e) = emit_changes(&iface, &previous, &current).await {
+            let changed = find_changed(PROPERTIES, &previous, &current);
+            if let Err(e) = emit(iface.signal_emitter(), changed).await {
                 tracing::warn!("cannot emit PropertiesChanged: {e}");
             }
             previous = current;
@@ -205,59 +214,28 @@ pub(crate) async fn unexport(connection: &Connection, path: &ObjectPath<'_>, par
     ])
 }
 
-/// A property of `Account` by its name on the bus, and how it is read from a snapshot.
-type AnnouncedProperty = (&'static str, fn(&AccountSnapshot) -> Value<'static>);
+const ACCOUNT: &str = konedrive_dbus::ACCOUNT_INTERFACE_NAME;
 
-/// What `Account` announces of the account's state: each property read from a snapshot as
-/// its getter reads it from the state now. `Id` is not here: it never changes.
-const ANNOUNCED: [AnnouncedProperty; 14] = [
-    ("Label", |s| s.label.clone().into()),
-    ("ClientId", |s| s.registration.own_client_id().to_owned().into()),
-    ("Tenant", |s| s.registration.tenant().as_stored().to_owned().into()),
-    ("Mode", |s| s.mode.as_str().to_owned().into()),
-    ("State", |s| s.state.as_str().to_owned().into()),
-    ("LastError", |s| s.published_error().into()),
-    ("ReadOnlyWanted", |s| s.read_only_wish.is_some().into()),
-    ("UnsentBeforeReadOnly", |s| s.read_only_wish.map_or(0, |wish| wish.unsent).into()),
-    ("DisplayName", |s| s.display_name.clone().into()),
-    ("Email", |s| s.email.clone().into()),
-    ("QuotaUsed", |s| s.quota.used.into()),
-    ("QuotaTotal", |s| s.quota.total.into()),
-    ("QuotaRemaining", |s| s.quota.remaining.into()),
-    ("QuotaState", |s| s.quota.state.clone().into()),
-];
-
-/// The properties whose value in `new` is not the one in `old`, each with its value in
-/// `new`: what one change of the account's state is announced with. Pure.
-fn changed_properties(old: &AccountSnapshot, new: &AccountSnapshot) -> HashMap<&'static str, Value<'static>> {
-    ANNOUNCED
-        .iter()
-        .filter_map(|(name, read)| {
-            let value = read(new);
-            (read(old) != value).then_some((*name, value))
-        })
-        .collect()
-}
-
-/// One `PropertiesChanged` for one change of the account's state, carrying every property
-/// it changed ([`changed_properties`]); none when it changed none. Not the `*_changed`
-/// each `#[zbus(property)]` generates: those put a message on the bus for every property,
-/// and a client would read `signed-out` with the name of the account that signed out until
-/// the next one came.
-async fn emit_changes(
-    iface: &InterfaceRef<Account>,
-    old: &AccountSnapshot,
-    new: &AccountSnapshot,
-) -> zbus::Result<()> {
-    let changed = changed_properties(old, new);
-    if changed.is_empty() {
-        return Ok(());
-    }
-    zbus::fdo::Properties::properties_changed(
-        iface.signal_emitter(),
-        zbus::names::InterfaceName::from_static_str(konedrive_dbus::ACCOUNT_INTERFACE_NAME)?,
-        changed,
-        std::borrow::Cow::Borrowed(&[]),
-    )
-    .await
+crate::dbus::properties::properties! {
+    /// What `Account` emits of the account's state, read as its getters read it: every
+    /// property but `Id`, which never changes. All one change of the state changed goes out
+    /// in one `PropertiesChanged` (`export`).
+    PROPERTIES<AccountSnapshot>:
+    LABEL: String = ACCOUNT, "Label", |s| s.label.clone();
+    CLIENT_ID: String = ACCOUNT, "ClientId", |s| s.registration.own_client_id().to_owned();
+    TENANT: String = ACCOUNT, "Tenant", |s| s.registration.tenant().as_stored().to_owned();
+    /// `read-only` or `read-write`, as the account runs now (`AccountService::recompute_mode`).
+    MODE: String = ACCOUNT, "Mode", |s| s.mode.as_str().to_owned();
+    STATE: String = ACCOUNT, "State", |s| s.state.as_str().to_owned();
+    LAST_ERROR: String = ACCOUNT, "LastError", |s| s.published_error();
+    /// A wish for read-only waits for what is unsent (`SetMode`).
+    READ_ONLY_WANTED: bool = ACCOUNT, "ReadOnlyWanted", |s| s.read_only_wish.is_some();
+    /// What is unsent while the wish waits, as the folder last counted it; 0 with none.
+    UNSENT_BEFORE_READ_ONLY: u64 = ACCOUNT, "UnsentBeforeReadOnly", |s| s.read_only_wish.map_or(0, |wish| wish.unsent);
+    DISPLAY_NAME: String = ACCOUNT, "DisplayName", |s| s.display_name.clone();
+    EMAIL: String = ACCOUNT, "Email", |s| s.email.clone();
+    QUOTA_USED: u64 = ACCOUNT, "QuotaUsed", |s| s.quota.used;
+    QUOTA_TOTAL: u64 = ACCOUNT, "QuotaTotal", |s| s.quota.total;
+    QUOTA_REMAINING: u64 = ACCOUNT, "QuotaRemaining", |s| s.quota.remaining;
+    QUOTA_STATE: String = ACCOUNT, "QuotaState", |s| s.quota.state.clone();
 }

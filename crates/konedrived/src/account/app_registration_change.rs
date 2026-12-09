@@ -191,14 +191,15 @@ impl AccountService {
             drop(session);
             return self.abort_app_registration_change(generation, why, browser).await;
         }
-        self.state.update(|s| {
+        // What the sign-in granted, and the drive it reached, decide the mode (§10), said with
+        // `signed-in`. Neither is on the bus by itself.
+        self.record_live_drive(identity.drive.as_str());
+        self.record_granted(asked, &tokens.granted(asked));
+        self.update_with_mode(|s| {
             s.registration = registration;
             s.state = SignInState::SignedIn;
             s.clear_error();
         });
-        // What the sign-in granted, and the drive it reached, decide the mode (§10).
-        self.record_live_drive(identity.drive.as_str());
-        self.note_granted(asked, &tokens.granted(asked));
         drop(session);
         if let Some(browser) = browser {
             browser.say(CHANGED);

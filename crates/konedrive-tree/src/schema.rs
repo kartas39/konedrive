@@ -302,7 +302,8 @@ impl TreeStore {
     /// in a file holds it a moment when it read the log's header while the writer was
     /// changing it; a transaction begun as a read is refused `SQLITE_BUSY` at its first
     /// write then, with no wait (#364). With one writer, nothing that finds the lock free
-    /// waits. Every write transaction of the store begins here.
+    /// waits. The two that begin on a connection borrowed shared begin `IMMEDIATE` by
+    /// themselves: `TreeStore::set_drive_id` and a schema step ([`at_version`]).
     pub(crate) fn begin_write(&mut self) -> Result<rusqlite::Transaction<'_>, TreeError> {
         Ok(self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?)
     }

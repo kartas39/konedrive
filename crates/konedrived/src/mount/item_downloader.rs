@@ -320,6 +320,28 @@ pub(super) fn decide_waiters_answer(end: &DownloadEnd) -> Result<(), i32> {
     }
 }
 
+/// Ends `run` in the download states as `end`, then announces `end_announcement` through
+/// `announce`, then answers the run's waiters. Whoever reads the file's state on the
+/// announcement reads the end, not `hydrating` (#358), and a waiter hears once everything
+/// is told. After this the key is free for another download; only an answer that stated
+/// another content is remembered as one.
+pub(super) fn end_download(
+    download_states: &ItemDownloadStates,
+    run: &DownloadRun,
+    end: &DownloadEnd,
+    end_announcement: Option<ItemAnnouncement>,
+    announce: impl FnOnce(Vec<ItemAnnouncement>),
+) {
+    let waiters = match end {
+        Err(DownloadRefusal::AnotherContent) => download_states.finish_as_another_content(run),
+        end => download_states.finish(run, decide_waiters_answer(end)),
+    };
+    if let Some(announcement) = end_announcement {
+        announce(vec![announcement]);
+    }
+    waiters.answer();
+}
+
 /// What the plan's step is answered when it joined a download somebody else started, by
 /// what its waiter heard: the landing did not commit as the step. Pure.
 ///
@@ -461,19 +483,7 @@ impl ItemDownloader {
             if let Some(answer) = answer {
                 let _ = answer.send(end.clone());
             }
-            // After this the key is free for another download. Only an answer that stated
-            // another content is remembered as one.
-            let waiters = match &end {
-                Err(DownloadRefusal::AnotherContent) => downloader.download_states.finish_as_another_content(&running.run),
-                end => downloader.download_states.finish(&running.run, decide_waiters_answer(end)),
-            };
-            // Told once the states say the download runs no more: whoever reads the
-            // file's state on it reads the end, not `hydrating` (#358). The waiters hear
-            // last, when everything is told.
-            if let Some(announcement) = end_announcement {
-                downloader.inotify_bridge.announce(vec![announcement]);
-            }
-            waiters.answer();
+            end_download(&downloader.download_states, &running.run, &end, end_announcement, |announcements| downloader.inotify_bridge.announce(announcements));
         });
         self.download_states.keep_abort_handle(&run, task.abort_handle());
     }

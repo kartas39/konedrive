@@ -70,7 +70,7 @@ impl Folder {
         Ok(self.service.sync_anyway()?)
     }
 
-    // The properties the daemon announces by itself: each a row of `properties`, which
+    // The properties the daemon emits by itself: each a row of `properties`, which
     // says what it is.
 
     #[zbus(property)]
@@ -168,7 +168,7 @@ impl Folder {
         PINNED_BYTES.of(&self.service)
     }
 
-    // The properties a call sets and announces.
+    // The properties a call sets and emits.
 
     #[zbus(property)]
     async fn thumbnails(&self) -> bool {
