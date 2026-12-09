@@ -9,8 +9,7 @@
 //! sign-in.
 //!
 //! Not here: the properties a call sets and announces itself (`IgnorePatterns`, `FreeSpaceReserve`,
-//! `Thumbnails`), `Source`, which is the folder's record and is announced with `Path`, and
-//! `MachineName`, which nothing changes while the daemon runs.
+//! `Thumbnails`), and `MachineName`, which nothing changes while the daemon runs.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -130,6 +129,9 @@ properties! {
     /// From the published state, as `State` and `LastError` are: a folder that could not be
     /// brought up reads `error` and still says which folder it is.
     PATH: String = FOLDER, "Path", |s| s.snapshot.folder.root_path.clone();
+    /// Published with `Path`, in the same update: a client never reads a folder's path
+    /// with the source of none, or the other way round.
+    SOURCE: String = FOLDER, "Source", |s| s.snapshot.folder.source.clone();
     /// Worked out from the registration and the sync together (`published_state`).
     STATE: String = FOLDER, "State", |s| published_state(&s.snapshot).to_owned();
     LAST_ERROR: String = FOLDER, "LastError", |s| published_error(&s.snapshot);

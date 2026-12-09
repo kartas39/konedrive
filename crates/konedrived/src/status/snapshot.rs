@@ -110,6 +110,9 @@ pub struct SyncSnapshot {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FolderStatus {
     pub root_path: String,
+    /// `Source`: what the folder's content comes from, `onedrive`, while a folder is acted
+    /// on; empty with none, and while the account is held back. Published with the path.
+    pub(crate) source: String,
     pub root_state: RootState,
     /// What the registration ran into.
     pub(crate) trouble: Option<FolderTrouble>,

@@ -79,6 +79,11 @@ impl Folder {
     }
 
     #[zbus(property)]
+    async fn source(&self) -> String {
+        SOURCE.of(&self.service)
+    }
+
+    #[zbus(property)]
     async fn state(&self) -> String {
         STATE.of(&self.service)
     }
@@ -163,7 +168,7 @@ impl Folder {
         PINNED_BYTES.of(&self.service)
     }
 
-    // The properties a call sets and announces, and the folder's record.
+    // The properties a call sets and announces.
 
     #[zbus(property)]
     async fn thumbnails(&self) -> bool {
@@ -173,11 +178,6 @@ impl Folder {
     #[zbus(property)]
     async fn free_space_reserve(&self) -> u64 {
         self.service.run_settings().free_space_reserve_gb
-    }
-
-    #[zbus(property)]
-    async fn source(&self) -> String {
-        self.service.root_source()
     }
 
     #[zbus(property)]

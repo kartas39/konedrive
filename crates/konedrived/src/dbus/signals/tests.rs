@@ -69,7 +69,7 @@ async fn the_overall_state_is_sent_when_it_changes_and_not_again_when_it_does_no
     let log = Arc::clone(&sent);
     let (mut states, mut accounts, mut downloads) = (state.subscribe(), account.subscribe(), transfers.subscribe());
     let shown = seen(&mut states, &mut accounts, &mut downloads);
-    tokio::spawn(announce_at_once(states, accounts, downloads, shown, Sent::default(), String::new, move |changed| {
+    tokio::spawn(announce_at_once(states, accounts, downloads, shown, Sent::default(), move |changed| {
         log.lock().unwrap().push(changed);
         std::future::ready(())
     }));
@@ -176,7 +176,7 @@ async fn a_reason_is_not_sent_ahead_of_the_count_it_speaks_of() {
     let from = seen(&mut states, &mut accounts, &mut downloads);
     let counters: Sent = Arc::new(tokio::sync::Mutex::new(from.clone()));
     let log = Arc::clone(&sent);
-    tokio::spawn(announce_at_once(states, accounts, downloads, from, Arc::clone(&counters), String::new, move |changed| {
+    tokio::spawn(announce_at_once(states, accounts, downloads, from, Arc::clone(&counters), move |changed| {
         log.lock().unwrap().push(changed);
         std::future::ready(())
     }));
@@ -237,7 +237,7 @@ async fn what_a_change_says_of_the_folder_and_of_the_whole_goes_out_in_one_messa
     let log = Arc::clone(&sent);
     let (mut states, mut accounts, mut downloads) = (state.subscribe(), account.subscribe(), transfers.subscribe());
     let shown = seen(&mut states, &mut accounts, &mut downloads);
-    tokio::spawn(announce_at_once(states, accounts, downloads, shown, Sent::default(), String::new, move |changed| {
+    tokio::spawn(announce_at_once(states, accounts, downloads, shown, Sent::default(), move |changed| {
         log.lock().unwrap().push(changed);
         std::future::ready(())
     }));
@@ -263,21 +263,4 @@ async fn what_a_change_says_of_the_folder_and_of_the_whole_goes_out_in_one_messa
     assert_eq!(failed.len(), 1, "{failed:?}");
     assert!(names(&failed[0]).is_superset(&BTreeSet::from(["Paused", "LastError", "Overall", "Trouble"])), "{failed:?}");
     assert_eq!(failed[0]["Overall"], Value::from(Overall::from(Reason::Unreachable)));
-}
-
-/// `Source` goes out in the message that carries the `Path` it changes with, and in no other.
-#[test]
-fn the_source_goes_out_with_the_path_and_not_without_it() {
-    let at = |path: &str, state: RootState| {
-        let mut seen = Seen::default();
-        (seen.snapshot.folder.root_path, seen.snapshot.folder.root_state) = (path.to_owned(), state);
-        seen
-    };
-    let folder = |changed: &Changed| changed.get(PATH.interface).map(|folder| folder.keys().copied().collect::<BTreeSet<_>>()).unwrap_or_default();
-
-    let moved = changed_at_once(&at("/home/u/OneDrive", RootState::Ready), &at("/home/u/Cloud", RootState::Ready), || "onedrive".to_owned());
-    assert_eq!(folder(&moved), BTreeSet::from([PATH.name, SOURCE]));
-    assert_eq!(moved[PATH.interface][SOURCE], Value::from("onedrive"));
-    let stayed = changed_at_once(&at("/home/u/OneDrive", RootState::Ready), &at("/home/u/OneDrive", RootState::Error), || unreachable!("the source is read only when the path changed"));
-    assert!(!folder(&stayed).contains(SOURCE), "{stayed:?}");
 }

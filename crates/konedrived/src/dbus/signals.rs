@@ -13,14 +13,11 @@ use zbus::zvariant::ObjectPath;
 use zbus::Connection;
 
 use crate::account::state::AccountSnapshot;
-use crate::dbus::properties::{self, Changed, Seen, AT_ONCE, COALESCED, DECIDED, OVERALL, PATH};
+use crate::dbus::properties::{self, Changed, Seen, AT_ONCE, COALESCED, DECIDED, OVERALL};
 use crate::dbus::{ActivityLog, Folder};
 use crate::status::snapshot::SyncSnapshot;
 use crate::status::transfers::Transfer;
 use crate::account_folder::SyncService;
-
-/// `Folder.Source`, which goes out with `Folder.Path`.
-const SOURCE: &str = "Source";
 
 /// The shortest time between two coalesced `PropertiesChanged`: at most four
 /// a second.
@@ -55,8 +52,8 @@ pub(crate) async fn start_signals(
     // among them: it follows the account's sign-in and whether anything downloads too.
     let (mut whole, mut sign_in, mut moving) = (service.state().subscribe(), service.account().changes(), service.report().transfers.subscribe());
     let at_once_from = seen(&mut whole, &mut sign_in, &mut moving);
-    let (at_once_emitter, source_of) = (emitter.clone(), Arc::clone(&service));
-    let at_once = tokio::spawn(announce_at_once(whole, sign_in, moving, at_once_from, Arc::clone(&shown), move || source_of.root_source(), move |changed| {
+    let at_once_emitter = emitter.clone();
+    let at_once = tokio::spawn(announce_at_once(whole, sign_in, moving, at_once_from, Arc::clone(&shown), move |changed| {
         let emitter = at_once_emitter.clone();
         async move {
             if let Err(e) = emit(&emitter, changed).await {
@@ -93,17 +90,11 @@ pub(crate) async fn start_signals(
 }
 
 /// The properties of [`AT_ONCE`] and [`DECIDED`] whose value in `new` is not the one in
-/// `old`, together, and with `Path`, `Source`, read by `source` then: the folder's record,
-/// decided when the folder is registered and kept with it, changes only when the path does,
-/// and goes out in the same message. The record is in the view before the path is published
-/// (`SyncService::publish`). Pure but for `source`.
-fn changed_at_once(old: &Seen, new: &Seen, source: impl FnOnce() -> String) -> Changed {
+/// `old`, together.
+fn changed_at_once(old: &Seen, new: &Seen) -> Changed {
     let mut changed = properties::changed(AT_ONCE, old, new);
     for (interface, decided) in properties::changed(DECIDED, old, new) {
         changed.entry(interface).or_default().extend(decided);
-    }
-    if let Some(folder) = changed.get_mut(PATH.interface).filter(|folder| folder.contains_key(PATH.name)) {
-        folder.insert(SOURCE, source().into());
     }
     changed
 }
@@ -120,9 +111,9 @@ pub(crate) fn seen(
 /// Hands `emit` the properties of [`AT_ONCE`] and [`DECIDED`] that changed since they were
 /// last sent (`shown` at first), each change by itself and at once, in ONE call: a pause's
 /// `Paused` goes out with the `Overall` it gives, an error's `LastError` with its `Trouble`,
-/// and a client never reads one without the other (`changed_at_once`, which reads `Source`
-/// through `source`). Nothing for a change of the published state, the sign-in or the
-/// downloads that leaves them all as they were. Returns when one of the three goes away.
+/// and a client never reads one without the other. Nothing for a change of the published
+/// state, the sign-in or the downloads that leaves them all as they were. Returns when one
+/// of the three goes away.
 ///
 /// An `Overall` that changed never arrives ahead of what a client says with it: the
 /// properties of [`COALESCED`] that changed since `counters` are handed to `emit` first, in
@@ -134,7 +125,6 @@ pub(crate) async fn announce_at_once<F, Fut>(
     mut downloads: watch::Receiver<BTreeMap<u64, Transfer>>,
     mut shown: Seen,
     counters: Sent,
-    source: impl Fn() -> String,
     mut emit: F,
 ) where
     F: FnMut(Changed) -> Fut,
@@ -158,7 +148,7 @@ pub(crate) async fn announce_at_once<F, Fut>(
         // Held from the read on: see `Sent`.
         let mut sent = counters.lock().await;
         let now = seen(&mut state, &mut account, &mut downloads);
-        let changed = changed_at_once(&shown, &now, &source);
+        let changed = changed_at_once(&shown, &now);
         if changed.get(OVERALL.interface).is_some_and(|folder| folder.contains_key(OVERALL.name)) {
             let ahead = properties::changed(COALESCED, &sent, &now);
             if !ahead.is_empty() {
