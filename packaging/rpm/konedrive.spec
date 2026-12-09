@@ -238,9 +238,10 @@ fi
 # transaction ends.
 %systemd_user_postun_with_restart konedrived.service
 
+# The license is the one document either package carries: the documentation is
+# the repository's, on GitHub (docs/design/packaging.md).
 %files
 %license LICENSE
-%doc README.md SECURITY.md docs
 %{_bindir}/konedrived
 %{_bindir}/konedrivectl
 %{_bindir}/konedrive

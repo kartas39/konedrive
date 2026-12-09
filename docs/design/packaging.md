@@ -19,7 +19,7 @@ in `docs/developing.md` ("Switching from the developer install to the packages")
 - the user unit `/usr/lib/systemd/user/konedrived.service`;
 - the D-Bus activation file `/usr/share/dbus-1/services/org.konedrive.Daemon.service`;
 - the launcher entry `/usr/share/applications/org.konedrive.KOneDrive.desktop`;
-- README, SECURITY.md, LICENSE and `docs/`.
+- the license.
 
 It requires:
 
@@ -36,7 +36,7 @@ It requires nothing of KDE or Qt. The RPM also conflicts with a `konedrive-kde` 
 which held the window.
 
 **`konedrive-kde`** holds the Dolphin plugins, `kf6/overlayicon/konedriveoverlay.so` and
-`kf6/kfileitemaction/konedriveactions.so`, and LICENSE. The plugins go in Qt's plugin directory:
+`kf6/kfileitemaction/konedriveactions.so`, and the license. The plugins go in Qt's plugin directory:
 
 - on Debian and Ubuntu, `/usr/lib/x86_64-linux-gnu/qt6/plugins` or
   `/usr/lib/aarch64-linux-gnu/qt6/plugins`;
@@ -47,6 +47,12 @@ emblems. The RPM has `Supplements: (konedrive and dolphin)`, the `.deb` `Enhance
 
 **Nothing runs as root.** Nothing is installed as a system service: the daemon is a user service.
 `fusermount3`, the setuid program of `fuse3`, is the only privileged program involved.
+
+**No documentation.** The documentation is the repository's, on GitHub. A package carries only the
+license, which its distribution asks for: `/usr/share/licenses/<package>/LICENSE` in the RPM
+(`%license`), `/usr/share/doc/<package>/copyright` in the `.deb`. Nothing in the programs opens an
+installed document. The `.deb` has no `changelog.Debian.gz`: only Debian's own archive asks for
+one. The spec's `%changelog` is the RPM's metadata, not an installed file.
 
 **No icons of our own.** The launcher entry, the autostart entry and the notifications use the
 theme's `folder-cloud`. The window's own icons, and the tray's, are built into the program
@@ -108,8 +114,8 @@ installs each architecture's four files in a clean container of every release
    put the plugins in Debian's Qt plugin directory.
 3. The programs or plugins, stripped, go into the package's tree, and also into
    `target/deb/prebuilt/` (`bin/`, `plugins/`) for the RPMs. `konedrive`'s tree also gets the
-   session's files (`scripts/install-session-files.sh`, §2.3), its maintainer scripts (§4) and
-   its docs.
+   session's files (`scripts/install-session-files.sh`, §2.3) and its maintainer scripts (§4).
+   Each package's tree gets the license as `/usr/share/doc/<package>/copyright`.
 4. `Depends:` is what `dpkg-shlibdeps` reads from the binaries, plus the packages in
    `packaging/debian/<package>.control`, which also holds the description. `Architecture:`, and
    the file's name, is the architecture built on (`dpkg --print-architecture`: `amd64`, `arm64`).

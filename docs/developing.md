@@ -138,8 +138,8 @@ icon and start it again from the launcher.
 
 | Suite | What it tests | How to run it | CI |
 |---|---|---|---|
-| Every crate | Unit and integration tests; nothing mounted | `cargo test --workspace` | Part |
-| Development build | The token export, `konedrivectl dev` | Below | Daemon's unit tests |
+| Every crate | Unit and integration tests; nothing mounted | `cargo test --workspace` | Yes |
+| Development build | The token export, `konedrivectl dev` | Below | Yes |
 | The window | Its state, pages and connections | `cargo test -p konedrive-window` | Yes |
 | The words | The catalogue, the generated C++ | `cargo test -p konedrive-text` | Yes |
 | Dolphin plugins | Emblems and the context menu | `ctest`, [above](#the-dolphin-plugins) | Yes |
@@ -160,11 +160,10 @@ cargo test -p konedrived secret_service_round_trip -- --ignored
 While you work on one part, narrow the run: `cargo test -p konedrived --lib`, or one test binary
 with `cargo test -p konedrivectl --test sync_cli`.
 
-CI runs on every pull request, but only part of `cargo test --workspace`: the unit tests of
-`konedrived`, `konedrive-graph`, `konedrive-reason` and `konedrive-tree`, and every test of
-`konedrive-window` and `konedrive-text`. It never runs the tests of `konedrivectl`,
-`konedrive-fs`, `konedrive-dbus` and `konedrive-write-test`, nor `crates/konedrived/tests/`. Your
-local `cargo test --workspace` is their only run. A release runs no tests.
+CI runs on every pull request: every test of the workspace with all features, unit and
+integration alike (`cargo test --workspace --all-features`, the window in a job of its own), the
+dead-code check, the Dolphin plugins' `ctest` and the structure checks. The tests that need a
+mounted folder are ignored there and run in the VM suite. A release runs no tests.
 
 ### The VM suite
 

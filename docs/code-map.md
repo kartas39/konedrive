@@ -1226,8 +1226,8 @@ Probes of what KIO does with the files of a sync folder.
   `main`, the programs built on Debian 12 and the plugins on Debian 13, on x86_64 and on aarch64,
   both as `.deb` files and as RPMs, each tried in a clean container of every release, then the
   release.
-- `tests.yml` — the tests of every pull request: the unit tests of `konedrived`,
-  `konedrive-graph`, `konedrive-reason` and `konedrive-tree`; the window's tests and doc comments;
-  the dead code of the daemon and the window; the Dolphin plugins' tests.
+- `tests.yml` — the tests of every pull request: every test of the workspace but those that need
+  a mounted folder; the window's tests and doc comments in a job of their own; the dead code of the
+  daemon and the window; the Dolphin plugins' tests.
 - `structure.yml` — on every pull request: the guard, the doc comments of all but the window, and
   the generated C++ against the catalogue of sentences (`cargo test -p konedrive-text`).
