@@ -109,9 +109,6 @@ case $package in
         (cd "$tree" && sh scripts/install-session-files.sh "$staging")
         install -m 0755 "$tree/packaging/debian/konedrive.postinst" "$staging/DEBIAN/postinst"
         install -m 0755 "$tree/packaging/debian/konedrive.prerm" "$staging/DEBIAN/prerm"
-        docs="$staging/usr/share/doc/konedrive"
-        mkdir -p "$docs"
-        cp -r "$tree/README.md" "$tree/SECURITY.md" "$tree/docs" "$docs/"
         objects=$(cd "$staging" && find usr/bin -type f)
         ;;
     konedrive-kde)
@@ -132,6 +129,8 @@ case $package in
         [ -f "$prebuilt/kf6/kfileitemaction/konedriveactions.so" ]
         ;;
 esac
+# The license, as Debian's copyright file, is the one document a package carries: the
+# documentation is the repository's, on GitHub (docs/design/packaging.md).
 install -Dm 0644 "$tree/LICENSE" "$staging/usr/share/doc/$package/copyright"
 
 # The libraries the programs or plugins link, as dpkg-shlibdeps names their packages; it reads
