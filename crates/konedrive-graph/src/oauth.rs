@@ -220,7 +220,18 @@ impl OAuthClient {
     }
 
     async fn token_request(&self, form: &[(&str, &str)]) -> Result<TokenResponse, OAuthError> {
-        let url = self.authority.join("token").unwrap();
+        self.post_form("token", form).await
+    }
+
+    /// The app registration's client ID.
+    pub(crate) fn client_id(&self) -> &str {
+        &self.client_id
+    }
+
+    /// Posts `form` to `endpoint` under the authority (`token`, `devicecode`), and reads the
+    /// answer as a `T`, or Microsoft's error.
+    pub(crate) async fn post_form<T: serde::de::DeserializeOwned>(&self, endpoint: &str, form: &[(&str, &str)]) -> Result<T, OAuthError> {
+        let url = self.authority.join(endpoint).unwrap();
         let response = self
             .http
             .post(url)
@@ -231,12 +242,12 @@ impl OAuthClient {
         let status = response.status();
         if status.is_success() {
             return response
-                .json::<TokenResponse>()
+                .json::<T>()
                 .await
-                .map_err(|e| OAuthError::Transient(format!("unreadable token response: {}", e.without_url())));
+                .map_err(|e| OAuthError::Transient(format!("unreadable {endpoint} response: {}", e.without_url())));
         }
         if status.is_server_error() {
-            return Err(OAuthError::Transient(format!("token endpoint returned {status}")));
+            return Err(OAuthError::Transient(format!("{endpoint} endpoint returned {status}")));
         }
         let body: ErrorBody = response
             .json()
