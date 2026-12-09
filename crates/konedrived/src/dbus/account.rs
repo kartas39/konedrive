@@ -5,11 +5,17 @@ use zbus::object_server::InterfaceRef;
 use zbus::zvariant::ObjectPath;
 use zbus::{interface, Connection};
 
-use crate::account::AccountService;
+use crate::account::{AccountService, UserCode};
 use crate::account::state::AccountSnapshot;
 use crate::dbus::fault::Result;
 #[cfg(feature = "dev-tools")]
 use crate::dbus::token_export::TokenExport;
+
+/// A sign-in with a device code as the bus answers it: the code, where to enter it and how many
+/// seconds it works for; empty strings and 0 when no sign-in was started.
+fn told(code: Option<UserCode>) -> (String, String, u32) {
+    code.map_or_else(Default::default, |code| (code.code, code.verification_uri, code.expires_in))
+}
 
 pub(crate) struct Account {
     service: Arc<AccountService>,
@@ -19,6 +25,13 @@ pub(crate) struct Account {
 impl Account {
     async fn begin_sign_in(&self) -> Result<String> {
         Ok(self.service.begin_sign_in().await?)
+    }
+
+    /// `BeginSignIn` with a device code: the code to enter, where, and how many seconds it
+    /// works for.
+    #[zbus(out_args("user_code", "verification_uri", "expires_in"))]
+    async fn begin_sign_in_with_device_code(&self) -> Result<(String, String, u32)> {
+        Ok(told(Some(self.service.begin_sign_in_with_device_code().await?)))
     }
 
     async fn cancel_sign_in(&self) {
@@ -51,6 +64,21 @@ impl Account {
     #[zbus(out_args("sign_in_url"))]
     async fn set_app_registration(&self, client_id: &str, tenant: &str) -> Result<String> {
         Ok(self.service.set_app_registration(client_id, tenant).await?)
+    }
+
+    /// `SetMode`, whose sign-in is with a device code: as `BeginSignInWithDeviceCode`
+    /// answers, all empty and 0 when the switch needs no sign-in.
+    #[zbus(out_args("user_code", "verification_uri", "expires_in"))]
+    async fn set_mode_with_device_code(&self, mode: &str, force: bool) -> Result<(String, String, u32)> {
+        Ok(told(self.service.set_mode_with_device_code(mode, force).await?))
+    }
+
+    /// `SetAppRegistration`, whose sign-in is with a device code: as
+    /// `BeginSignInWithDeviceCode` answers, all empty and 0 for the registration the account
+    /// has already.
+    #[zbus(out_args("user_code", "verification_uri", "expires_in"))]
+    async fn set_app_registration_with_device_code(&self, client_id: &str, tenant: &str) -> Result<(String, String, u32)> {
+        Ok(told(self.service.set_app_registration_with_device_code(client_id, tenant).await?))
     }
 
     #[zbus(property)]

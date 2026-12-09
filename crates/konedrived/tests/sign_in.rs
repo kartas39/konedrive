@@ -1,7 +1,7 @@
-//! `Accounts.SignIn` over a private test bus: a sign-in for a new account belongs to no
-//! account, and the account is made, named by its email, only once it has succeeded; a
-//! sign-in that did not succeed never made anything. Microsoft is wiremock; the wallet is
-//! in memory.
+//! `Accounts.SignIn` and `Accounts.SignInWithDeviceCode` over a private test bus: a sign-in
+//! for a new account belongs to no account, and the account is made, named by its email, only
+//! once it has succeeded; a sign-in that did not succeed never made anything. Microsoft is
+//! wiremock; the wallet is in memory.
 
 mod common;
 
@@ -466,4 +466,108 @@ async fn a_sign_in_chosen_read_write_that_grants_no_writes_runs_read_only() {
     assert_eq!(account.mode().await.unwrap(), "read-only");
     let error = account.last_error().await.unwrap();
     assert!(error.contains("does not allow konedrive to change files in OneDrive"), "{error}");
+}
+
+/// A `SignInWithDeviceCode` that succeeds: the code, its address and its expiry are answered,
+/// the polls go on while nobody has signed in, and the account is made as `SignIn` makes it,
+/// with the scope of the mode chosen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_in_with_a_device_code_makes_the_account_once_the_person_signed_in() {
+    let mut s = setup(Duration::from_secs(10)).await;
+    mock_device_code(&s.server, 900).await;
+    mock_device_code_poll(&s.server, Some("authorization_pending"), 3).await;
+    mock_device_code_poll(&s.server, None, 1).await;
+    let (sign_in, code, address, expires_in) = s.manager.sign_in_with_device_code("", "", "read-write").await.unwrap();
+    assert_eq!((code.as_str(), address.as_str(), expires_in), (USER_CODE, "https://microsoft.com/devicelogin", 900));
+    let (ended, outcome, message, path) = s.next_finished().await;
+    assert_eq!((ended, outcome.as_str(), message.as_str()), (sign_in, SIGNED_IN, "test@outlook.com"));
+    let asked = s.server.received_requests().await.unwrap();
+    let asked = asked.iter().find(|request| request.url.path() == DEVICE_CODE_PATH).expect("a code was asked for");
+    assert!(String::from_utf8_lossy(&asked.body).contains("scope=Files.ReadWrite+User.Read+offline_access"), "the scope of the mode chosen");
+    let account = s.account(&path).await;
+    assert_eq!(account.state().await.unwrap(), "signed-in");
+    assert!(s.config_text().contains("mode = \"read-write\""), "{}", s.config_text());
+    assert_eq!(s.wallet.current(&Slot::Account(id_of(&path))).as_deref(), Some("RT1"));
+    s.there_are(1).await;
+    s.no_more_finished().await;
+}
+
+/// The person declines, Microsoft says the code expired or does not know it: `failed`, with
+/// why, and nothing made.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_in_with_a_device_code_ends_as_microsoft_says() {
+    let mut s = setup(Duration::from_secs(10)).await;
+    mock_device_code(&s.server, 900).await;
+    for (answer, why) in [
+        ("authorization_declined", "The sign-in was declined."),
+        ("expired_token", "The code expired before the sign-in was finished."),
+        ("bad_verification_code", "Microsoft reported an error: bad_verification_code: said"),
+    ] {
+        mock_device_code_poll(&s.server, Some("authorization_pending"), 1).await;
+        mock_device_code_poll(&s.server, Some(answer), 1).await;
+        let (sign_in, ..) = s.manager.sign_in_with_device_code("", "", "read-only").await.unwrap();
+        assert_eq!(s.next_finished().await, (sign_in, FAILED.to_owned(), why.to_owned(), "/".to_owned()));
+        s.there_are(0).await;
+    }
+    s.no_more_finished().await;
+}
+
+/// A code nobody signs in with ends the sign-in once it expires, whatever the polls are
+/// answered: `failed`, and nothing made.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_code_nobody_signs_in_with_ends_when_it_expires() {
+    let mut s = setup(Duration::from_secs(10)).await;
+    mock_device_code(&s.server, 1).await;
+    mock_device_code_poll(&s.server, Some("authorization_pending"), u64::MAX).await;
+    let (sign_in, ..) = s.manager.sign_in_with_device_code("", "", "read-only").await.unwrap();
+    let expired = "The code expired before the sign-in was finished.".to_owned();
+    assert_eq!(s.next_finished().await, (sign_in, FAILED.to_owned(), expired, "/".to_owned()));
+    s.there_are(0).await;
+}
+
+/// A sign-in with a device code is cancelled as any other, and is one at a time with them:
+/// `CancelSignIn` ends it, and a `SignIn` ends one under way, and the other way round.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_in_with_a_device_code_is_cancelled_and_is_one_at_a_time() {
+    let mut s = setup(Duration::from_secs(10)).await;
+    mock_device_code(&s.server, 900).await;
+    mock_device_code_poll(&s.server, Some("authorization_pending"), u64::MAX).await;
+    let cancelled = |number: u32| (number, CANCELLED.to_owned(), String::new(), "/".to_owned());
+
+    let (sign_in, ..) = s.manager.sign_in_with_device_code("", "", "read-only").await.unwrap();
+    assert!(s.manager.cancel_sign_in(sign_in).await.unwrap());
+    assert_eq!(s.next_finished().await, cancelled(sign_in));
+
+    let (with_code, ..) = s.manager.sign_in_with_device_code("", "", "read-only").await.unwrap();
+    let (in_browser, _url) = s.manager.sign_in("", "", "read-only").await.unwrap();
+    assert_eq!(s.next_finished().await, cancelled(with_code));
+    let (with_code, ..) = s.manager.sign_in_with_device_code("", "", "read-only").await.unwrap();
+    assert_eq!(s.next_finished().await, cancelled(in_browser));
+    assert!(s.manager.cancel_sign_in(with_code).await.unwrap());
+    assert_eq!(s.next_finished().await, cancelled(with_code));
+    s.there_are(0).await;
+    s.no_more_finished().await;
+}
+
+/// A registration that does not allow public client flows gives no code: refused `Failed`,
+/// with Microsoft's words, and the sign-in under way goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_code_microsoft_does_not_give_is_refused() {
+    let mut s = setup(Duration::from_secs(10)).await;
+    Mock::given(method("POST"))
+        .and(path(DEVICE_CODE_PATH))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+            "error": "invalid_client", "error_description": "AADSTS70002: The client application must be marked as 'mobile.'"
+        })))
+        .mount(&s.server)
+        .await;
+    let (first, url) = s.manager.sign_in("", "", "read-only").await.unwrap();
+    let refused = s.manager.sign_in_with_device_code("", "", "read-only").await.unwrap_err();
+    let refused = refused.to_string();
+    assert!(refused.contains("Failed") && refused.contains("Microsoft gave no sign-in code: invalid_client: AADSTS70002"), "{refused}");
+    s.no_more_finished().await;
+    assert_eq!(simulate_browser(&url, "code=good-code").await.status(), 200);
+    let (ended, outcome, _, _) = s.next_finished().await;
+    assert_eq!((ended, outcome.as_str()), (first, SIGNED_IN));
+    s.no_more_finished().await;
 }

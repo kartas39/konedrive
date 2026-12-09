@@ -2,8 +2,9 @@
 //!
 //! What the crate offers, by module:
 //!
-//! - The sign-in, in [`oauth`], [`pkce`] and [`loopback`]: the authorization URL and the
-//!   token endpoint, PKCE, the listener for the redirect.
+//! - The sign-in, in [`oauth`], [`pkce`], [`loopback`] and [`device_code`]: the authorization
+//!   URL and the token endpoint, PKCE, the listener for the redirect, and the sign-in with a
+//!   code entered on another device.
 //! - Access tokens for Graph callers, in [`token`], and the store the refresh token is
 //!   kept in, in [`secret`].
 //! - The drive API, in [`drive`]: [`drive::DriveClient`], its items, its errors, the
@@ -15,6 +16,7 @@
 //! What only tests need (a secret store in memory, a pool that starts at a given size) is
 //! built with the feature `testing`, and in this crate's own tests.
 
+pub mod device_code;
 pub mod drive;
 pub mod loopback;
 pub mod oauth;

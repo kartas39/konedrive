@@ -102,19 +102,37 @@ pub(super) async fn settle(accounts: Vec<Arc<AccountService>>) -> Vec<AccountId>
 }
 
 impl AccountService {
-    /// Starts a sign-in and returns the URL the user must open in a browser.
+    /// Starts a sign-in in the browser and returns the URL the user must open in a browser
+    /// ([`begin`](Self::begin)).
+    pub async fn begin_sign_in(self: &Arc<Self>) -> Result<String, AccountError> {
+        self.begin(async |oauth| self.start_in_browser(oauth).await).await
+    }
+
+    /// Starts a sign-in with a device code and returns the code, where to enter it and how
+    /// long it works ([`begin`](Self::begin)): it ends as [`begin_sign_in`](Self::begin_sign_in)'s
+    /// does.
+    pub async fn begin_sign_in_with_device_code(self: &Arc<Self>) -> Result<UserCode, AccountError> {
+        self.begin(async |oauth| Self::start_with_device_code(oauth).await).await
+    }
+
+    /// Starts a sign-in with `start` — in the browser or with a device code — and returns
+    /// what it gave to tell the user.
     ///
     /// The start is one step under the session lock: the state becomes `signing-in`, the
     /// generation is bumped and the cancel channel becomes this attempt's, with nothing of a
     /// cancel or a sign-out in between. So an attempt is live only while the account shows
     /// `signing-in`, and whatever ends that state ends the attempt. A start that is refused
-    /// leaves the state as it was.
+    /// leaves the state as it was; one that `start` cannot make says why in `LastError`.
     ///
     /// What can be refused without the lock is refused before it is taken: the lock is held
     /// across a wallet prompt (a commit) and across a refresh in flight (a sign-out), and an
     /// account that is signed in or signing in answers `Busy` at once, not after them. The
-    /// same is asked again under the lock, which is what decides.
-    pub async fn begin_sign_in(self: &Arc<Self>) -> Result<String, AccountError> {
+    /// same is asked again under the lock, which is what decides. A device code is asked of
+    /// Microsoft under it: a cancel or a sign-out meanwhile waits for that answer.
+    async fn begin<A>(
+        self: &Arc<Self>,
+        start: impl AsyncFnOnce(OAuthClient) -> Result<(Attempt, A), SignInFailure>,
+    ) -> Result<A, AccountError> {
         self.may_begin_sign_in()?;
         if self.state.get().state != SignInState::SignedOut {
             return Err(AccountError::Busy);
@@ -128,8 +146,8 @@ impl AccountService {
         }
         self.state.update(|s| s.clear_error());
         // A read-write account signing in again asks for Files.ReadWrite again (§10).
-        let browser = match Attempt::bind(self.oauth_client(&registration, self.sign_in_mode())).await {
-            Ok(browser) => browser,
+        let (attempt, told) = match start(self.oauth_client(&registration, self.sign_in_mode())).await {
+            Ok(started) => started,
             Err(failure) => {
                 let trouble = AccountTrouble::SignIn(Refused::Failed(failure));
                 let message = trouble.to_string();
@@ -140,16 +158,31 @@ impl AccountService {
                 return Err(AccountError::Failed(message));
             }
         };
-        let url = self.authorize_url(&browser);
         let (cancel_tx, cancel_rx) = oneshot::channel();
         session.generation += 1;
         session.cancel = Some(cancel_tx);
         let generation = session.generation;
         drop(session);
-        let attempt = SignInAttempt { browser, cancel: cancel_rx, generation };
+        let attempt = SignInAttempt { attempt, cancel: cancel_rx, generation };
         let this = Arc::clone(self);
         tokio::spawn(async move { this.finish_sign_in(attempt).await });
-        Ok(url)
+        Ok(told)
+    }
+
+    /// An attempt in the browser with `oauth`, and the URL to open ([`authorize_url`](Self::authorize_url)).
+    pub(super) async fn start_in_browser(&self, oauth: OAuthClient) -> Result<(Attempt, String), SignInFailure> {
+        let browser = BrowserAttempt::bind(oauth).await?;
+        let url = self.authorize_url(&browser);
+        Ok((browser.into(), url))
+    }
+
+    /// An attempt with a device code from Microsoft for `oauth`, and the code. It cannot be
+    /// pinned to an account, as a sign-in in the browser is: the drive it reaches is checked
+    /// once it is made, as for every sign-in.
+    pub(super) async fn start_with_device_code(oauth: OAuthClient) -> Result<(Attempt, UserCode), SignInFailure> {
+        let attempt = DeviceCodeAttempt::request(oauth).await?;
+        let code = attempt.user_code();
+        Ok((attempt.into(), code))
     }
 
     /// What refuses a sign-in whatever the state is; otherwise the app registration the
@@ -166,7 +199,7 @@ impl AccountService {
     /// asks for `Files.ReadWrite` — its password asked for again, with its email
     /// filled in when it is known: from the state, `account.json`, or — after a sign-out,
     /// which forgets both — the `login_hint` `config.toml` keeps.
-    pub(super) fn authorize_url(&self, browser: &Attempt) -> String {
+    pub(super) fn authorize_url(&self, browser: &BrowserAttempt) -> String {
         if !grants_writes(browser.scope()) {
             return browser.picker_url();
         }
@@ -395,17 +428,18 @@ impl AccountService {
     }
 
     async fn finish_sign_in(&self, attempt: SignInAttempt) {
-        let (generation, asked) = (attempt.generation, attempt.browser.scope());
+        let (generation, asked) = (attempt.generation, attempt.attempt.scope());
         match self.complete_sign_in(attempt).await {
             Ok((tokens, browser)) => self.commit_sign_in(generation, asked, tokens, browser).await,
             Err(failure) => self.abort_sign_in(generation, Refused::Failed(failure), None).await,
         }
     }
 
-    /// Waits for the browser and exchanges the code, without touching shared state: the
-    /// caller decides whether the result still applies.
-    pub(super) async fn complete_sign_in(&self, attempt: SignInAttempt) -> Result<(TokenResponse, Answer), SignInFailure> {
-        attempt.browser.tokens(self.sign_in_timeout, attempt.cancel).await
+    /// Waits for the tokens — the browser and the exchange of its code, or the polls of a
+    /// device code — without touching shared state: the caller decides whether the result
+    /// still applies. The browser's request comes with them, still unanswered.
+    pub(super) async fn complete_sign_in(&self, attempt: SignInAttempt) -> Result<(TokenResponse, Option<Answer>), SignInFailure> {
+        attempt.attempt.tokens(self.sign_in_timeout, attempt.cancel).await
     }
 
     /// The other accounts the guard cannot tell apart from this drive ([`settle`]).
@@ -461,13 +495,14 @@ impl AccountService {
     /// without ever touching Secret Service. The guard is fail-closed: a drive that cannot
     /// be asked for refuses the sign-in too.
     ///
-    /// `browser` is told what came of it: signed in, or the sentence `LastError` gets. A
-    /// sign-in that is dropped says nothing, and the browser reads to look at KOneDrive.
-    async fn commit_sign_in(&self, generation: u64, asked: &'static str, tokens: TokenResponse, browser: Answer) {
+    /// `browser`, a sign-in in the browser's, is told what came of it: signed in, or the
+    /// sentence `LastError` gets. A sign-in that is dropped says nothing, and the browser reads
+    /// to look at KOneDrive.
+    async fn commit_sign_in(&self, generation: u64, asked: &'static str, tokens: TokenResponse, browser: Option<Answer>) {
         let signed_in = match attempt::confirm(tokens, self.graph()).await {
             Ok(signed_in) => signed_in,
             Err(failure) => {
-                self.abort_sign_in(generation, Refused::Failed(failure), Some(browser)).await;
+                self.abort_sign_in(generation, Refused::Failed(failure), browser).await;
                 return;
             }
         };
@@ -484,8 +519,8 @@ impl AccountService {
         let state = self.state.get().state;
         if state != SignInState::SigningIn {
             tracing::warn!(
-                "the sign-in of account {:?} is dropped: the browser answered, but the account was {state:?} by \
-                 then, no longer signing in; signing in again works",
+                "the sign-in of account {:?} is dropped: its tokens came, but the account was {state:?} by then, \
+                 no longer signing in; signing in again works",
                 self.id
             );
             return;
@@ -494,7 +529,7 @@ impl AccountService {
             Ok(recorded) => recorded,
             Err(refused) => {
                 drop(session);
-                self.abort_sign_in(generation, refused, Some(browser)).await;
+                self.abort_sign_in(generation, refused, browser).await;
                 return;
             }
         };
@@ -503,12 +538,14 @@ impl AccountService {
                 self.unclaim(&identity.drive);
             }
             drop(session);
-            self.abort_sign_in(generation, e, Some(browser)).await;
+            self.abort_sign_in(generation, e, browser).await;
             return;
         }
         drop(session);
         // Said before the name and the quota are asked for: the sign-in is decided.
-        browser.say(&signed_in_sentence(identity.email.as_deref()));
+        if let Some(browser) = browser {
+            browser.say(&signed_in_sentence(identity.email.as_deref()));
+        }
         self.refresh_account_info().await;
     }
 
