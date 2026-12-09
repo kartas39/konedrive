@@ -30,7 +30,6 @@ fn input<'a>(list: &'a AccountList) -> StatusInput<'a> {
         record: list.record(PATH),
         now: NOW,
         home: "/home/u",
-        folder_refusal: "",
         history_shown: false,
         search: "",
     }

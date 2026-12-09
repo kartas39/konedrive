@@ -88,20 +88,29 @@ fn within(folder: &str, other: &str) -> Option<bool> {
     folder.starts_with(&format!("{}/", other.trim_end_matches('/'))).then_some(false)
 }
 
-/// Why `path` cannot be an account's folder; empty for a folder that can.
-pub fn refusal(check: FolderCheck, path: &str, home: &str) -> String {
+/// What the window says of a folder picked or typed that cannot be the account's folder: what to
+/// choose instead, first, as the title of its message, and what is wrong with this one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderRefusal {
+    pub title: &'static str,
+    pub reason: String,
+}
+
+/// What the window says of `path`, which is `check`; `None` for a folder that can be the
+/// account's. Every refusal is answered the same way, by choosing another folder: the window's
+/// own message offers it, or the field it was typed in.
+pub fn refusal(check: FolderCheck, path: &str, home: &str) -> Option<FolderRefusal> {
     let folder = folder_text::text(path, home);
-    match check {
-        FolderCheck::Free => String::new(),
-        FolderCheck::Missing => format!("There is no folder {folder}. Create it first, or choose another folder."),
-        FolderCheck::NotEmpty => format!("{folder} is not an empty folder. Choose an empty folder for your OneDrive."),
-        FolderCheck::AnotherAccountsFolder => format!("{folder} is already the folder of another OneDrive. Choose another folder."),
-        FolderCheck::InsideAnotherAccountsFolder => {
-            format!("{folder} is inside the folder of another OneDrive. Choose a folder outside it.")
-        }
-        FolderCheck::ItsOwnFolder => format!("{folder} is already this OneDrive's folder. Choose another empty folder."),
-        FolderCheck::InsideItsOwnFolder => format!("{folder} is inside this OneDrive's folder. Choose a folder outside it."),
-    }
+    let (title, reason) = match check {
+        FolderCheck::Free => return None,
+        FolderCheck::Missing => ("Choose Another Folder", format!("There is no folder {folder}.")),
+        FolderCheck::NotEmpty => ("Choose an Empty Folder", format!("{folder} is not empty. Hidden files count too.")),
+        FolderCheck::AnotherAccountsFolder => ("Choose Another Folder", format!("{folder} is already the folder of another account.")),
+        FolderCheck::InsideAnotherAccountsFolder => ("Choose Another Folder", format!("{folder} is inside the folder of another account.")),
+        FolderCheck::ItsOwnFolder => ("Choose Another Folder", format!("{folder} is already this account's folder.")),
+        FolderCheck::InsideItsOwnFolder => ("Choose Another Folder", format!("{folder} is inside this account's folder.")),
+    };
+    Some(FolderRefusal { title, reason })
 }
 
 #[cfg(test)]
