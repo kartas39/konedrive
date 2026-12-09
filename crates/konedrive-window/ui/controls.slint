@@ -151,8 +151,8 @@ export component LinkLabel inherits Text {
 // children.
 export component FormCard inherits HorizontalLayout {
     in property <length> top-margin: K.large;
-    padding-left: K.large;
-    padding-right: K.large;
+    padding-left: K.page-margin;
+    padding-right: K.page-margin;
     padding-top: top-margin;
     Rectangle {
         horizontal-stretch: 1;
@@ -172,8 +172,8 @@ export component FormCard inherits HorizontalLayout {
 // The title of the card under it, as Fluent's BodyStrong.
 export component FormHeader inherits HorizontalLayout {
     in property <string> title;
-    padding-left: K.large;
-    padding-right: K.large;
+    padding-left: K.page-margin;
+    padding-right: K.page-margin;
     padding-top: K.large * 2;
     HorizontalLayout {
         horizontal-stretch: 1;
@@ -190,8 +190,8 @@ export component FormHeader inherits HorizontalLayout {
 // The words under a section's header.
 export component FormSectionText inherits HorizontalLayout {
     in property <string> text;
-    padding-left: K.large;
-    padding-right: K.large;
+    padding-left: K.page-margin;
+    padding-right: K.page-margin;
     padding-top: K.small;
     HorizontalLayout {
         horizontal-stretch: 1;
@@ -463,8 +463,8 @@ export component InlineMessage inherits HorizontalLayout {
     in property <string> kind: "error";
     in property <bool> closable;
     callback closed();
-    padding-left: K.large;
-    padding-right: K.large;
+    padding-left: K.page-margin;
+    padding-right: K.page-margin;
     padding-top: K.large;
     Rectangle {
         horizontal-stretch: 1;

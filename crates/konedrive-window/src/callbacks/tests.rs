@@ -840,3 +840,16 @@ fn the_cards_widen_with_the_window() {
     // The window less the sidebar, 256 px, and the page's margins.
     assert!(width > 1250.0, "History's card is {width} wide");
 }
+
+/// At the size the window opens with, Status shows History without scrolling.
+#[test]
+fn the_window_opens_with_history_in_sight() {
+    let (window, _live) = live(one_account());
+    window.window().set_size(slint::LogicalSize::new(64.0 * 16.0, 50.0 * 16.0));
+    let history = labelled(&window, "History")
+        .into_iter()
+        .find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button))
+        .expect("History");
+    let bottom = history.absolute_position().y + history.size().height;
+    assert!(bottom <= 800.0, "History ends at {bottom}");
+}

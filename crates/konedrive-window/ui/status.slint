@@ -530,8 +530,8 @@ export component StatusPage inherits Rectangle {
             if Store.status.working: StorageCard { }
             // Each way: its speed over the last two minutes, and what is left.
             if Store.status.working: HorizontalLayout {
-                padding-left: K.large;
-                padding-right: K.large;
+                padding-left: K.page-margin;
+                padding-right: K.page-margin;
                 padding-top: K.large;
                 spacing: K.large;
                 TransferCard {
@@ -562,8 +562,8 @@ export component StatusPage inherits Rectangle {
             }
             // The account's transfer pool, shared by both ways.
             if Store.status.working: HorizontalLayout {
-                padding-left: K.large;
-                padding-right: K.large;
+                padding-left: K.page-margin;
+                padding-right: K.page-margin;
                 padding-top: K.small;
                 alignment: center;
                 DimLabel {

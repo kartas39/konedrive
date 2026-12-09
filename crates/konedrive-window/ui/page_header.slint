@@ -126,8 +126,8 @@ export component PageHeader inherits VerticalLayout {
         height: 64px;
         background: K.header;
         HorizontalLayout {
-            padding-left: K.grid;
-            padding-right: K.grid;
+            padding-left: K.page-margin;
+            padding-right: K.page-margin;
             spacing: K.large + 4px;
             if root.narrow: VerticalLayout {
                 alignment: center;
@@ -253,8 +253,8 @@ export component PageHeader inherits VerticalLayout {
         }
     }
     if root.account-page: HorizontalLayout {
-        padding-left: K.grid;
-        padding-right: K.grid;
+        padding-left: K.page-margin;
+        padding-right: K.page-margin;
         padding-bottom: K.large;
         alignment: start;
         PageTabs {
