@@ -109,8 +109,9 @@ The user guide and the README show that fingerprint.
   ```
 
   The next release is signed with it. dnf and zypper then ask each user to trust the new key,
-  which they take from the site; on Debian and Ubuntu each user downloads the key again, with the
-  user guide's first command.
+  which they take from the site; on Debian and Ubuntu each user takes the new key with the user
+  guide's commands for them ([user-guide.md](user-guide.md#install)), the same as for a first
+  install: its fingerprint is checked before it replaces the old key.
 
 ## Writing release notes
 

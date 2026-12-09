@@ -58,17 +58,19 @@ sudo zypper addrepo --refresh https://kartas39.github.io/konedrive/rpm/konedrive
 sudo zypper install konedrive konedrive-kde
 ```
 
-Debian and Ubuntu: take KOneDrive's key first, and look at its fingerprint.
+Debian and Ubuntu: download KOneDrive's key first, and look at its fingerprint.
 
 ```
-sudo wget -qO /etc/apt/keyrings/konedrive.asc https://kartas39.github.io/konedrive/konedrive.asc
-gpg --show-keys /etc/apt/keyrings/konedrive.asc
+wget -qO ~/konedrive.asc https://kartas39.github.io/konedrive/konedrive.asc
+gpg --show-keys ~/konedrive.asc
 ```
 
 The fingerprint it prints must be `145E4B528FDC2ED98ADF58EEC37920A892138E88`. If it is not, delete
-`/etc/apt/keyrings/konedrive.asc` and stop. Then add the repository and install:
+`~/konedrive.asc` and stop. Then put the key where apt takes it, add the repository and install:
 
 ```
+sudo install -m 644 ~/konedrive.asc /etc/apt/keyrings/konedrive.asc
+rm ~/konedrive.asc
 sudo wget -qO /etc/apt/sources.list.d/konedrive.sources https://kartas39.github.io/konedrive/deb/konedrive.sources
 sudo apt update
 sudo apt install konedrive konedrive-kde
