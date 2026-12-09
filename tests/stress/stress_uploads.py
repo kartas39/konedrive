@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Stress-tests konedrive's uploads by driving a real, running daemon through `konedrivectl` and
-the filesystem — see `tests/stress/README.md` for what this is, why it is plain Python, and how
-to run it.
+the filesystem — see `tests/stress/README.md` for what this is and how to run it.
 
 It refuses to run unless `--account` names a test account — one whose drive is listed in
 `write_test_drive_ids` in the daemon's `config.toml` (`account_guard.py`) — that is already
 read-write, works only
-inside `<folder>/konedrive-stress-<time>/` (plus one temporary directory outside the folder, for
+inside `<folder>/konedrive-stress-<time>-<pid>/` (plus one temporary directory outside the folder, for
 scenarios that move things out and, mostly, back in) and, by default, leaves everything it made in
-place afterwards, locally and in OneDrive, so a run can be inspected; pass `--cleanup` for the old
-behaviour of deleting it all at the end. Every scenario is checked three ways once the upload queue
+place afterwards, locally and in OneDrive, so a run can be inspected; pass `--cleanup` to delete
+it all at the end. Every scenario is checked three ways once the upload queue
 drains: no blocked rows are left, nothing of this run is stuck in `not-uploaded`, and —
 after `sync refresh` — the local and OneDrive item counts agree; then, read-only against Graph
 itself (`graph_check.py`), the run folder's actual content in OneDrive is compared file by file
