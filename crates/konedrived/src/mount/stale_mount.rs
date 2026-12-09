@@ -71,8 +71,8 @@ fn ask_statistics(folder: &Path) -> StatisticsAnswer {
 /// Whether `folder` carries the mount of a daemon that is gone: a FUSE mount lies over it
 /// and refuses its statistics as not connected. For a folder the table of mounts does not
 /// name (the table could not be read), what the folder's own attributes say is left to go
-/// by.
-fn is_stale_mount_at(folder: &Path) -> bool {
+/// by. Only read.
+pub(crate) fn is_stale_mount_at(folder: &Path) -> bool {
     if is_mounted(folder) {
         return decide_is_mount_stale(ask_statistics(folder));
     }
@@ -82,9 +82,15 @@ fn is_stale_mount_at(folder: &Path) -> bool {
 /// Takes off the stale mount on `folder`, when there is one.
 pub(crate) fn unmount_stale_mount(folder: &Path) {
     if is_stale_mount_at(folder) {
-        tracing::warn!("{} carries the mount of a daemon that is gone; taking it off", folder.display());
-        let _ = std::process::Command::new("fusermount3").arg("-u").arg("-z").arg(folder).status();
+        take_off_stale_mount(folder);
     }
+}
+
+/// Takes off the mount on `folder`, found stale ([`is_stale_mount_at`]): detached at once
+/// (`fusermount3 -u -z`).
+pub(crate) fn take_off_stale_mount(folder: &Path) {
+    tracing::warn!("{} carries the mount of a daemon that is gone; taking it off", folder.display());
+    let _ = std::process::Command::new("fusermount3").arg("-u").arg("-z").arg(folder).status();
 }
 
 #[cfg(test)]

@@ -101,57 +101,67 @@ impl Baloo {
     /// program, and for a disabled `Baloo` — which is what the caller
     /// persists to decide whether a later Forget should take it off again.
     pub(crate) async fn exclude(&self, folder: &Path) -> bool {
-        self.run(&["config", "add", "excludeFolders"], folder).await
+        self.run(&["config", "add", "excludeFolders"], folder).await == Ok(true)
     }
 
     /// Takes the exclusion back off. Best-effort like `exclude`: search
     /// settings are not worth anything failing over, including a Forget.
-    pub(crate) async fn include_again(&self, folder: &Path) {
-        self.run(&["config", "rm", "excludeFolders"], folder).await;
+    /// Whether it is settled: Baloo took it off, or refused (a folder not on
+    /// its list), or there is no Baloo to ask — none installed, or a disabled
+    /// one. `false` when one could not be started or did not answer in time,
+    /// for a caller that asks again later (the start's clean-up of an
+    /// account that is gone, `daemon/manager/unowned_tokens.rs`).
+    pub(crate) async fn include_again(&self, folder: &Path) -> bool {
+        self.run(&["config", "rm", "excludeFolders"], folder).await != Err(NoAnswer::Failed)
     }
 
-    async fn run(&self, args: &[&str], folder: &Path) -> bool {
-        let Some(program) = &self.program else { return false };
+    /// Whether Baloo did what `args` asks of `folder`, or why it gave no answer.
+    async fn run(&self, args: &[&str], folder: &Path) -> Result<bool, NoAnswer> {
+        let Some(program) = &self.program else { return Err(NoAnswer::NotInstalled) };
         let mut command = tokio::process::Command::new(program);
         command.args(args).arg(folder);
         let description = format!("{} {}", args.join(" "), folder.display());
-        let Ok(output) = self.output(command, &description).await else { return false };
+        let output = self.output(command, &description).await?;
         if output.status.success() {
             tracing::info!("Baloo: {description}");
-            true
+            Ok(true)
         } else {
             tracing::warn!("Baloo refused `{description}`: {}", String::from_utf8_lossy(&output.stderr).trim());
-            false
+            Ok(false)
         }
     }
 
     /// Runs `command` under `self.timeout`, `kill_on_drop` set so a timed-out
     /// child is killed rather than left running. A missing program, one that
     /// failed to spawn, and one that did not answer in time are all logged
-    /// once and treated alike by the caller: `Err(())` here, "carry on"
-    /// there — search settings are never worth failing a registration or a
-    /// Forget over.
-    async fn output(
-        &self,
-        mut command: tokio::process::Command,
-        description: &str,
-    ) -> Result<std::process::Output, ()> {
+    /// once, and are no answer: "carry on" for a registration or a Forget —
+    /// search settings are never worth failing one over.
+    async fn output(&self, mut command: tokio::process::Command, description: &str) -> Result<std::process::Output, NoAnswer> {
         command.kill_on_drop(true);
         match tokio::time::timeout(self.timeout, command.output()).await {
             Ok(Ok(output)) => Ok(output),
             Ok(Err(e)) => {
                 tracing::info!("Baloo is not available ({e}); nothing to keep out of it");
-                Err(())
+                Err(if e.kind() == std::io::ErrorKind::NotFound { NoAnswer::NotInstalled } else { NoAnswer::Failed })
             }
             Err(_) => {
                 tracing::warn!(
                     "Baloo did not answer `{description}` within {:?}; treating it as unavailable",
                     self.timeout
                 );
-                Err(())
+                Err(NoAnswer::Failed)
             }
         }
     }
+}
+
+/// Why Baloo gave no answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NoAnswer {
+    /// There is none to ask: no program, or a disabled `Baloo`.
+    NotInstalled,
+    /// Its program could not be started, or did not answer in time.
+    Failed,
 }
 
 /// Every folder a `baloofilerc` excludes: the `[General]` group's `exclude

@@ -3,6 +3,7 @@
 //! it, or when the folder is the user's own again.
 
 use std::fs;
+use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
@@ -38,29 +39,45 @@ pub(in crate::mount) fn remove_write_bits(folder: &Path) {
 /// Gives the owner's write bits back to everything in the folder on disk, the folder first.
 /// `folder` must be the folder itself, not a mount over it. Blocking: it walks the folder.
 /// Outside `mount` it is called for a folder that is forgotten while no mount lies over it
-/// (`sync_tasks::stop_order::forget_folder_without_mount`).
-pub(crate) fn restore_write_bits(folder: &Path) {
-    set_modes(folder, WriteBits::Present);
+/// (`sync_tasks::stop_order::forget_folder_without_mount`). Whether every mode is so now.
+pub(crate) fn restore_write_bits(folder: &Path) -> bool {
+    set_modes(folder, WriteBits::Present)
+}
+
+/// Whether `error`, met on the way to an entry, means that nothing is there: the entry is gone,
+/// or a component of its path is no directory now.
+fn is_not_there(error: &io::Error) -> bool {
+    matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
 }
 
 /// Sets the modes of everything at and below `path`, with or without the write bits: of a
 /// directory, of a regular file, and of nothing else. A mode is written only where it
-/// differs.
-fn set_modes(path: &Path, write_bits: WriteBits) {
-    let Ok(metadata) = fs::symlink_metadata(path) else { return };
+/// differs. Whether every mode is so now: an entry that went meanwhile has none to set.
+fn set_modes(path: &Path, write_bits: WriteBits) -> bool {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) => return is_not_there(&error),
+    };
     let wanted = match (metadata.is_dir(), metadata.is_file()) {
         (true, _) => to_mode_bits(EntryKind::Directory, write_bits),
         (_, true) => to_mode_bits(EntryKind::File, write_bits),
-        _ => return,
+        _ => return true,
     };
+    let mut set = true;
     if metadata.permissions().mode() & 0o777 != wanted {
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(wanted));
+        set = fs::set_permissions(path, fs::Permissions::from_mode(wanted)).map_or_else(|error| is_not_there(&error), |()| true);
     }
     if metadata.is_dir() {
-        for entry in fs::read_dir(path).into_iter().flatten().flatten() {
-            set_modes(&entry.path(), write_bits);
+        match fs::read_dir(path) {
+            Ok(entries) => {
+                for entry in entries {
+                    set &= entry.is_ok_and(|entry| set_modes(&entry.path(), write_bits));
+                }
+            }
+            Err(error) => set &= is_not_there(&error),
         }
     }
+    set
 }
 
 impl BackingDirectory {

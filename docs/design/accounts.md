@@ -74,6 +74,7 @@ Every object a client may call is on the bus before the bus name is claimed
 5. Every object is exported. Only then is `org.konedrive.Daemon` claimed.
 6. Every folder is brought up, one after another: mounted, and its sync started. A panic in one
    leaves that folder down, saying so, and the next is brought up all the same.
+   Beside it, what accounts no longer in `config.toml` left is undone (§4.4).
 7. The watchers of the network, power and metering start. When a task the daemon needs ends, it
    exits with a failure, and systemd starts it again ([packaging.md](packaging.md) §3).
 
@@ -154,6 +155,7 @@ refused, and `Accounts.LastError` names the file and the reason.
 | The configuration | `~/.config/konedrive/config.toml` |
 | The store | `$XDG_STATE_HOME/konedrive/accounts/<id>/fuse.sqlite` |
 | Cached profile, quota, last token's scopes and drive | `…/accounts/<id>/account.json` |
+| The folder, as `config.toml` records it | `…/accounts/<id>/folder.toml` (§4.4) |
 | Refresh token | the Secret Service (§4.4) |
 | The folder's root id and drive | `user.konedrive.root`, `user.konedrive.drive` (§6.3) |
 | Thumbnails | the freedesktop cache, keyed by file URI |
@@ -168,6 +170,32 @@ attributes `application=konedrive`, `kind=account-refresh-token` and `account=<i
 item has `kind=refresh-token`. The `kind`s differ because a Secret Service search matches every item
 whose attributes *include* the ones asked for: with an `account` attribute alone, a search for the
 version-1 item would find every account's too. The access token stays in the daemon's memory.
+
+**An account gone from `config.toml`.** A token can outlive its account: an adding that fails
+after storing it, with a wallet that then refuses the delete (§8.2), or an account taken out of
+`config.toml` by hand. At every start, once the bus name is claimed, the daemon undoes what such an
+account left, in the order `Remove` does (`daemon/manager/unowned_tokens.rs`):
+
+1. its token is deleted from the wallet;
+2. its folder is given back as Forget leaves it (§7.2), by `accounts/<id>/folder.toml`: the
+   account's own copy of its `[accounts.root]`, which every start keeps equal to `config.toml`'s.
+   Only a folder whose directory still carries the recorded root id is given back, and only one
+   no other account has;
+3. its directory `accounts/<id>/` is removed.
+
+Such an account is one with `accounts/<id>/` and neither an entry in `config.toml` nor a place among
+the accounts the daemon runs. Version 1's item goes too, once the file was migrated (§9) and no
+account still has `legacy_token`. The wallet is not searched: another configuration's daemon may
+keep its tokens in it. Its entry in Places goes the next time the window writes Places
+([desktop.md](desktop.md) §4).
+
+What cannot be done now waits for the next start, with a line in the journal, and the directory
+stays as the record of it: a locked wallet (it is never unlocked, and a prompt is dismissed unseen),
+a mount that still lies over the folder, Baloo not answering. A wallet or folder that does not
+answer in 10 s waits the same way. Nothing is touched while `config.toml` cannot be read.
+
+The price: an account taken out by hand loses its store, with its pins, conflicts and unsent
+changes. The files in its folder stay.
 
 ## 5. On the bus
 
@@ -259,6 +287,8 @@ registration that fails leaves nothing recorded.
   its write bits back, removes the store, and takes off the Baloo exclusion this daemon added. The
   folder is a plain directory again, with the downloaded files and the user's own. Unsent changes
   stay only on this computer: a client warns first with `UploadQueue.UnsentCount`.
+  It removes `folder.toml` first (§4.4); if that fails, Forget is refused with `Failed` and
+  nothing changes.
 
 ## 8. Adding and removing
 
@@ -314,7 +344,8 @@ the new account, `cancelled`, `already-added` with the account that has the driv
 
 A step that fails takes back what the steps before it made. The entry is written before the token,
 so a daemon that stops in between leaves a signed-out account anybody can see, sign in or remove,
-never a token no account owns.
+never a token no account owns. A token the wallet stored but then refuses to delete stays, and so
+does `accounts/<id>/`: the next start that finds the wallet open deletes both (§4.4).
 
 **The label** is the email, or the first free one of `<email> 2`, `<email> 3`, …. With no usable
 email it is `Personal`, `Personal 2`, …. Only the drive decides whether an account is added already.

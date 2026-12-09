@@ -195,6 +195,49 @@ async fn a_retirement_forgets_the_folder_and_takes_no_registration_afterwards() 
     assert_eq!(service.retire().await.unwrap(), None, "an account with no folder is retired all the same");
 }
 
+/// The account's own record of its folder says what `config.toml` does: written with it, and
+/// gone with a Forget.
+#[tokio::test]
+async fn a_forget_takes_the_accounts_own_record_of_its_folder_with_it() {
+    let (service, _clock) = make_service();
+    let folder = tempfile::tempdir().unwrap();
+    let record = service.wiring.persist.record.clone();
+    let root = crate::folder::root::SyncRoot { path: folder.path().to_owned(), root_id: "root-id".into() };
+    service.save_root(Some(&crate::account_folder::persisted::Persisted::of(&root, true))).unwrap();
+    let recorded = crate::config::folder_record::read(&record).unwrap().map(|root| (root.path, root.baloo_excluded));
+    assert_eq!(recorded, Some((folder.path().to_owned(), true)));
+
+    stage_folder(&service, folder.path(), Sync::Stopped(Why::CannotStart(store_failed())), None).await;
+    service.unregister_root().await.unwrap();
+    assert!(!record.exists());
+}
+
+/// A record that cannot be removed refuses the Forget before anything is changed: the folder
+/// stays registered, and recorded in both.
+#[tokio::test]
+async fn a_forget_whose_record_cannot_go_is_refused_and_changes_nothing() {
+    // SAFETY: no arguments, no failure. Root removes a file whatever the directory's mode.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let (service, _clock) = make_service();
+    let folder = tempfile::tempdir().unwrap();
+    let record = service.wiring.persist.record.clone();
+    let root = crate::folder::root::SyncRoot { path: folder.path().to_owned(), root_id: "root-id".into() };
+    service.save_root(Some(&crate::account_folder::persisted::Persisted::of(&root, false))).unwrap();
+    stage_folder(&service, folder.path(), Sync::Stopped(Why::CannotStart(store_failed())), None).await;
+    let directory = record.parent().unwrap().to_owned();
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+    let refused = service.unregister_root().await;
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(matches!(refused, Err(SyncError::Config(_))), "{refused:?}");
+    assert!(service.root().is_some(), "the folder stays registered");
+    assert!(record.exists());
+    assert!(service.persisted_root().is_some(), "and recorded in config.toml");
+}
+
 #[tokio::test]
 async fn nothing_is_unsent_for_an_account_with_no_folder() {
     let (service, _clock) = make_service();

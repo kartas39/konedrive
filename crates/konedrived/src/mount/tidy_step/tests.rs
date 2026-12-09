@@ -3,7 +3,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use super::{list_directories, lists_fuse_mount_at, read_served_folders, tidy_folder, tidy_served_folders};
+use super::{give_back_folder, list_directories, lists_fuse_mount_at, read_served_folders, tidy_folder, tidy_served_folders};
 
 /// What a file manager is told to read again: the folder first, then every directory in it,
 /// and no file.
@@ -46,6 +46,29 @@ fn a_folder_that_is_tidied_loses_its_write_bits() {
     assert_eq!((mode(&folder), mode(&folder.join("docs")), mode(&folder.join("docs/a.txt"))), (0o555, 0o555, 0o444));
     // The test's own directory is removed with its write bits.
     crate::mount::backing_directory::restore_write_bits(&folder);
+}
+
+/// A tidied folder given back for good has its write bits again; one whose entries cannot be
+/// reached is not given back, and says so.
+#[test]
+fn a_folder_given_back_has_its_write_bits_unless_one_cannot_be_set() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("folder");
+    fs::create_dir_all(folder.join("docs")).unwrap();
+    fs::write(folder.join("docs/a.txt"), b"a").unwrap();
+    tidy_folder(&folder);
+    assert!(give_back_folder(&folder));
+    assert_eq!((mode(&folder), mode(&folder.join("docs")), mode(&folder.join("docs/a.txt"))), (0o755, 0o755, 0o644));
+
+    assert!(give_back_folder(&dir.path().join("gone")), "nothing is there to give back");
+    // SAFETY: no arguments, no failure. Root reaches a directory whatever its mode.
+    if unsafe { libc::geteuid() } != 0 {
+        let closed = dir.path().join("closed");
+        fs::create_dir_all(closed.join("folder")).unwrap();
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(!give_back_folder(&closed.join("folder")), "an entry that cannot be reached");
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
+    }
 }
 
 /// Every folder the configuration records as showing OneDrive is tidied, and no other.

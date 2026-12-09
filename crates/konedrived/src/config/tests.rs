@@ -64,6 +64,7 @@ fn each_account_has_its_own_files() {
             dir: "/tmp/x/accounts/3f9a1c0e5b7d".into(),
             account_cache: "/tmp/x/accounts/3f9a1c0e5b7d/account.json".into(),
             tree_db: "/tmp/x/accounts/3f9a1c0e5b7d/fuse.sqlite".into(),
+            folder_record: "/tmp/x/accounts/3f9a1c0e5b7d/folder.toml".into(),
         })
     );
     for bad in ["", "..", "../../etc/xx", "3F9A1C0E5B7D", "3f9a1c0e5b7", "my-account"] {

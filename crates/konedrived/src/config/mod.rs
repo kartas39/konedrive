@@ -16,6 +16,7 @@
 mod app_registration;
 mod atomic;
 mod config_trouble;
+pub(crate) mod folder_record;
 mod ids;
 pub(crate) mod migrate;
 mod model;
