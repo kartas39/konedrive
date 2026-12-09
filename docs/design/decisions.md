@@ -74,10 +74,12 @@ security](#5-account-and-security), [the desktop](#6-the-desktop), [testing](#7-
 
 ### 1.6 Read before write
 
-- **Decision.** Reading is the default: a new account is read-only, and changes are taken and
-  uploaded only in a folder whose account was switched to read-write ([writes.md](writes.md) §2).
+- **Decision.** Writing is chosen, never assumed: as an account is added, the user chooses
+  read-only or read-write (Two-way sync in the window), with neither chosen for them, and changes
+  are taken and uploaded only in a folder whose account is read-write ([writes.md](writes.md) §2).
 - **Why.** A read-only client is safe to run against a live account: a bug cannot damage the copy
-  in OneDrive, and Microsoft refuses any write made with its token (§5.4).
+  in OneDrive, and Microsoft refuses any write made with its token (§5.4). Asking at the adding
+  costs one click and spares a second sign-in to whoever wants two-way sync.
 - **Trade-off.** A read-only folder refuses every change a program makes (`EROFS`).
 
 ### 1.7 A folder an older konedrive kept is not taken over
@@ -554,8 +556,9 @@ answer a user already knows, it is followed.
 ### 5.4 Scope `Files.Read` for a read-only account
 
 - **Decision.** A read-only account asks for `Files.Read User.Read offline_access`, at the
-  authorization, the code exchange and every refresh alike, and a new account always signs in so. A
-  read-write account asks for `Files.ReadWrite` instead ([accounts.md](accounts.md) §10).
+  authorization, the code exchange and every refresh alike, and a new account chosen read-only
+  signs in so. A read-write account, and a new one chosen read-write, asks for `Files.ReadWrite`
+  instead ([accounts.md](accounts.md) §10).
 - **Why.** Microsoft refuses any write made with a `Files.Read` token, so "nothing is written to
   OneDrive" is enforced by the server, not by the client's discipline. Microsoft may still answer a
   read-only request with a token that can write, from consent it keeps: the daemon uses it to read
@@ -565,9 +568,10 @@ answer a user already knows, it is followed.
 ### 5.5 The mode is the user's choice, and the token decides it
 
 - **Decision.** Every account has a mode, `read-only` or `read-write`, in `config.toml`, a new
-  account read-only. `Account.Mode` publishes the mode it runs in: read-write only while
-  `config.toml` says so and its last token was granted `Files.ReadWrite` for the account's own
-  drive. The switch to read-write signs in again, pinned to the account. While the account may not
+  account the one chosen as it was added (§1.6). `Account.Mode` publishes the mode it runs in:
+  read-write only while `config.toml` says so and its last token was granted `Files.ReadWrite` for
+  the account's own drive. The switch to read-write signs in again, pinned to the account; a new
+  account chosen read-write needs no switch, its own sign-in asks for it. While the account may not
   write, all sending of its folder is held, and an upload asks again between fragments
   (`SendingHolds`; [writes.md](writes.md) §2).
 - **Why.** Microsoft, not the client, then decides whether a write can happen. Publishing the mode
@@ -575,8 +579,8 @@ answer a user already knows, it is followed.
   password again with the account's email filled in, so a stray click cannot make another account
   writable.
 - **Trade-off.** Once an account is read-write, nothing but the user's own switch stands between a
-  change in its folder and OneDrive. A read-write account that loses its grant turns read-only until
-  it signs in for it again.
+  change in its folder and OneDrive. A read-write account that loses its grant, or a new one whose
+  sign-in was not granted it, runs read-only until it signs in for it again.
 
 ### 5.6 An access-token export for test runs, in development builds only
 

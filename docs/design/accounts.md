@@ -11,7 +11,8 @@ access mode is in [writes.md](writes.md) §2; the D-Bus API, the window and the 
 
 - Several Microsoft accounts, personal or work or school, each with its own folder, Places entry,
   history, conflicts and list of what can't be shown in the folder.
-- Every account is read-only until the user switches it to read-write (§10).
+- Every account is read-only or read-write, as the user chose when adding it, and switched at will
+  afterwards (§10).
 - The window shows one account at a time, chosen in a switcher at the top of its sidebar; the tray
   has an icon for each, or one for them all ([desktop.md](desktop.md) §4, §5).
 - A Microsoft account is connected once. A sign-in of an account as another Microsoft account than
@@ -29,7 +30,7 @@ access mode is in [writes.md](writes.md) §2; the D-Bus API, the window and the 
 | Id | 12 random lowercase hexadecimal characters, none of another account's. It names the account's D-Bus object, its state directory and its Places entry; nobody types it |
 | Label | The name people see and type. Set to the account's email when it is added (§8.2), and renamed at will. Trimmed; 1 to 40 characters; no `/`, no control character; not 12 hexadecimal digits in any case, so that a label is never taken for an id; unique among the labels whatever the case. Nothing on disk is named after it |
 | Drive | The Graph drive id of the Microsoft account: the account's identity (§6). Recorded at the first sign-in or the first `GET /me/drive`, then never changed |
-| Mode | `read-only`, the default, or `read-write` (§10) |
+| Mode | `read-only` or `read-write`, chosen as the account is added; `read-only` when `config.toml` says none (§10) |
 | Origin | `added`, or `migrated` for the account a version-1 configuration became (§9). A missing or unknown value reads as `migrated` |
 | Folder | At most one registered folder (§7) |
 
@@ -380,22 +381,23 @@ again, **Change…** gives the registration back.
 
 ### 8.2 Add
 
-An account is added only by signing in. `Accounts.SignIn(s client_id, s tenant) → (u sign_in, s
-url)` starts a sign-in for a new account with that app registration (§8.1), which the account will
-keep, and answers its number and the URL to open; the window's **Sign In…**, **Sign In with Own
-Application…**, **Add Another OneDrive…** and **Add OneDrive with Own Application…**, and
-`konedrivectl account add`, call it.
+An account is added only by signing in. `Accounts.SignIn(s client_id, s tenant, s mode) → (u
+sign_in, s url)` starts a sign-in for a new account with that app registration (§8.1), which the
+account will keep, in the mode the user chose for it, `read-only` or `read-write` (§10), and
+answers its number and the URL to open; the window's **Sign In…**, **Sign In with Own
+Application…**, **Add Another OneDrive…** and **Add OneDrive with Own Application…**, which ask
+the mode first, and `konedrivectl account add --mode`, call it.
 
 The sign-in belongs to no account (`daemon/manager/sign_in.rs`). The manager runs it: the loopback
-listener, the authorization URL (read-only scopes, Microsoft's account picker), the wait for the
-browser (five minutes), the exchange, and the question of which drive and email this is. The steps
-of the attempt are the ones an account's own sign-in runs, in one piece of code
+listener, the authorization URL (the scopes of the mode chosen, Microsoft's account picker), the
+wait for the browser (five minutes), the exchange, and the question of which drive and email this
+is. The steps of the attempt are the ones an account's own sign-in runs, in one piece of code
 (`account/attempt.rs`). Until all of that has succeeded and the drive is known not to be another
 account's, nothing exists for it: no id, no entry in `config.toml`, no `accounts/<id>/`, no stored
 token, no object on the bus.
 
 `SignIn` is refused, with nothing started: `InvalidArgs` for what is not an app registration
-(§8.1), and `Failed` when `config.toml` cannot be read (the account could not be written at the
+(§8.1) and for any other mode, and `Failed` when `config.toml` cannot be read (the account could not be written at the
 end) or the listener cannot be bound. A refused call ends nothing. There is one
 sign-in for a new account at a time: a `SignIn` while one is under way ends that one as
 `cancelled`, but only once nothing can refuse the new one. Numbers are not reused while the daemon
@@ -415,8 +417,8 @@ sign-in `SignIn` answered, unless the daemon stopped first:
 settled first, which asks Graph, before the manager's `changing` lock is taken; the rest runs under
 that lock:
 
-1. the identity guard (§6.2) and the entry it allows — the label, the drive, the `login_hint` and
-   the app registration — in one write of `config.toml`;
+1. the identity guard (§6.2) and the entry it allows — the label, the drive, the `login_hint`, the
+   app registration and the mode chosen — in one write of `config.toml`;
 2. the account built (`accounts/<id>/`), its token stored and its session signed in; the wallet is
    asked with the lock held (A31);
 3. the account listed and put on the bus, and `SignInFinished` sent. Its name and quota are read
@@ -504,8 +506,8 @@ There is no way back but `config.toml.v1`, by hand.
 
 ## 10. The mode
 
-Every account has a mode, `read-only` or `read-write`, stored in `config.toml`; a new account is
-read-only. What the mode changes in the folder, the switch to read-only that waits for the unsent
+Every account has a mode, `read-only` or `read-write`, stored in `config.toml`; a new account has
+the one chosen as it was added (§8.2). What the mode changes in the folder, the switch to read-only that waits for the unsent
 changes, and the folder's side of the switch are in [writes.md](writes.md) §2. The
 account's side (`account/mode.rs`, `account/state.rs`):
 
@@ -516,8 +518,11 @@ account's side (`account/mode.rs`, `account/state.rs`):
   `LastError` says why.
 - **The scope.** Read-only asks for `Files.Read User.Read offline_access`, read-write for
   `Files.ReadWrite User.Read offline_access`. A refresh asks by the mode the account runs in; the
-  sign-in that adds an account asks read-only. Microsoft may answer a read-only request with a token
-  that can write; it is used to read only (F66).
+  sign-in that adds an account asks by the mode chosen (`account::new_account_access`). Microsoft
+  may answer a read-only request with a token that can write; it is used to read only (F66). A new
+  account chosen read-write whose sign-in was not granted `Files.ReadWrite` is made read-write in
+  `config.toml` and runs read-only, `LastError` saying why, as any read-write account without the
+  grant.
 - **To read-write**, `Account.SetMode("read-write", false)` answers a sign-in URL — empty when the
   account runs read-write already — whose sign-in asks for `Files.ReadWrite`, pinned to the
   account: its password asked for again, its email filled in. Only when the token response grants

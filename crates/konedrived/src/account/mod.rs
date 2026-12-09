@@ -45,7 +45,7 @@ pub mod quota;
 pub mod secret;
 mod sign_in;
 pub(crate) use account_trouble::Refused;
-pub(crate) use sign_in::{claim_new, signed_in_sentence};
+pub(crate) use sign_in::{claim_new, new_account_access, signed_in_sentence, NewAccountAccess};
 pub mod state;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -420,7 +420,7 @@ impl AccountService {
     /// A client of `registration` asking for `mode`'s scope, for the authorization, the code
     /// exchange or a refresh.
     fn oauth_client(&self, registration: &AppRegistration, mode: Mode) -> OAuthClient {
-        attempt::oauth_client(self.http.clone(), &self.endpoints, registration, mode)
+        attempt::oauth_client(self.http.clone(), &self.endpoints, registration, scopes_for(mode == Mode::ReadWrite))
     }
 
     /// Works out the mode the account runs in (`docs/design/accounts.md` §10); publishes it, says in

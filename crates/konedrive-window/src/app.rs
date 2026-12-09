@@ -16,7 +16,9 @@ use crate::settings_view::{DesktopSettings, ON_BATTERY};
 use crate::notifier::{Notice, Notifier};
 use crate::transfer_jobs::{Direction, JobCommand, JobIds, TransferJobs};
 use crate::tray_icons::TrayDeed;
-use crate::window_view::{self, Presence, APP_REGISTRATION, ISSUES, OWN_APPLICATION, SIGN_IN, STATUS, TYPED_ANOTHER_FOLDER, TYPED_FOLDER};
+use crate::window_view::{
+    self, Presence, APP_REGISTRATION, ISSUES, MODE_CHOICE, OWN_APPLICATION, SIGN_IN, STATUS, TYPED_ANOTHER_FOLDER, TYPED_FOLDER,
+};
 use crate::{folder_choice, issues_view, settings_view, status_view};
 
 /// The title of the dialog that picks an account's folder.
@@ -51,17 +53,22 @@ pub enum Message {
 pub enum Action {
     ShowPage(String),
     SelectAccount(usize),
+    /// Add Another OneDrive, and Sign In on the page that adds one: the dialog that asks how the
+    /// OneDrive syncs; while an adding waits for its browser, its page instead.
     AddOneDrive,
     /// Add OneDrive with Own Application, and Sign In with Own Application: the dialog that asks
     /// for the app registration; while an adding waits for its browser, its page instead.
     AddWithOwnApplication,
+    /// Sign In… of the dialog that asks how a OneDrive being added syncs, with the mode chosen.
+    AddInMode(String),
     OpenUrl(String),
     OpenDialog(String),
     CloseDialog,
     AcceptDialog,
     Rename(String),
-    /// Sign In… of the dialog of an app registration: an adding with it, or a change to it.
-    SignInWith(AppRegistration),
+    /// The dialog of an app registration accepted: Next of an adding, which asks how the
+    /// OneDrive syncs, or Sign In… of a change.
+    RegistrationAccepted(AppRegistration),
 
     SyncNow,
     Pause(u32),
@@ -110,7 +117,6 @@ pub enum Action {
     SetOnBattery(usize),
     Quit,
 
-    SignIn,
     CancelAdd,
     CopyAddLink,
 }
@@ -142,11 +148,13 @@ pub enum Command {
     Quit,
 }
 
-/// The dialog open over the page, and the account it was opened for.
+/// The dialog open over the page, and the account it was opened for; for the dialog that asks
+/// how a OneDrive being added syncs, the app registration it is added with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dialog {
     pub kind: String,
     pub account: Option<OwnedObjectPath>,
+    pub registration: Option<AppRegistration>,
 }
 
 /// The desktop's dialog that picks a folder, while it is open: the account it picks for, the
@@ -497,13 +505,13 @@ impl App {
     /// The window's own dialog where the folder of `account` is typed.
     fn type_folder(&mut self, account: OwnedObjectPath, replace: bool) {
         let kind = if replace { TYPED_ANOTHER_FOLDER } else { TYPED_FOLDER };
-        self.dialog = Some(Dialog { kind: kind.to_owned(), account: Some(account) });
+        self.dialog = Some(Dialog { kind: kind.to_owned(), account: Some(account), registration: None });
     }
 
     /// A folder typed: as one picked, once it is a full path; `~` is the home folder. The dialog
     /// stays open while the folder is refused, with why.
     fn folder_typed(&mut self, typed: &str, commands: &mut Vec<Command>) {
-        let Some(Dialog { kind, account: Some(account) }) = self.dialog.take() else { return };
+        let Some(Dialog { kind, account: Some(account), .. }) = self.dialog.take() else { return };
         let replace = kind == TYPED_ANOTHER_FOLDER;
         let typed = typed.trim();
         let folder = match typed.strip_prefix('~') {
@@ -596,12 +604,22 @@ impl App {
                     self.list_effects(effects, &mut commands);
                 }
             }
-            Action::AddOneDrive => self.add_onedrive(&AppRegistration::default(), &mut commands),
+            Action::AddOneDrive => self.choose_mode(AppRegistration::default()),
             Action::AddWithOwnApplication => {
                 if self.list.adding.is_some() {
                     self.show_page(SIGN_IN);
                 } else {
-                    self.dialog = Some(Dialog { kind: OWN_APPLICATION.to_owned(), account: None });
+                    self.dialog = Some(Dialog { kind: OWN_APPLICATION.to_owned(), account: None, registration: None });
+                }
+            }
+            Action::AddInMode(mode) => {
+                if mode == READ_ONLY || mode == READ_WRITE {
+                    match self.dialog.take() {
+                        Some(Dialog { kind, registration: Some(registration), .. }) if kind == MODE_CHOICE => {
+                            self.add_onedrive(&registration, &mode, &mut commands);
+                        }
+                        other => self.dialog = other,
+                    }
                 }
             }
             Action::OpenUrl(url) => commands.push(Command::OpenUrl(url)),
@@ -614,11 +632,11 @@ impl App {
                 }
             }
             Action::FolderTyped(typed) => self.folder_typed(&typed, &mut commands),
-            Action::SignInWith(typed) => {
+            Action::RegistrationAccepted(typed) => {
                 if self.registration_check(&typed).ready {
                     match self.dialog.take() {
-                        Some(dialog) if dialog.kind == OWN_APPLICATION => self.add_onedrive(&typed, &mut commands),
-                        Some(Dialog { kind, account: Some(path) }) if kind == APP_REGISTRATION => {
+                        Some(dialog) if dialog.kind == OWN_APPLICATION => self.choose_mode(typed),
+                        Some(Dialog { kind, account: Some(path), .. }) if kind == APP_REGISTRATION => {
                             self.on_account(&path, &mut commands, |record| record.set_app_registration(&typed));
                         }
                         other => self.dialog = other,
@@ -669,7 +687,7 @@ impl App {
             }
             Action::ShowServiceLog => {
                 self.service.journal.clear();
-                self.dialog = Some(Dialog { kind: "serviceLog".to_owned(), account: None });
+                self.dialog = Some(Dialog { kind: "serviceLog".to_owned(), account: None, registration: None });
                 commands.push(Command::ReadJournal);
             }
             Action::ToggleTransfers => self.transfers_shown = !self.transfers_shown,
@@ -738,11 +756,6 @@ impl App {
             }
             Action::Quit => commands.push(Command::Quit),
 
-            Action::SignIn => {
-                self.list.clear_add_error();
-                let effects = self.list.add_account(&AppRegistration::default());
-                self.list_effects(effects, &mut commands);
-            }
             Action::CancelAdd => {
                 let effects = self.list.cancel_add();
                 self.list_effects(effects, &mut commands);
@@ -757,12 +770,22 @@ impl App {
         commands
     }
 
-    /// Adding a OneDrive with `registration`: Microsoft's sign-in in the browser at once, and the
-    /// page that waits for it. While another adding waits, its page.
-    fn add_onedrive(&mut self, registration: &AppRegistration, commands: &mut Vec<Command>) {
+    /// The dialog that asks how a OneDrive added with `registration` syncs, before its sign-in.
+    /// While another adding waits, its page.
+    fn choose_mode(&mut self, registration: AppRegistration) {
+        if self.list.adding.is_some() {
+            self.show_page(SIGN_IN);
+        } else {
+            self.dialog = Some(Dialog { kind: MODE_CHOICE.to_owned(), account: None, registration: Some(registration) });
+        }
+    }
+
+    /// Adding a OneDrive with `registration` in `mode`: Microsoft's sign-in in the browser at
+    /// once, and the page that waits for it. While another adding waits, its page.
+    fn add_onedrive(&mut self, registration: &AppRegistration, mode: &str, commands: &mut Vec<Command>) {
         if self.list.adding.is_none() {
             self.list.clear_add_error();
-            let effects = self.list.add_account(registration);
+            let effects = self.list.add_account(registration, mode);
             self.list_effects(effects, commands);
         }
         self.show_page(SIGN_IN);
@@ -779,7 +802,7 @@ impl App {
         if kind == "anotherFolder" || kind == "disconnect" {
             self.on_current(commands, |record| record.read_unsent(UnsentPurpose::Prompt));
         }
-        self.dialog = Some(Dialog { kind, account });
+        self.dialog = Some(Dialog { kind, account, registration: None });
     }
 
     fn accept_dialog(&mut self, commands: &mut Vec<Command>) {

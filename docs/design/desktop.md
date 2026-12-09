@@ -205,7 +205,7 @@ folder, and `NotUp`, with why, for a folder that is not up or whose sync has not
 | `LastError` (`s`) | trouble that belongs to no account: `config.toml` cannot be read or was written by a newer version, a migration step failed, an account could not be loaded |
 | `Version`, `Commit` (`s`) | the daemon's build; never change while it runs (§4, the version line) |
 | `PauseOnMetered` (`b`), `OnBattery` (`s`) | the automatic hold's settings, one pair for every account ([writes.md](writes.md) §6.3) |
-| `SignIn(s client_id, s tenant) → (u sign_in, s url)`, `CancelSignIn(u) → b`, `SignInFinished(u, s, s, o)` (signal) | adding an account by signing in with an app registration, two empty strings for konedrive's own ([accounts.md](accounts.md) §8.2) |
+| `SignIn(s client_id, s tenant, s mode) → (u sign_in, s url)`, `CancelSignIn(u) → b`, `SignInFinished(u, s, s, o)` (signal) | adding an account by signing in with an app registration, two empty strings for konedrive's own, in the mode chosen, `read-only` or `read-write` ([accounts.md](accounts.md) §8.2) |
 | `Remove(o account)` | removing an account ([accounts.md](accounts.md) §8.3) |
 | `SetPauseOnMetered(b)`, `SetOnBattery(s)` | change the hold's settings for every account at once, written to `config.toml`; each ends every account's `SyncAnyway`. `InvalidArgs` for an `on_battery` choice other than `sync`, `power-saver` or `pause` |
 
@@ -312,7 +312,7 @@ path, and `account list`, `account add`, `account rename`, `account remove`, `se
 |---|---|---|
 | `--version` | — | the command's own build, then `Accounts.Version` and `Commit` |
 | `account list` | — | every account's id, label, email, sign-in state, mode, app registration (`KOneDrive's own` or `your own`), and folder with its `Folder.State` |
-| `account add [--client-id <id> [--tenant <tenant>]]` | — | `Accounts.SignIn`, with the user's own app registration when given; waits for its `SignInFinished`, six minutes at most. Ctrl-C and the limit call `CancelSignIn`: on `true` it says "cancelled" or "timed out", on `false` it waits for the outcome, so it never says "cancelled" for an account that is then added. A daemon that leaves the bus ends the wait |
+| `account add --mode <read-only\|read-write> [--client-id <id> [--tenant <tenant>]]` | — | `Accounts.SignIn` in that mode, required, with the user's own app registration when given; waits for its `SignInFinished`, six minutes at most. Ctrl-C and the limit call `CancelSignIn`: on `true` it says "cancelled" or "timed out", on `false` it waits for the outcome, so it never says "cancelled" for an account that is then added. A daemon that leaves the bus ends the wait |
 | `account rename <account> <label>` | — | `Account.SetLabel` |
 | `account remove <account> [--yes]` | — | `UploadQueue.UnsentCount`, and with any unsent change asks first; then `Accounts.Remove`, and says what was deleted and what was kept |
 | `account mode [read-only\|read-write] [--force]` | chosen | shows the mode, or `Account.SetMode`: read-write opens the browser and waits, six minutes at most, until `Mode` is `read-write` or `LastError` says why not |
@@ -400,9 +400,13 @@ longer the one it started from, the window starts the installed program in its p
 process (`SelfRestart`): hidden in the tray if it was hidden, on the same account if it was shown.
 A window built by hand and run against an installed daemon stays, with the version line.
 
-**Sign In…** is `Accounts.SignIn`; the window then waits for `SignInFinished` with that number
-([accounts.md](accounts.md) §8.2), with the link to copy and "Cancel". "Add Another OneDrive…" in
-the switcher's menu calls it at once and shows the same wait. `signed-in` chooses the new account,
+**Sign In…**, and "Add Another OneDrive…" in the switcher's menu, ask first how the OneDrive
+syncs, in a dialog, `ModeChoiceDialog`: "Read-only" or "Two-way sync", each with a line that says
+what it means, neither chosen, and a note that Two-way sync on OneDrive Settings changes it later.
+Its "Sign In…" is off until one is chosen, and is `Accounts.SignIn` in that mode; "Cancel" starts
+nothing. The window then waits for `SignInFinished` with that number ([accounts.md](accounts.md)
+§8.2), with the link to copy and "Cancel". While an add waits, both show its page instead of the
+dialog. `signed-in` chooses the new account,
 shows its Status and opens the dialog that picks its folder. A cancel shows nothing, and with an
 account already there leads back to its Status; `already-added` names the account it is, a failure
 says the daemon's reason, with "Sign In…" to try again, and a daemon that leaves the bus ends the
@@ -412,7 +416,8 @@ adding with a message that says so.
 `AppRegistrationDialog`: the Application (client) ID and the Directory (tenant) ID, checked as they
 are typed by the daemon's rules (`app_registration::check`). "Add OneDrive
 with Own Application…" in the switcher's menu, and "Sign In with Own Application…" under "Sign
-In…", open it for an add; its "Sign In…" goes on as "Add Another OneDrive…" does, and the wait says
+In…", open it for an add; its "Next" asks how the OneDrive syncs as "Add Another OneDrive…" does,
+whose "Sign In…" signs in with the registration typed, and the wait says
 what to do if Microsoft shows an error instead of its sign-in. While an add waits, "Add OneDrive
 with Own Application…" shows that add's page instead of the dialog. What was typed stays while the
 window runs. "Change…" on OneDrive Settings opens it for the account, with what the account has, or
@@ -432,8 +437,8 @@ the dialog opens again with that as its title. With no FileChooser portal, one t
 that does not answer in 5 s that it is there, the window's own dialog takes the folder's path
 typed, with the same checks. A dialog asked for that never shows has no limit, as the user's
 choice has none: "Type the Path Instead", on the card under it, opens the window's own. The daemon refuses a folder that is not empty too
-(`NotEmpty`). A folder that passes is registered (`Folder.Register`), read-only for a new account:
-two-way sync is switched on in OneDrive Settings. A dialog closed with no folder leaves "Choose
+(`NotEmpty`). A folder that passes is registered (`Folder.Register`), in the mode the account was
+added in; two-way sync is switched on or off in OneDrive Settings. A dialog closed with no folder leaves "Choose
 Folder…" on Status, and OneDrive Settings, where the account can be disconnected. For a folder that
 stopped (`Overall` is `stopped`) Status says why (`Trouble`), with "Try Again" (`Refresh`), and how
 many changes made there are not uploaded (`UploadQueue.UnsentCount`): they stay in the old folder

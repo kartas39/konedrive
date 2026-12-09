@@ -141,8 +141,8 @@ One account: its sign-in, mode, state, quota, cached profile, stored secret.
 
 - `mod.rs` — `AccountService`: the sign-in state machine of one Microsoft account; the order of
   its locks.
-- `sign_in.rs` — starting, finishing and cancelling a sign-in; sign-out; the account's drive.
-  `[tests]`
+- `sign_in.rs` — starting, finishing and cancelling a sign-in; sign-out; the account's drive;
+  what a new account's sign-in asks for and the mode it is made with. `[tests]`
 - `attempt.rs` — one browser sign-in, up to "these tokens, this drive, this email": an
   account's own, and a new account's.
 - `mode.rs` — `Account.SetMode`: the switch between read-only and read-write; the wish for
@@ -553,8 +553,8 @@ The daemon as a whole: the accounts and their objects on the bus.
 - `mod.rs` — the list of the modules.
 - `manager.rs` — the account manager; the trait `Bus`: how its objects get on the bus.
   `[tests]`
-- `manager/sign_in.rs` — `Accounts.SignIn`: the sign-in that belongs to no account, and the
-  account made when it succeeds.
+- `manager/sign_in.rs` — `Accounts.SignIn`: the sign-in that belongs to no account, in the mode
+  chosen, and the account made when it succeeds.
 - `startup.rs` — `Daemon`: the configuration's lock, the migration, the start.
 - `stop.rs` — the stop on SIGTERM or SIGINT, with its bound; `Tasks`, the tasks whose end
   stops the daemon. `[tests]`
@@ -599,7 +599,8 @@ Integration tests: the daemon over a private bus, Microsoft as wiremock.
 
 - `common/mod.rs` — what they share: the fake Microsoft, the started daemon.
 - `account_flow.rs` — an account's sign-in, from its app registration to signed in.
-- `sign_in.rs` — `Accounts.SignIn`: nothing made before it succeeds, its outcomes, its label.
+- `sign_in.rs` — `Accounts.SignIn`: nothing made before it succeeds, its outcomes, its label, its
+  mode.
 - `accounts.rs` — several accounts.
 - `dbus_api.rs` — `org.konedrive.Account`, and the introspection against the XML.
 - `mode.rs` — the account's mode.
@@ -632,8 +633,8 @@ what is decided and what is said, with nothing read from the daemon.
 
 - `mod.rs` — the list of the command groups.
 - `account.rs` — `account`: list, remove, rename, mode, app-registration.
-- `add.rs` — `account add`: a new account, by signing in, with an app registration of the user's
-  own or not.
+- `add.rs` — `account add`: a new account in the mode given, by signing in, with an app
+  registration of the user's own or not.
 - `login.rs` — `login`: an account there already signs in again.
 - `browser.rs` — opening the sign-in page.
 - `status.rs` — `status`.
@@ -1068,7 +1069,7 @@ parts that speak to the desktop are each tested against a fake of the service on
 - `issues.slint` — Issues.
 - `settings.slint` — OneDrive Settings, Settings, and the page that adds a OneDrive.
 - `dialogs.slint` — the dialogs, drawn over the window.
-- `controls.slint` — the window's own pieces: icons, labels, cards and their rows.
+- `controls.slint` — the window's own pieces: icons, labels, cards and their rows, radio rows.
 - `theme.slint` — the Fluent style's palette, spacing, type sizes and status colours.
 - `icons/` — the Fluent icons, as SVG (MIT).
 

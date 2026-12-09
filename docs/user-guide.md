@@ -45,14 +45,16 @@ lists their checksums (`sha256sum -c --ignore-missing SHA256SUMS`).
 ## First steps
 
 1. Open **KOneDrive** from the launcher.
-2. Choose **Sign In…** under **Add your OneDrive**. Your browser opens Microsoft's sign-in, with
-   its account picker; there is nothing to register or type in first.
-3. When the sign-in is done, KOneDrive asks for a folder: choose an **empty** one, for example a
+2. Choose **Sign In…** under **Add your OneDrive**. KOneDrive asks how this OneDrive should
+   sync: **Read-only**, where files arrive and open but cannot be changed here, or **Two-way
+   sync**, where what you change in the folder is uploaded. Neither is chosen for you; you can
+   change it later with **Two-way sync** on OneDrive Settings (see "Uploading changes").
+3. Choose **Sign In…** in that dialog. Your browser opens Microsoft's sign-in, with its account
+   picker; there is nothing to register or type in first. For two-way sync, Microsoft asks you to
+   allow KOneDrive to change your files.
+4. When the sign-in is done, KOneDrive asks for a folder: choose an **empty** one, for example a
    new `~/OneDrive`. A folder with anything in it, or another account's, is refused, and the
    dialog asks again. If you close it, **Choose Folder…** on Status opens it again.
-
-The folder starts read-only; **Two-way sync** on OneDrive Settings turns on uploading (see
-"Uploading changes").
 
 Your OneDrive appears in that folder: every file with its real name and size, taking no space until
 it is read.
@@ -201,10 +203,10 @@ again.
 
 ## Several accounts
 
-**Add Another OneDrive…** in the account switcher's menu opens the browser to sign another
-Microsoft account in, then asks for its own empty folder. Two accounts' folders cannot be inside one another, and one Microsoft account can
-be connected once. A file moved from one account's folder to another's is copied and removed, as
-between two disks.
+**Add Another OneDrive…** in the account switcher's menu asks how it should sync, opens the
+browser to sign another Microsoft account in, then asks for its own empty folder. Two accounts'
+folders cannot be inside one another, and one Microsoft account can be connected once. A file
+moved from one account's folder to another's is copied and removed, as between two disks.
 
 **Disconnect This OneDrive…** on OneDrive Settings signs the account out and forgets it on this
 computer. Its files stay where they are — those that were downloaded, and your own; a file that was
@@ -233,15 +235,16 @@ Make the registration, or ask your administrator to, in the Microsoft Entra admi
   `http://localhost`. KOneDrive answers on a different port each time; Microsoft ignores the port
   of a `localhost` address.
 - **API permissions → Add a permission → Microsoft Graph → Delegated permissions**: `Files.Read`,
-  `Files.ReadWrite`, `User.Read`, `offline_access`. `Files.ReadWrite` is asked for only when
-  two-way sync is turned on. Where people may not consent to apps themselves, the administrator
+  `Files.ReadWrite`, `User.Read`, `offline_access`. `Files.ReadWrite` is asked for only for
+  two-way sync. Where people may not consent to apps themselves, the administrator
   chooses **Grant admin consent**.
 - No client secret and no certificate.
 
 Copy the **Application (client) ID** from the registration's Overview, and the **Directory
 (tenant) ID** if the list above says so. Then choose **Add OneDrive with Own Application…** in
-the account switcher's menu, or **Sign In with Own Application…** when there is no OneDrive yet.
-From a terminal: `konedrivectl account add --client-id <id> [--tenant <tenant>]`.
+the account switcher's menu, or **Sign In with Own Application…** when there is no OneDrive yet;
+**Next** asks how the OneDrive should sync. From a terminal: `konedrivectl account add --mode
+read-only|read-write --client-id <id> [--tenant <tenant>]`.
 
 To change a OneDrive's registration, for example when the organization stops allowing KOneDrive's
 own and gives you one of its own, choose **Change…** beside **App registration** on its
@@ -266,13 +269,16 @@ If KOneDrive says *AADSTS7000218* (`client_secret`), the redirect URI is under *
 
 ## Uploading changes
 
-**Off until you turn it on.** Every account starts read-only: its files cannot be changed here
-(a program that tries is told the folder is read-only), so nothing can drift from OneDrive by
-accident.
+**Your choice, for each OneDrive.** Adding a OneDrive asks how it should sync, with neither
+chosen for you. A read-only OneDrive's files cannot be changed here (a program that tries is told
+the folder is read-only), so nothing can drift from OneDrive by accident.
 
-Turn it on with **Two-way sync** on OneDrive Settings, or when you choose the folder. The browser
-opens once more, for permission to change your files. From then on, what you add, change, move or
-delete in the folder is added, changed, moved or deleted in your OneDrive.
+Choose **Two-way sync** as you add it, and its sign-in asks for permission to change your files;
+or turn it on later with **Two-way sync** on OneDrive Settings, and the browser opens once more for
+that permission. From then on, what you add, change, move or delete in the folder is added,
+changed, moved or deleted in your OneDrive. If Microsoft does not give that permission, for
+example because your organization does not allow it, the OneDrive stays read-only and Status says
+why.
 
 - **What goes up**: new files and folders, edits, renames, moves and deletes. A changed file goes
   up a couple of seconds after the last change, once no program has it open for writing. Status

@@ -10,7 +10,7 @@ import { Sidebar } from "sidebar.slint";
 import { StatusPage } from "status.slint";
 import { IssuesPage } from "issues.slint";
 import { OneDriveSettingsPage, SettingsPage, SignInPage } from "settings.slint";
-import { AppRegistrationDialog, FolderDialogSmoke, PromptDialog, RenameDialog, ServiceLogDialog, TypedFolderDialog } from "dialogs.slint";
+import { AppRegistrationDialog, FolderDialogSmoke, ModeChoiceDialog, PromptDialog, RenameDialog, ServiceLogDialog, TypedFolderDialog } from "dialogs.slint";
 
 export { K, Icons, Store, AccountEntry, WindowData, CardData, TransferRow, HistoryRow, ServiceData, StatusData, ReasonRow, FileRow, PerFileRow, ConflictRow, IssuesData, AccountSettingsData, AppSettingsData, SignInData, RegistrationCheck }
 
@@ -296,6 +296,11 @@ export component MainWindow inherits Window {
         }
     }
     if Store.window.dialog == "typedFolder" || Store.window.dialog == "typedAnotherFolder": TypedFolderDialog {
+        rejected => {
+            Store.close-dialog();
+        }
+    }
+    if Store.window.dialog == "modeChoice": ModeChoiceDialog {
         rejected => {
             Store.close-dialog();
         }

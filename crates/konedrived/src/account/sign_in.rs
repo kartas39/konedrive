@@ -1,3 +1,5 @@
+use konedrive_graph::oauth::{READ_WRITE_SCOPES, SCOPES};
+
 use super::*;
 
 /// What the identity guard refuses whichever account signs in (`docs/design/accounts.md` §6.2): a drive that an
@@ -22,19 +24,41 @@ pub(crate) fn signed_in_sentence(email: Option<&str>) -> String {
     }
 }
 
+/// What the sign-in of a new account asks Microsoft for, and the mode `config.toml` records
+/// for it, by the mode the person chose as they added it (`docs/design/decisions.md` §5.4,
+/// §5.5). Which mode it then runs in is its token's to say, as for any account
+/// ([`AccountService::recompute_mode`]): a read-write account whose sign-in granted no writes
+/// runs read-only, and `LastError` says why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NewAccountAccess {
+    /// The scope of the authorization and of the code exchange.
+    pub(crate) scope: &'static str,
+    /// The mode written in the account's entry.
+    pub(crate) mode: Mode,
+}
+
+/// The [`NewAccountAccess`] of the mode `chosen`.
+pub(crate) fn new_account_access(chosen: Mode) -> NewAccountAccess {
+    match chosen {
+        Mode::ReadOnly => NewAccountAccess { scope: SCOPES, mode: Mode::ReadOnly },
+        Mode::ReadWrite => NewAccountAccess { scope: READ_WRITE_SCOPES, mode: Mode::ReadWrite },
+    }
+}
+
 /// The identity guard for a sign-in that belongs to no account yet (`Accounts.SignIn`),
 /// and the account it allows, in one change of `config` — so one `ConfigStore` update, as
 /// [`AccountService::claim`] is: when no other account has `drive`, a new account after
 /// every other, under a fresh id, with the drive, the `email` as its `login_hint`, the app
-/// `registration` it signed in with, and its label ([`crate::config::signed_in_label`]).
-/// A top-level client ID not moved yet goes first to the accounts that sign in with it
-/// ([`Config::take_old_client_id`]), so that the new account does not take it too. `Err` says
-/// why the sign-in is refused, and nothing was added.
+/// `registration` it signed in with, the `mode` chosen for it, and its label
+/// ([`crate::config::signed_in_label`]). A top-level client ID not moved yet goes first to the
+/// accounts that sign in with it ([`Config::take_old_client_id`]), so that the new account does
+/// not take it too. `Err` says why the sign-in is refused, and nothing was added.
 pub fn claim_new(
     config: &mut Config,
     drive: &DriveId,
     email: Option<&str>,
     registration: &AppRegistration,
+    mode: Mode,
     unsettled: &[AccountId],
 ) -> Result<AccountConfig, Refused> {
     drive_is_free(config, None, drive, unsettled)?;
@@ -43,6 +67,7 @@ pub fn claim_new(
     let label = crate::config::signed_in_label(config, &id, email);
     let mut account = AccountConfig::new(id, label, Origin::Added);
     account.drive_id = Some(drive.clone());
+    account.mode = mode;
     account.set_app_registration(registration);
     if let Some(email) = email.filter(|email| !email.is_empty()) {
         account.login_hint = email.to_owned();

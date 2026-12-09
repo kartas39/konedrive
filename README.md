@@ -10,9 +10,10 @@ its menu keeps it on this device or frees it up.
 - **Files on demand.** Every file is there from the start and takes no space until it is read;
   then it downloads by itself, and the program that opened it just reads it.
 - **Always keep on this device** and **Free up space**, for files and folders.
-- **Uploads.** What you change, move or delete in the folder goes back to OneDrive. Off until you
-  turn it on, account by account; until then the folder is read-only. What you delete goes to
-  OneDrive's recycle bin; there is no second trash on this computer.
+- **Uploads.** What you change, move or delete in the folder goes back to OneDrive. You choose,
+  account by account, as you add it and at any time later: two-way sync, or read-only, where the
+  folder refuses changes. What you delete goes to OneDrive's recycle bin; there is no second trash
+  on this computer.
 - **Several accounts**, each with its own folder.
 - **Nothing is lost in a conflict.** A file changed on both sides is kept twice, and listed.
 - **A window and a tray icon** — one icon per account — with the state of each account, what is
@@ -63,8 +64,9 @@ sudo dnf install ./konedrive-*.rpm                                     # Fedora
 Without Dolphin, and on Debian 12, install `konedrive` alone: `./konedrive_*.deb`, or
 `./konedrive-[0-9]*.rpm`.
 
-Then open **KOneDrive** from the launcher, sign in and choose an empty folder. There is no package
-repository yet. Upgrading, removing and the details: [the user guide](docs/user-guide.md).
+Then open **KOneDrive** from the launcher, choose read-only or two-way sync, sign in and choose
+an empty folder. There is no package repository yet. Upgrading, removing and the details:
+[the user guide](docs/user-guide.md).
 
 ## How it works
 
