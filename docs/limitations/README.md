@@ -1,15 +1,20 @@
 # Limitations
 
-The technical limits konedrive has and cannot simply remove: the kernel, the filesystem, OneDrive
-or the desktop decides, or removing the limit would give up something we chose to keep. The log is
-for whoever implements: it says what does not work, why, and why it stays.
+This is the developers' log of KOneDrive's limits. If you use KOneDrive, read
+[Known problems](../user-guide.md#known-problems) in the user guide instead: it lists the problems
+you may meet, and what to do about each.
+
+The log holds the technical limits KOneDrive has and cannot simply remove: the kernel, the
+filesystem, OneDrive or the desktop decides, or removing the limit would give up something we
+chose to keep. Each entry says what does not work, why, and why it stays.
 
 What a change in our code would remove is not a limit: it is an issue on GitHub. How the code works
 belongs in the code and in `docs/design/`.
 
 **An entry** is a file named by its id (`F296.md`) and a line here. It has a title and four short
 lines: why the limit exists, what follows from it, why it stays, and where to look. No retelling of
-the code. Ids do not change.
+the code. Ids do not change. A limit measured on a program of the desktop names, under **Where**,
+the probe in `tests/` that measured it, the program's version and the date.
 
 Until 2026-10-05 the log recorded every weak spot, 366 entries. An id with no file here (F245,
 D33) was removed, then or since, and `git log --diff-filter=D -- docs/limitations/<id>.md` finds

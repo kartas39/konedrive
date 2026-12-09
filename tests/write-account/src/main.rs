@@ -14,7 +14,7 @@
 //! 5. the write token comes from `konedrivectl dev export-access-token --read-write`, which the
 //!    daemon hands out only for a drive on the same list ([`args`]).
 //!
-//! How to run it: `docs/design/writes.md` §8.1.
+//! How to run it: `docs/developing.md`, "The guarded upload harness".
 
 mod args;
 mod checks;

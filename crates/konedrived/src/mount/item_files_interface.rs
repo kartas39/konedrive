@@ -4,7 +4,7 @@
 //! **State owned:** none; it holds the parts it asks. A path is turned into an item by
 //! ONE reader (`ItemReader::find_item_by_path`), here and nowhere else in `mount`.
 //!
-//! **Answers for:** `org.konedrive.Files` (`docs/design/desktop.md` §2.9) and `Folder.FreeUpSpace`,
+//! **Answers for:** `org.konedrive.Files` (`docs/design/desktop.md` §2.3) and `Folder.FreeUpSpace`,
 //! `PinnedCount`, `PinnedBytes`: download now, free up, pin and unpin, the status of a path.
 //!
 //! **Tested without the rest**, over a store in memory and a temporary backing directory:

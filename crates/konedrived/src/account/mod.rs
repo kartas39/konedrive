@@ -93,7 +93,7 @@ impl From<ConfigError> for AccountError {
     }
 }
 
-/// Why `Account.SetMode` or a `TokenExport` token was refused (`docs/design/desktop.md` §2.2, §2.11), each under its own
+/// Why `Account.SetMode` or a `TokenExport` token was refused (`docs/design/desktop.md` §2.4, §2.5), each under its own
 /// D-Bus error name.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ModeError {
@@ -114,7 +114,7 @@ pub enum ModeError {
 }
 
 /// What `TokenExport.ReadWrite` refuses a drive `write_test_drive_ids` does not list with
-/// (`docs/design/desktop.md` §2.11).
+/// (`docs/design/desktop.md` §2.5).
 pub(crate) const EXPORT_NOT_ALLOWED: &str = "a read-write access token is handed out only for the test \
      accounts listed in write_test_drive_ids in config.toml, and this account's drive is not one of \
      them";

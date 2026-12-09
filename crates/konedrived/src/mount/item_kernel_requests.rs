@@ -88,8 +88,7 @@
 //! (`is_own_thread`) and the name it is announcing (`find_in_progress`).
 //!
 //! Not here: init, statfs, access, interrupt, symlink, link, setxattr, removexattr
-//! (refused: `docs/design/mount.md` §4.2), forget (nothing is kept per node:
-//! `docs/design/decisions.md` §2.1).
+//! (refused: `docs/design/mount.md` §4.2), forget (nothing is kept per node).
 //!
 //! **Tested without the rest**, over the fixture (`item_fixture`), and no kernel:
 // test: each_request_writes_the_change_its_line_of_the_table_names
