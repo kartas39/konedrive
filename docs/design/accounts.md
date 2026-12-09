@@ -231,18 +231,20 @@ the wallet is not searched: only the tokens this configuration records having ma
   account the daemon runs may still move the item into its own.
 
 **The folder.** Each account records its folder in its own directory too,
-`accounts/<id>/folder.toml`, as `config.toml` records it (`config/folder_record.rs`): written with
-`config.toml`'s root, removed by a Forget, and made at the start for an account that has none. By it
-the folder of a gone account is given back as a Forget leaves it: a stale mount taken off, the write
-bits given back (the tidy step took them off, [decisions.md](decisions.md) §2.11), and Baloo's
-exclusion taken off where this daemon added it. It is given back only while no folder is registered,
-and only where it is still the folder: the directory at its path carries the root id recorded, as a
-bring-up tells it (§7.1). A folder that is, holds or lies in one an account in `config.toml` has, or
-the daemon runs, is that account's now, and is not touched. Where the folder is not at its path any
-more — nothing is, or another directory made there — no mode is touched, and only Baloo's exclusion
-of the path is taken off. One with no record (its account went before the record was kept) is left
-as it is. The places entries of a gone account are not the daemon's: the window drops them when it
-next writes them ([desktop.md](desktop.md) §4).
+`accounts/<id>/folder.toml`, as `config.toml` records it (`config/folder_record.rs`): written after
+`config.toml`'s root, removed before it (a record that cannot be removed leaves `config.toml`
+recording the folder too, so that a record never outlives its folder), and made at the start for an
+account that has none. By it the folder of a gone account is given back as a Forget leaves it: a
+stale mount taken off, the write bits given back (the tidy step took them off,
+[decisions.md](decisions.md) §2.11), and Baloo's exclusion taken off where this daemon added it. It
+is given back only while no folder is registered, and only where it is still the folder: the
+directory at its path carries the root id recorded, as a bring-up tells it (§7.1). A folder that is,
+holds or lies in one an account in `config.toml` has, or the daemon runs — compared as their paths
+resolve, and as the same directory — is that account's now, and is not touched. Where the folder is
+not at its path any more — nothing is, or another directory made there — no mode is touched, and
+only Baloo's exclusion of the path is taken off. One with no record (its account went before the
+record was kept) is left as it is. The places entries of a gone account are not the daemon's: the
+window drops them when it next writes them ([desktop.md](desktop.md) §4).
 
 Nothing is touched while `config.toml` is missing, cannot be read or is poisoned. Whether an item is
 there is asked without an unlock, and it is deleted only while the wallet is open and asks nothing:
@@ -251,11 +253,11 @@ answers the delete with a prompt, which is dismissed unseen. The directory stays
 of its account is not undone — its token, a record or a folder that cannot be read now, a folder
 whose write bits cannot all be set or that a mount still lies over, Baloo's exclusion while Baloo
 does not answer — as the record by which the next start tries again. This runs under the manager's
-`changing` lock, so no account is added or removed meanwhile, and each answer of the wallet is
-waited for 10 s at most. The journal says what was undone, and what waits; nothing else shows it.
-What an account taken out of `config.toml` while the daemon runs left stays until the next start,
-and a token orphaned by a version before this one, whose directory went already, is not found
-([decisions.md](decisions.md) §5.14).
+`changing` lock, so no account is added or removed meanwhile, and each answer of the wallet, and
+what stands at a folder's path, is waited for 10 s at most. The journal says what was undone, and
+what waits; nothing else shows it. What an account taken out of `config.toml` while the daemon runs
+left stays until the next start, and a token orphaned by a version before this one, whose directory
+went already, is not found ([decisions.md](decisions.md) §5.14).
 
 ## 5. On the bus
 

@@ -212,6 +212,29 @@ async fn a_forget_takes_the_accounts_own_record_of_its_folder_with_it() {
     assert!(!record.exists());
 }
 
+/// A record that cannot be removed leaves `config.toml` recording the folder too: the two
+/// never part, so a record never outlives its folder.
+#[tokio::test]
+async fn a_record_that_cannot_be_removed_keeps_the_folder_recorded() {
+    // SAFETY: no arguments, no failure. Root removes a file whatever the directory's mode.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let (service, _clock) = make_service();
+    let folder = tempfile::tempdir().unwrap();
+    let record = service.wiring.persist.record.clone();
+    let root = crate::folder::root::SyncRoot { path: folder.path().to_owned(), root_id: "root-id".into() };
+    service.save_root(Some(&crate::account_folder::persisted::Persisted::of(&root, false))).unwrap();
+    let directory = record.parent().unwrap().to_owned();
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+    assert!(service.save_root(None).is_err());
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(record.exists());
+    assert!(service.persisted_root().is_some(), "config.toml records the folder still");
+}
+
 #[tokio::test]
 async fn nothing_is_unsent_for_an_account_with_no_folder() {
     let (service, _clock) = make_service();

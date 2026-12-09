@@ -8,10 +8,10 @@ use std::path::Path;
 use super::RootConfig;
 
 /// Records `root` in `file`, or removes the file for no folder; nothing is written where the
-/// file says so already. A failure is logged: the account and its folder do not depend on it.
-pub(crate) fn write(file: &Path, root: Option<&RootConfig>) {
+/// file says so already. The error says what could not be done.
+pub(crate) fn write(file: &Path, root: Option<&RootConfig>) -> Result<(), String> {
     if read(file).is_ok_and(|recorded| recorded.as_ref() == root) {
-        return;
+        return Ok(());
     }
     let written = match root {
         Some(root) => toml::to_string(root).map_err(anyhow::Error::from).and_then(|text| super::atomic::write_atomic(file, text.as_bytes())),
@@ -20,9 +20,7 @@ pub(crate) fn write(file: &Path, root: Option<&RootConfig>) {
             _ => Ok(()),
         },
     };
-    if let Err(e) = written {
-        tracing::warn!("cannot record the account's folder in {}: {e}", file.display());
-    }
+    written.map_err(|e| format!("cannot record the account's folder in {}: {e}", file.display()))
 }
 
 /// The folder `file` records; none where there is no file. A file that cannot be read, or

@@ -272,9 +272,9 @@ async fn an_adding_whose_token_stays_leaves_it_for_the_next_start() {
 }
 
 /// The folder of an account gone from `config.toml` is given back as a Forget leaves it, then
-/// its directory goes. A folder another account in `config.toml` has now is not touched, nor
-/// is another directory made where the folder was; one no longer there has nothing to give
-/// back. An account `config.toml` has gets its own record of its folder at the start.
+/// its directory goes. A folder another account in `config.toml` has now is not touched,
+/// however its path is spelled, nor is another directory made where the folder was; one no
+/// longer there has nothing to give back. An account `config.toml` has gets its own record of its folder at the start.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_folder_of_an_account_gone_from_config_is_given_back() {
     const TAKEN: &str = "bbbbbbbbbbbb";
@@ -292,8 +292,11 @@ async fn the_folder_of_an_account_gone_from_config_is_given_back() {
     std::fs::set_permissions(replacement.join("a.txt"), std::fs::Permissions::from_mode(0o600)).unwrap();
     std::fs::set_permissions(&replacement, std::fs::Permissions::from_mode(0o700)).unwrap();
     record_folder(dir.path(), REPLACED, &replacement);
-    // A folder of another kind than OneDrive's: never brought up.
-    write_config(dir.path(), &[(KEPT, &format!("root = {{ path = {:?}, source = \"local\" }}", kept.display().to_string()))]);
+    // A folder of another kind than OneDrive's: never brought up. Recorded by another way to
+    // it, which is the same folder.
+    std::fs::create_dir(dir.path().join("aux")).unwrap();
+    let spelled = dir.path().join("aux/../Kept");
+    write_config(dir.path(), &[(KEPT, &format!("root = {{ path = {:?}, source = \"local\" }}", spelled.display().to_string()))]);
     record_folder(dir.path(), GONE, &given_back);
     record_folder(dir.path(), TAKEN, &kept);
     record_folder(dir.path(), VANISHED, &dir.path().join("Vanished"));
@@ -311,7 +314,7 @@ async fn the_folder_of_an_account_gone_from_config_is_given_back() {
     assert_eq!(modes(&kept), (0o555, 0o444), "another account's folder is not touched");
     assert_eq!(modes(&replacement), (0o700, 0o600), "another directory where the folder was is not touched");
     let record = std::fs::read_to_string(account_dir(dir.path(), KEPT).join("folder.toml")).unwrap();
-    assert!(record.contains(&kept.display().to_string()), "{record}");
+    assert!(record.contains(&spelled.display().to_string()), "{record}");
     std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 

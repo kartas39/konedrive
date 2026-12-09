@@ -686,9 +686,10 @@ answer a user already knows, it is followed.
   directory stays while anything of the account is not undone — a token a locked wallet keeps, a
   record or a folder that cannot be read, a folder whose write bits cannot all be set or that a
   mount still lies over, Baloo that does not answer — as the record by which a later start tries
-  again. A folder another account has now is not touched, nor is another directory made where the
-  folder was. Nothing is touched while `config.toml` is missing or cannot be read
-  ([accounts.md](accounts.md) §4.4).
+  again. A folder another account has now, however its path is spelled, is not touched, nor is
+  another directory made where the folder was. The record is written after `config.toml`'s root and
+  removed before it, so that it never outlives its folder. Nothing is touched while `config.toml` is
+  missing or cannot be read ([accounts.md](accounts.md) §4.4).
 - **Why.** An adding that fails after storing the token, with a wallet that then refuses the
   delete, and an account taken out of `config.toml` by hand, would leave a live credential that
   nothing shows, a directory nothing reads, and a folder without its write bits (§2.11). The

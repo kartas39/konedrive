@@ -5,6 +5,7 @@
 //! [`decide_folder`]'s decision; this asks `config.toml`, the disk and the wallet around it.
 
 use std::collections::BTreeSet;
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -17,6 +18,11 @@ use crate::config::{folder_record, AccountId, RootConfig};
 /// where an answer needs no unlock: the changes of the accounts wait meanwhile. One that does
 /// not come ends the clean-up until the next start.
 pub(super) const WALLET_ANSWER: Duration = Duration::from_secs(10);
+
+/// How long the clean-up waits to learn what stands at a gone account's folder, with
+/// `changing` and every registration held: a mount there that no longer answers keeps it no
+/// longer. What is not learned in time waits for the next start.
+const FOLDER_ANSWER: Duration = Duration::from_secs(10);
 
 impl AccountManager {
     /// Deletes every refresh token no account owns any more ([`unowned_slots`]), then gives
@@ -96,17 +102,24 @@ impl AccountManager {
         let held = self.registry.hold_registrations().await;
         let mut folders = held.folders.clone();
         folders.extend_from_slice(in_config);
-        let (recorded, at_path) = match &record {
-            Ok(None) => (Recorded::Nothing, AtPath::NotIt),
-            Ok(Some(record)) => (Recorded::Folder(record), look_at(record).await),
+        // The folder is compared with the others as they resolve: a path spelled another way
+        // may name one of them.
+        let (resolved, at_path, folders) = match &record {
+            Ok(Some(record)) => look_at(record, folders).await,
+            Ok(None) => (None, AtPath::NotIt, folders),
             Err(e) => {
                 tracing::warn!("{e}");
-                (Recorded::Unreadable, AtPath::Unreadable)
+                (None, AtPath::Unreadable, folders)
             }
         };
+        let recorded = match (&record, &resolved) {
+            (Ok(Some(_)), Some(resolved)) => Recorded::Folder(resolved),
+            (Ok(None), _) => Recorded::Nothing,
+            _ => Recorded::Unreadable,
+        };
         let left = format!("the folder of the account {id}, which config.toml no longer has");
-        let done = match (decide_folder(recorded, at_path, &folders), recorded) {
-            (FolderCleanup::GiveBack { baloo }, Recorded::Folder(record)) => {
+        let done = match (decide_folder(recorded, at_path, &folders), record.as_ref().ok().and_then(Option::as_ref)) {
+            (FolderCleanup::GiveBack { baloo }, Some(record)) => {
                 let path = record.path.clone();
                 let given_back = tokio::task::spawn_blocking(move || crate::mount::give_back_folder(&path)).await.unwrap_or(false);
                 let searched = self.include_in_baloo(record, baloo).await;
@@ -117,11 +130,11 @@ impl AccountManager {
                 }
                 given_back && searched
             }
-            (FolderCleanup::Elsewhere { baloo }, Recorded::Folder(record)) => {
+            (FolderCleanup::Elsewhere { baloo }, Some(record)) => {
                 tracing::info!("{} is not {left} any more; its modes are not touched", record.path.display());
                 self.include_in_baloo(record, baloo).await
             }
-            (FolderCleanup::InUse, Recorded::Folder(record)) => {
+            (FolderCleanup::InUse, Some(record)) => {
                 tracing::info!("{}, {left}, is another account's now; it is not touched", record.path.display());
                 true
             }
@@ -149,23 +162,40 @@ impl AccountManager {
     }
 }
 
-/// What stands at the path of `record`'s folder, once a stale mount is taken off it: a daemon
-/// that died may have left one on a folder `config.toml` no longer records, which the tidy
-/// step does not see.
-async fn look_at(record: &RootConfig) -> AtPath {
-    let (path, root_id) = (record.path.clone(), record.id.clone());
+/// What stands at the path of `record`'s folder, once a stale mount is taken off it — a daemon
+/// that died may have left one on a folder `config.toml` no longer records, which the tidy step
+/// does not see — with `record` and `folders` as they resolve: a path through a symbolic link
+/// or `..` is the path it leads to, and a folder that is the same directory as `record`'s is
+/// its path. In [`FOLDER_ANSWER`] at most: what is not learned by then is
+/// [`AtPath::Unreadable`], with no record to compare.
+async fn look_at(record: &RootConfig, folders: Vec<PathBuf>) -> (Option<RootConfig>, AtPath, Vec<PathBuf>) {
+    let (unresolved, shown) = (folders.clone(), record.path.display().to_string());
+    let record = record.clone();
     let looked = tokio::task::spawn_blocking(move || {
-        crate::mount::unmount_stale_mount(&path);
-        match crate::folder::root::is_recorded_folder(&path, &root_id) {
+        crate::mount::unmount_stale_mount(&record.path);
+        let at_path = match crate::folder::root::is_recorded_folder(&record.path, &record.id) {
             Ok(true) => AtPath::TheFolder,
             Ok(false) => AtPath::NotIt,
             Err(e) => {
-                tracing::warn!("cannot tell what is at {}: {e}", path.display());
+                tracing::warn!("cannot tell what is at {}: {e}", record.path.display());
                 AtPath::Unreadable
             }
-        }
+        };
+        let resolve = |path: &PathBuf| std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+        let identity = |path: &PathBuf| std::fs::metadata(path).ok().map(|metadata| (metadata.dev(), metadata.ino()));
+        let path = resolve(&record.path);
+        let here = identity(&record.path);
+        let folders = folders.iter().map(|folder| if here.is_some() && identity(folder) == here { path.clone() } else { resolve(folder) }).collect();
+        (Some(RootConfig { path, ..record }), at_path, folders)
     });
-    looked.await.unwrap_or(AtPath::Unreadable)
+    match tokio::time::timeout(FOLDER_ANSWER, looked).await {
+        Ok(Ok(looked)) => looked,
+        Ok(Err(_)) => (None, AtPath::Unreadable, unresolved),
+        Err(_) => {
+            tracing::warn!("what is at {shown} did not answer in time");
+            (None, AtPath::Unreadable, unresolved)
+        }
+    }
 }
 
 /// What the journal calls the token of `slot`.
