@@ -9,7 +9,7 @@ use crate::account_record::{AccountRecord, Effects};
 use crate::app_registration::AppRegistration;
 use crate::daemon_connection::{Call, DaemonCall, DaemonEvent};
 use crate::properties::{take, Properties};
-use crate::sign_in_wait::{SignInEnd, SignInStep, SignInWait};
+use crate::sign_in_wait::{FailedSignIn, ServiceBuild, SignInEnd, SignInRequest, SignInStep, SignInWait};
 
 /// What a change of the list asks for.
 #[derive(Debug, Default, PartialEq)]
@@ -74,8 +74,8 @@ pub struct AccountList {
     attempt: u64,
     /// The adding of a OneDrive under way.
     pub adding: Option<SignInWait>,
-    /// Why the last adding failed.
-    pub add_error: String,
+    /// The last adding, when it added nothing and not by the user's cancel.
+    pub failed_sign_in: Option<FailedSignIn>,
 
     /// The account being removed: one at a time.
     pub removing: Option<OwnedObjectPath>,
@@ -104,7 +104,7 @@ impl AccountList {
             remembered,
             attempt: 0,
             adding: None,
-            add_error: String::new(),
+            failed_sign_in: None,
             removing: None,
             remove_failed: None,
             remove_error: String::new(),
@@ -149,13 +149,22 @@ impl AccountList {
 
     /// The running service is another build: installed, not restarted. Empty otherwise.
     pub fn daemon_build_mismatch(&self) -> String {
-        if !self.service_available || !self.build_known || (self.daemon_version == self.version && self.daemon_commit == self.commit) {
+        if !self.service_available || self.service_build() == ServiceBuild::Same {
             return String::new();
         }
         if self.daemon_version.is_empty() {
             return "Service: an older version — restart it to use this version".to_owned();
         }
         format!("Service: {} — restart it to use this version", self.daemon_version)
+    }
+
+    /// Whether the service is this window's build; one not heard from yet counts as the same.
+    fn service_build(&self) -> ServiceBuild {
+        if self.build_known && (self.daemon_version != self.version || self.daemon_commit != self.commit) {
+            ServiceBuild::Other
+        } else {
+            ServiceBuild::Same
+        }
     }
 
     /// Takes one event of `Accounts` or of the daemon's owner.
@@ -205,13 +214,14 @@ impl AccountList {
             }
             DaemonEvent::SignInStarted { attempt, answer } => {
                 let present = self.presence();
+                let service = self.service_build();
                 let Some(wait) = self.adding.as_mut().filter(|wait| wait.attempt == attempt) else {
                     // An answer for an adding that has ended.
                     return ListEffects::default();
                 };
                 let step = match answer {
                     Ok((number, url)) => wait.started(number, url, &present),
-                    Err(error) => wait.failed(&error),
+                    Err(error) => wait.failed(&error, service),
                 };
                 self.step(step)
             }
@@ -343,14 +353,14 @@ impl AccountList {
             SignInStep::Open(url) => ListEffects { open: Some(url), ..ListEffects::default() },
             SignInStep::Cancel(number) => ListEffects::call(DaemonCall::CancelSignIn { number }),
             SignInStep::End(end) => {
-                self.adding = None;
+                let wait = self.adding.take();
                 match end {
-                    SignInEnd::NotAdded(error) => {
-                        self.add_error = error.unwrap_or_default();
+                    SignInEnd::NotAdded(why) => {
+                        self.failed_sign_in = why.zip(wait).map(|(why, wait)| FailedSignIn { why, request: wait.request });
                         ListEffects::default()
                     }
                     SignInEnd::Added(path) => {
-                        self.add_error.clear();
+                        self.failed_sign_in = None;
                         let mut effects = self.select(&path);
                         effects.added = self.record(&path).map(|record| record.path.clone());
                         effects
@@ -369,10 +379,9 @@ impl AccountList {
         self.attempt += 1;
         let registration =
             AppRegistration { client_id: registration.client_id.trim().to_owned(), tenant: registration.tenant.trim().to_owned() };
-        let mut wait = SignInWait::new(self.attempt);
-        wait.own_application = !registration.client_id.is_empty();
-        self.adding = Some(wait);
-        self.add_error.clear();
+        let request = SignInRequest { registration: registration.clone(), mode: mode.to_owned() };
+        self.adding = Some(SignInWait::new(self.attempt, request));
+        self.failed_sign_in = None;
         ListEffects::call(DaemonCall::SignIn { attempt: self.attempt, registration, mode: mode.to_owned() })
     }
 
@@ -383,9 +392,9 @@ impl AccountList {
         self.step(step)
     }
 
-    pub fn clear_add_error(&mut self) {
+    pub fn clear_failed_sign_in(&mut self) {
         if self.adding.is_none() {
-            self.add_error.clear();
+            self.failed_sign_in = None;
         }
     }
 

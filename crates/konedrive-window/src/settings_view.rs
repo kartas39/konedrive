@@ -132,10 +132,10 @@ pub fn sign_in(list: &AccountList) -> SignInData {
     let no_browser = "If no browser opened, copy the link and open it in one.";
     SignInData {
         intro: list.records().is_empty() && list.adding.is_none(),
-        add_error: list.add_error.as_str().into(),
+        add_error: list.failed_sign_in.as_ref().map(|failed| failed.why.as_str()).unwrap_or_default().into(),
         adding: list.adding.is_some(),
         wait_description: match &list.adding {
-            Some(wait) if wait.own_application => format!("{no_browser} {OWN_REGISTRATION_HINT}"),
+            Some(wait) if wait.own_application() => format!("{no_browser} {OWN_REGISTRATION_HINT}"),
             _ => no_browser.to_owned(),
         }
         .into(),

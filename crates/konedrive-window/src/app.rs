@@ -61,6 +61,8 @@ pub enum Action {
     AddWithOwnApplication,
     /// Sign In… of the dialog that asks how an account being added syncs, with the mode chosen.
     AddInMode(String),
+    /// Try Again on the page of an adding that failed: the same sign-in, asked again.
+    RetrySignIn,
     OpenUrl(String),
     OpenDialog(String),
     CloseDialog,
@@ -619,6 +621,11 @@ impl App {
                     }
                 }
             }
+            Action::RetrySignIn => {
+                if let Some(failed) = self.list.failed_sign_in.clone() {
+                    self.add_account(&failed.request.registration, &failed.request.mode, &mut commands);
+                }
+            }
             Action::OpenUrl(url) => commands.push(Command::OpenUrl(url)),
             Action::OpenDialog(kind) => self.open_dialog(kind, &mut commands),
             Action::CloseDialog => self.dialog = None,
@@ -780,7 +787,7 @@ impl App {
     /// once, and the page that waits for it. While another adding waits, its page.
     fn add_account(&mut self, registration: &AppRegistration, mode: &str, commands: &mut Vec<Command>) {
         if self.list.adding.is_none() {
-            self.list.clear_add_error();
+            self.list.clear_failed_sign_in();
             let effects = self.list.add_account(registration, mode);
             self.list_effects(effects, commands);
         }
@@ -871,7 +878,7 @@ impl App {
         // the next change compares with the page shown.
         if self.loads.as_ref().is_some_and(|before| before.adding)
             && self.list.adding.is_none()
-            && self.list.add_error.is_empty()
+            && self.list.failed_sign_in.is_none()
             && self.page == SIGN_IN
             && current.is_some()
         {

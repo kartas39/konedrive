@@ -166,7 +166,7 @@ fn a_onedrive_is_added_with_an_app_registration_of_the_users_own() {
     );
     assert_eq!(app.dialog, None);
     assert_eq!(app.page, SIGN_IN);
-    assert!(app.list.adding.as_ref().is_some_and(|wait| wait.own_application));
+    assert!(app.list.adding.as_ref().is_some_and(|wait| wait.own_application()));
 
     app.action(Action::ShowPage(STATUS.into()), Instant::now());
     app.action(Action::AddWithOwnApplication, Instant::now());
@@ -189,6 +189,28 @@ fn the_app_registration_of_the_account_shown_is_changed_to_another() {
     // No dialog open: nothing is ready, and nothing is asked.
     assert!(!app.registration_check(&AppRegistration::default()).ready);
     assert!(app.action(Action::RegistrationAccepted(AppRegistration::default()), Instant::now()).is_empty());
+}
+
+/// Try Again of an adding that failed asks the same sign-in again: the same registration and mode,
+/// with no dialog.
+#[test]
+fn try_again_asks_the_failed_sign_in_again() {
+    let mut app = app(&[FIRST]);
+    app.action(Action::AddWithOwnApplication, Instant::now());
+    app.action(Action::RegistrationAccepted(own("contoso.onmicrosoft.com")), Instant::now());
+    app.action(Action::AddInMode(READ_ONLY.into()), Instant::now());
+    app.message(Message::Bus(Event::Daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Err("no listener".into()) })), Instant::now());
+    assert_eq!(app.page, SIGN_IN);
+    let commands = app.action(Action::RetrySignIn, Instant::now());
+    assert_eq!(
+        commands,
+        vec![Command::Call(Call::Daemon(DaemonCall::SignIn { attempt: 2, registration: own("contoso.onmicrosoft.com"), mode: READ_ONLY.into() }))]
+    );
+    assert_eq!(app.dialog, None);
+    assert!(app.list.failed_sign_in.is_none());
+    // Nothing failed: nothing to ask again.
+    app.action(Action::CancelAdd, Instant::now());
+    assert!(app.action(Action::RetrySignIn, Instant::now()).is_empty());
 }
 
 #[test]

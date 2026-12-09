@@ -39,6 +39,7 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
         move |label| h.rename_ready(&label)
     });
     store.on_add_own_application({ let h = handler.clone(); move || h.act(Action::AddWithOwnApplication) });
+    store.on_retry_sign_in({ let h = handler.clone(); move || h.act(Action::RetrySignIn) });
     store.on_registration_accepted({
         let h = handler.clone();
         move |client_id, tenant| h.act(Action::RegistrationAccepted(AppRegistration { client_id: client_id.into(), tenant: tenant.into() }))

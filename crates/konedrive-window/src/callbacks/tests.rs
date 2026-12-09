@@ -853,3 +853,31 @@ fn the_window_opens_with_history_in_sight() {
     let bottom = history.absolute_position().y + history.size().height;
     assert!(bottom <= 800.0, "History ends at {bottom}");
 }
+
+/// A sign-in that failed says why and offers Try Again, not the two ways again: Try Again signs in
+/// as before.
+#[test]
+fn a_failed_sign_in_offers_to_try_again() {
+    let (window, live) = live(one_account());
+    click(&window, "Add Account");
+    click(&window, "Add Account…");
+    radio(&window, "Read-only").invoke_accessible_default_action();
+    click(&window, "Sign In…");
+    assert_eq!(live.calls(), [sign_in(READ_ONLY)]);
+    let refused = DaemonEvent::SignInStarted { attempt: 1, answer: Err("no listener".into()) };
+    live.app.borrow_mut().message(crate::app::Message::Bus(crate::daemon_connection::Event::Daemon(refused)), std::time::Instant::now());
+    live.show();
+    // The test's service is another build than the window: why says to restart it.
+    let why = live.app.borrow().list.failed_sign_in.as_ref().unwrap().why.clone();
+    assert!(why.starts_with("The KOneDrive service is another version"), "{why}");
+    assert!(!labelled(&window, &why).is_empty());
+    assert!(labelled(&window, "Sign In…").is_empty() && labelled(&window, "Sign In with Own Application…").is_empty());
+    click(&window, "Try Again");
+    let again = crate::daemon_connection::Call::Daemon(crate::daemon_connection::DaemonCall::SignIn {
+        attempt: 2,
+        registration: AppRegistration::default(),
+        mode: READ_ONLY.into(),
+    });
+    assert_eq!(live.calls(), [again]);
+    assert!(!labelled(&window, "Waiting for you to sign in in your browser…").is_empty());
+}

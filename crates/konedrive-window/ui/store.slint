@@ -311,6 +311,8 @@ export global Store {
     pure callback rename-problem(string) -> string;
     pure callback rename-ready(string) -> bool;
     callback add-own-application();
+    // Try Again of an adding that failed: the same sign-in again.
+    callback retry-sign-in();
     // The dialog of an app registration accepted, with its client ID and its tenant: Next of an
     // adding, Sign In… of a change.
     callback registration-accepted(string, string);

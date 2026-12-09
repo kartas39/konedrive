@@ -2,7 +2,7 @@ use zbus::zvariant::{OwnedObjectPath, Value};
 
 use super::*;
 use crate::account_connection::AccountCall;
-use crate::account_record::READ_ONLY;
+use crate::account_record::{READ_ONLY, READ_WRITE};
 use crate::properties::testing::of;
 
 const FIRST: &str = "/org/konedrive/Accounts/aaaaaaaaaaaa";
@@ -104,7 +104,7 @@ fn an_answer_for_an_adding_that_ended_is_dropped() {
     list.add_account(&AppRegistration::default(), READ_ONLY);
     list.apply_daemon(DaemonEvent::OwnerChanged(false));
     assert!(list.adding.is_none());
-    assert!(list.add_error.starts_with("The KOneDrive service stopped"));
+    assert!(list.failed_sign_in.as_ref().is_some_and(|failed| failed.why.starts_with("The KOneDrive service stopped")));
     list.add_account(&AppRegistration::default(), READ_ONLY);
     let effects = list.apply_daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Ok((4, "https://old".into())) });
     assert_eq!(effects, ListEffects::default());
@@ -119,17 +119,35 @@ fn cancel_asks_the_daemon_and_a_failed_cancel_ends_the_adding() {
     assert_eq!(list.cancel_add().calls, vec![Call::Daemon(DaemonCall::CancelSignIn { number: 4 })]);
     list.apply_daemon(DaemonEvent::SignInCancelled { number: 4, answer: Err("no answer".into()) });
     assert!(list.adding.is_none());
-    assert!(list.add_error.is_empty());
+    assert!(list.failed_sign_in.is_none());
 }
 
+/// A failed adding keeps why and what it asked, to ask it again, until it is cleared.
 #[test]
-fn the_add_error_is_cleared_only_while_nothing_is_added() {
+fn a_failed_sign_in_keeps_its_request_until_cleared() {
     let mut list = running(&[]);
-    list.add_account(&AppRegistration::default(), READ_ONLY);
+    let registration = AppRegistration { client_id: "1234".into(), tenant: "organizations".into() };
+    list.add_account(&registration, READ_ONLY);
     list.apply_daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Err("no listener".into()) });
-    assert_eq!(list.add_error, "no listener");
-    list.clear_add_error();
-    assert!(list.add_error.is_empty());
+    let request = SignInRequest { registration, mode: READ_ONLY.into() };
+    assert_eq!(list.failed_sign_in, Some(FailedSignIn { why: "no listener".into(), request }));
+    list.clear_failed_sign_in();
+    assert!(list.failed_sign_in.is_none());
+}
+
+/// A service of another version refuses the sign-in: the window says to restart it.
+#[test]
+fn a_sign_in_refused_by_a_service_of_another_version_says_to_restart_it() {
+    let mut list = AccountList::new(String::new(), "0.3.0-dev", "def");
+    list.apply_daemon(DaemonEvent::Fetched(Ok(of([
+        ("List", Value::from(Vec::<OwnedObjectPath>::new())),
+        ("Version", Value::from("0.2.5-dev.273")),
+        ("Commit", Value::from("abc")),
+    ]))));
+    list.add_account(&AppRegistration::default(), READ_WRITE);
+    list.apply_daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Err("Signature mismatch: got `(sss)`, expected `(ss)`".into()) });
+    let why = &list.failed_sign_in.as_ref().unwrap().why;
+    assert!(why.starts_with("The KOneDrive service is another version than this window."), "{why}");
 }
 
 #[test]

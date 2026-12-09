@@ -1,9 +1,35 @@
 //! Adding a OneDrive while its sign-in waits in the browser: [`SignInWait`], from
-//! `Accounts.SignIn` to the `SignInFinished` of its number, and how it ended ([`SignInEnd`]).
+//! `Accounts.SignIn` to the `SignInFinished` of its number, and how it ended ([`SignInEnd`]); and
+//! one that added nothing ([`FailedSignIn`]), with what it asked, to ask it again.
 
 use std::collections::HashMap;
 
 use konedrive_dbus::sign_in;
+
+use crate::app_registration::AppRegistration;
+
+/// What an adding asks `Accounts.SignIn` for: the app registration, KOneDrive's own when its
+/// client ID is empty, and the mode, read-only or read-write.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SignInRequest {
+    pub registration: AppRegistration,
+    pub mode: String,
+}
+
+/// An adding that added nothing, and not by the user's cancel: why, and what it asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailedSignIn {
+    pub why: String,
+    pub request: SignInRequest,
+}
+
+/// Whether the service on the bus is this window's build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceBuild {
+    Same,
+    /// Another version or commit, or one too old to say: its calls may take other arguments.
+    Other,
+}
 
 /// How an adding ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,15 +75,19 @@ pub struct SignInWait {
     awaited: Option<String>,
     /// The sign-in page, to copy.
     pub url: String,
-    /// It signs in with an app registration of the user's own.
-    pub own_application: bool,
+    /// What it asked.
+    pub request: SignInRequest,
 }
 
 /// Why an adding failed with no word of its own.
 const NOT_ADDED: &str = "The account could not be added.";
 
+/// Why `SignIn` failed when the service is another build than the window.
+const OTHER_BUILD: &str =
+    "The KOneDrive service is another version than this window. Restart it with `systemctl --user restart konedrived`, then try again.";
+
 impl SignInWait {
-    pub fn new(attempt: u64) -> Self {
+    pub fn new(attempt: u64, request: SignInRequest) -> Self {
         Self {
             attempt,
             number: None,
@@ -65,8 +95,13 @@ impl SignInWait {
             cancel_requested: false,
             awaited: None,
             url: String::new(),
-            own_application: false,
+            request,
         }
+    }
+
+    /// It signs in with an app registration of the user's own.
+    pub fn own_application(&self) -> bool {
+        !self.request.registration.client_id.is_empty()
     }
 
     /// `SignIn` answered with the sign-in's number and its page.
@@ -85,13 +120,18 @@ impl SignInWait {
         SignInStep::Open(url)
     }
 
-    /// `SignIn` failed.
-    pub fn failed(&mut self, error: &str) -> SignInStep {
+    /// `SignIn` failed, asked of a service of `service` build. A service of another build is
+    /// said to be one, not by the call's error: it refuses the window's arguments in D-Bus words.
+    pub fn failed(&mut self, error: &str, service: ServiceBuild) -> SignInStep {
         if self.cancel_requested {
             // Cancel was pressed first: nothing to cancel, and nothing to say.
             return SignInStep::End(SignInEnd::NotAdded(None));
         }
-        let error = if error.is_empty() { NOT_ADDED } else { error };
+        let error = match service {
+            ServiceBuild::Other => OTHER_BUILD,
+            ServiceBuild::Same if error.is_empty() => NOT_ADDED,
+            ServiceBuild::Same => error,
+        };
         SignInStep::End(SignInEnd::NotAdded(Some(error.to_owned())))
     }
 

@@ -485,9 +485,10 @@ export component SettingsPage inherits Rectangle {
 // Adding an account. With no account yet, what adding one means, and Sign In, which asks how the
 // account syncs and then opens Microsoft's sign-in in the browser, or Sign In with Own
 // Application, which asks for the user's own app registration first; one more is added from the
-// sidebar's Add Account, whose menu asks the same. While it waits, its link can be copied and the sign-in
-// given up; a sign-in that adds nothing says why, with both to try again. Once the account is
-// added, the window shows its Status and the dialog that picks its folder.
+// sidebar's Add Account, whose menu asks the same. While it waits, its link can be copied and the
+// sign-in given up; a sign-in that adds nothing says why, and Try Again asks it again as it was
+// asked. Once the account is added, the window shows its Status and the dialog that picks its
+// folder.
 export component SignInPage inherits Rectangle {
     background: K.page;
     ScrollView {
@@ -506,14 +507,21 @@ export component SignInPage inherits Rectangle {
                     text: Store.sign-in.add-error;
                     icon: "error_circle";
                 }
-                if !Store.sign-in.adding: FormButtonRow {
+                if Store.sign-in.add-error != "" && !Store.sign-in.adding: FormButtonRow {
+                    text: "Try Again";
+                    icon: "arrow_clockwise";
+                    clicked => {
+                        Store.retry-sign-in();
+                    }
+                }
+                if Store.sign-in.add-error == "" && !Store.sign-in.adding: FormButtonRow {
                     text: "Sign In…";
                     icon: "arrow_right";
                     clicked => {
                         Store.add-account();
                     }
                 }
-                if !Store.sign-in.adding: FormButtonRow {
+                if Store.sign-in.add-error == "" && !Store.sign-in.adding: FormButtonRow {
                     text: "Sign In with Own Application…";
                     icon: "arrow_right";
                     clicked => {
