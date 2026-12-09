@@ -1,14 +1,16 @@
-//! `Accounts.SignIn`: a sign-in for a new account. It belongs to no account: the manager
-//! runs it, and until the browser sign-in has succeeded and its drive is known not to be
-//! another account's, nothing exists for it — no id, no entry in `config.toml`, no
-//! directory, no stored token, no object on the bus. Then the account is made, already
-//! signed in. One at a time; each has a number, and ends once.
+//! `Accounts.SignIn` and `Accounts.SignInWithDeviceCode`: a sign-in for a new account, in the
+//! browser or with a device code. It belongs to no account: the manager runs it, and until it
+//! has succeeded and its drive is known not to be another account's, nothing exists for it —
+//! no id, no entry in `config.toml`, no directory, no stored token, no object on the bus.
+//! Then the account is made, already signed in. One at a time, whichever way; each has a
+//! number, and ends once.
 
 use std::sync::Arc;
 
 use konedrive_dbus::account_path;
 use konedrive_dbus::sign_in::{ALREADY_ADDED, CANCELLED, FAILED, SIGNED_IN};
 use konedrive_graph::loopback::Answer;
+use konedrive_graph::oauth::OAuthClient;
 use tokio::sync::oneshot;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 use zbus::Connection;
@@ -16,13 +18,13 @@ use zbus::Connection;
 use super::unowned_tokens::WALLET_ANSWER;
 use super::{follow_mode, remove_account_dir, Account, AccountManager, ManagerError};
 use crate::account::account_trouble::SignInFailure;
-use crate::account::attempt::{self, Attempt, SignedIn};
+use crate::account::attempt::{self, Attempt, BrowserAttempt, DeviceCodeAttempt, SignedIn, UserCode};
 use crate::account::{claim_new, new_account_access, signed_in_sentence, NewAccountAccess, Refused};
 use crate::account::secret::Slot;
 use crate::config::{AccountId, AppRegistration, Mode};
 
-/// The sign-ins `Accounts.SignIn` answered: the number of the last one, which is never
-/// given again while the daemon runs, and the one under way.
+/// The sign-ins `Accounts.SignIn` and `Accounts.SignInWithDeviceCode` answered: the number of
+/// the last one, which is never given again while the daemon runs, and the one under way.
 #[derive(Default)]
 pub(super) struct SignIns {
     last: u32,
@@ -33,7 +35,7 @@ pub(super) struct SignIns {
 /// how.
 struct UnderWay {
     number: u32,
-    /// Ends its wait for the browser.
+    /// Ends its wait for the tokens.
     cancel: oneshot::Sender<()>,
     /// The connection its end is said on.
     connection: Connection,
@@ -62,33 +64,65 @@ impl End {
 }
 
 impl AccountManager {
-    /// `Accounts.SignIn`: starts a sign-in for a new account with `registration`, the app
-    /// registration the account keeps, asking for the scope of `mode`, the mode chosen for it
-    /// ([`new_account_access`]); its number and the URL to open. Refused, with nothing
-    /// started, when `config.toml` cannot be read or the listener cannot be bound. One under
-    /// way is ended as `cancelled` only once nothing can refuse the new one any more: a
-    /// refused call ends nothing.
-    ///
-    /// The sign-in ends once: when its browser sign-in ends
-    /// ([`finish_sign_in`](Self::finish_sign_in)), at a [`cancel_sign_in`](Self::cancel_sign_in),
-    /// or at the next `SignIn`.
+    /// `Accounts.SignIn`: starts a sign-in in the browser for a new account with
+    /// `registration`, the app registration the account keeps, asking for the scope of `mode`,
+    /// the mode chosen for it ([`new_account_access`]), with Microsoft's account picker: a new
+    /// account is any account. Its number and the URL to open ([`start_sign_in`](Self::start_sign_in)).
     pub(crate) async fn sign_in(
         self: &Arc<Self>,
         connection: &Connection,
         registration: AppRegistration,
         mode: Mode,
     ) -> Result<(u32, String), ManagerError> {
-        let _changing = self.changing.lock().await;
-        // The account could not be written at the end: said before the browser is opened.
+        let start = async |oauth| {
+            let browser = BrowserAttempt::bind(oauth).await?;
+            let url = browser.picker_url();
+            Ok((Attempt::from(browser), url))
+        };
+        self.start_sign_in(connection, registration, mode, start).await
+    }
+
+    /// `Accounts.SignInWithDeviceCode`: [`sign_in`](Self::sign_in) with a device code. Its
+    /// number, and the code, where to enter it and how long it works.
+    pub(crate) async fn sign_in_with_device_code(
+        self: &Arc<Self>,
+        connection: &Connection,
+        registration: AppRegistration,
+        mode: Mode,
+    ) -> Result<(u32, UserCode), ManagerError> {
+        let start = async |oauth| {
+            let attempt = DeviceCodeAttempt::request(oauth).await?;
+            let code = attempt.user_code();
+            Ok((Attempt::from(attempt), code))
+        };
+        self.start_sign_in(connection, registration, mode, start).await
+    }
+
+    /// A sign-in for a new account with `registration`, asking for the scope of `mode`, which
+    /// `start` starts: its number, and what `start` gave to tell the user. Refused, with
+    /// nothing started, when `config.toml` cannot be read or `start` cannot start it (the
+    /// listener cannot be bound, Microsoft gives no device code). One under way is ended as
+    /// `cancelled` only once nothing can refuse the new one any more: a refused call ends
+    /// nothing. The attempt is started before `changing` is taken: a device code is asked of
+    /// Microsoft, which no change of the accounts waits for.
+    ///
+    /// The sign-in ends once: when its attempt ends ([`finish_sign_in`](Self::finish_sign_in)),
+    /// at a [`cancel_sign_in`](Self::cancel_sign_in), or at the next sign-in.
+    async fn start_sign_in<A>(
+        self: &Arc<Self>,
+        connection: &Connection,
+        registration: AppRegistration,
+        mode: Mode,
+        start: impl AsyncFnOnce(OAuthClient) -> Result<(Attempt, A), SignInFailure>,
+    ) -> Result<(u32, A), ManagerError> {
+        // The account could not be written at the end: said before the sign-in is started.
         self.config.check_writable().map_err(|e| ManagerError::Failed(e.to_string()))?;
         let http = attempt::http_client().map_err(|e| ManagerError::Failed(e.to_string()))?;
         let graph = attempt::graph(&self.options.endpoints).map_err(|e| ManagerError::Failed(e.to_string()))?;
-        // The scope of the mode chosen, with Microsoft's account picker: a new account is any
-        // account.
         let access = new_account_access(mode);
         let oauth = attempt::oauth_client(http, &self.options.endpoints, &registration, access.scope);
-        let browser = Attempt::bind(oauth).await.map_err(|failure| ManagerError::Failed(failure.to_string()))?;
-        let url = browser.picker_url();
+        let (attempt, told) = start(oauth).await.map_err(|failure| ManagerError::Failed(failure.to_string()))?;
+        let _changing = self.changing.lock().await;
         // Nothing refuses this one from here on: the one under way gives way to it.
         self.end_sign_in(None).await;
         let (cancel, cancelled) = oneshot::channel();
@@ -98,21 +132,19 @@ impl AccountManager {
             sign_ins.under_way = Some(UnderWay { number: sign_ins.last, cancel, connection: connection.clone() });
             sign_ins.last
         };
-        // Weak: the task waits for the browser, and holds nothing of the daemon meanwhile.
+        // Weak: the task waits for the tokens, and holds nothing of the daemon meanwhile.
         let (manager, timeout) = (Arc::downgrade(self), self.options.sign_in_timeout);
         tokio::spawn(async move {
             // The browser's request stays unanswered until the account is made or refused.
-            let (signed_in, browser) = match browser.tokens(timeout, cancelled).await {
-                Ok((tokens, browser)) => {
-                    (attempt::confirm(tokens, &graph).await, Some(browser))
-                }
+            let (signed_in, browser) = match attempt.tokens(timeout, cancelled).await {
+                Ok((tokens, browser)) => (attempt::confirm(tokens, &graph).await, browser),
                 Err(why) => (Err(why), None),
             };
             let Some(manager) = manager.upgrade() else { return };
             manager.finish_sign_in(number, access, &registration, signed_in, browser).await;
         });
         tracing::info!("signing a new account in, {} (sign-in {number})", mode.as_str());
-        Ok((number, url))
+        Ok((number, told))
     }
 
     /// `Accounts.CancelSignIn`: ends the sign-in `number` as `cancelled`, and says whether
@@ -134,7 +166,7 @@ impl AccountManager {
     }
 
     /// Ends the sign-in under way, `only` the one with that number, as `cancelled`: its
-    /// wait for the browser ends, and whatever the browser still answers is dropped.
+    /// wait for the tokens ends, and whatever the browser still answers is dropped.
     /// Whether there was one to end.
     pub(super) async fn end_sign_in(&self, only: Option<u32>) -> bool {
         let Some(UnderWay { number, cancel, connection }) = self.take_sign_in(only) else { return false };
@@ -144,12 +176,12 @@ impl AccountManager {
         true
     }
 
-    /// The browser sign-in of `number`, which asked for `access`, ended: `signed_in`, or why
-    /// there is none. Nothing follows when the sign-in was ended meanwhile. Otherwise it is
+    /// The attempt of the sign-in `number`, which asked for `access`, ended: `signed_in`, or
+    /// why there is none. Nothing follows when the sign-in was ended meanwhile. Otherwise it is
     /// under way no longer, the account is made ([`make_signed_in`](Self::make_signed_in))
-    /// with `changing` held, and the outcome said: to `browser`, when its request still waits
-    /// for an answer, and then on the bus. A sign-in that was ended meanwhile leaves the
-    /// browser untold.
+    /// with `changing` held, and the outcome said: to `browser`, a sign-in in the browser's,
+    /// when its request still waits for an answer, and then on the bus. A sign-in that was
+    /// ended meanwhile leaves the browser untold.
     ///
     /// The other accounts' drives are settled first, before `changing` is taken: that asks
     /// Graph, and no other change of the accounts waits for it. What it finds may be old

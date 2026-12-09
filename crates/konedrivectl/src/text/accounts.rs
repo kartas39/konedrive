@@ -1,6 +1,26 @@
 
 use super::formats::shell_word;
 
+/// What a command prints to start a sign-in with a device code: `to` says what the sign-in is
+/// for, as a sentence begins ("To add the account"); the person enters `code` at `address`, on
+/// any device, within `expires_in` seconds.
+pub fn device_code_text(to: &str, code: &str, address: &str, expires_in: u32) -> String {
+    let works_for = match expires_in {
+        0..60 => count(expires_in, "second"),
+        _ => count(expires_in / 60, "minute"),
+    };
+    format!("{to}, open this address on any device, enter the code {code}, and sign in. The code works for {works_for}:\n\n  {address}\n\n")
+}
+
+/// `n` `unit`s, in words: "1 minute", "15 minutes".
+fn count(n: u32, unit: &str) -> String {
+    if n == 1 {
+        format!("1 {unit}")
+    } else {
+        format!("{n} {unit}s")
+    }
+}
+
 /// One line of `account list`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AccountRow {
@@ -87,3 +107,6 @@ pub fn removed_text(label: &str, folder: &str) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests;
