@@ -3,13 +3,15 @@
 # nothing of the installed konedrive changed: the installed daemon is stopped for the trial and
 # started again after it, and the trial keeps its own config.toml and state in
 # ~/.konedrive-fuse-trial. The window, the tray, the Dolphin plugins and konedrivectl are the
-# installed ones: they talk to whichever daemon holds the name on the session bus.
+# installed ones: they talk to whichever daemon holds the name on the session bus. This
+# branch's konedrivectl is built beside the daemon: an installed one may call the bus as an older
+# version did, and adding an account takes the branch's.
 #
 # Usage: tests/fuse-probe/try-on-host.sh start | restart | stop | status
 #
-# After `start`: add the account (`konedrivectl account add --mode read-only`, or in the window),
-# then register a NEW EMPTY folder (`konedrivectl sync register ~/OneDrive-fuse`). Never the folder
-# of the installed konedrive: it holds placeholders.
+# After `start`: add the account with this branch's konedrivectl (`target/release/konedrivectl
+# account add --mode read-only`), then register a NEW EMPTY folder (`konedrivectl sync register
+# ~/OneDrive-fuse`). Never the folder of the installed konedrive: it holds placeholders.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -49,7 +51,7 @@ halt() {
 case ${1:-} in
     # The trial's daemon built again and started again, its account and folder kept.
     restart)
-        cargo build --release --manifest-path "$repo/Cargo.toml" -p konedrived
+        cargo build --release --manifest-path "$repo/Cargo.toml" -p konedrived -p konedrivectl
         halt
         launch
         running && echo "the trial's daemon runs again (pid $(cat "$pidfile"))" || { echo "it did not stay up:"; tail -20 "$log"; exit 1; }
@@ -59,7 +61,7 @@ case ${1:-} in
             echo "the trial's daemon runs already (pid $(cat "$pidfile"))"
             exit 0
         fi
-        cargo build --release --manifest-path "$repo/Cargo.toml" -p konedrived
+        cargo build --release --manifest-path "$repo/Cargo.toml" -p konedrived -p konedrivectl
         mkdir -p "$trial/config" "$trial/state" "$trial/data"
         # The installed daemon makes way, and is not started by the bus while the trial runs.
         systemctl --user stop konedrived.service
@@ -72,7 +74,7 @@ case ${1:-} in
             exit 1
         fi
         echo "the trial's daemon runs (pid $(cat "$pidfile")); its log: $log"
-        echo "next: konedrivectl account add --mode read-only, then konedrivectl sync register <a new empty folder>"
+        echo "next: $repo/target/release/konedrivectl account add --mode read-only, then konedrivectl sync register <a new empty folder>"
         ;;
     stop)
         halt
