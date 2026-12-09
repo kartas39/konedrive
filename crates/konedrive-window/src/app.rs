@@ -12,6 +12,7 @@ use crate::account_list::{AccountList, ListEffects};
 use crate::account_record::{AccountRecord, Effects, READ_ONLY, READ_WRITE};
 use crate::app_registration::{self, AppRegistration};
 use crate::daemon_connection::{Call, Event};
+use crate::folder_choice::FolderRefusal;
 use crate::settings_view::{DesktopSettings, ON_BATTERY};
 use crate::notifier::{Notice, Notifier};
 use crate::transfer_jobs::{Direction, JobCommand, JobIds, TransferJobs};
@@ -151,13 +152,13 @@ pub enum Command {
 
 /// The dialog open over the page, and the account it was opened for; for the dialog that asks
 /// how an account being added syncs, the app registration it is added with; for a folder
-/// refused, picked or typed, why it cannot be the account's folder.
+/// refused, picked or typed, what the window says of it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Dialog {
     pub kind: String,
     pub account: Option<OwnedObjectPath>,
     pub registration: Option<AppRegistration>,
-    pub refusal: String,
+    pub refusal: Option<FolderRefusal>,
 }
 
 /// The desktop's dialog that picks a folder, while it is open: the account it picks for, the
@@ -484,11 +485,12 @@ impl App {
         }
     }
 
-    /// The window's own message that the folder picked for `account` cannot be its folder: why,
-    /// and Choose Another Folder…, which asks again; nothing opens by itself. The account is shown,
-    /// and the window brought forward: the dialog that picked it may have stood on its own, with
-    /// the window hidden or showing another account.
-    fn refuse_folder(&mut self, account: OwnedObjectPath, replace: bool, refusal: String, now: Instant, commands: &mut Vec<Command>) {
+    /// The window's own message that the folder picked for `account` cannot be its folder: what
+    /// to choose instead, what is wrong with this one, and Choose Another Folder…, which asks
+    /// again; nothing opens by itself. The account is shown, and the window brought forward: the
+    /// dialog that picked it may have stood on its own, with the window hidden or showing another
+    /// account.
+    fn refuse_folder(&mut self, account: OwnedObjectPath, replace: bool, refusal: FolderRefusal, now: Instant, commands: &mut Vec<Command>) {
         if self.current_path().as_ref() != Some(&account) {
             let effects = self.list.select(account.as_str());
             self.list_effects(effects, commands);
@@ -497,7 +499,7 @@ impl App {
             self.settle(now, commands);
         }
         let kind = if replace { REFUSED_ANOTHER_FOLDER } else { REFUSED_FOLDER };
-        self.dialog = Some(Dialog { kind: kind.to_owned(), account: Some(account), registration: None, refusal });
+        self.dialog = Some(Dialog { kind: kind.to_owned(), account: Some(account), refusal: Some(refusal), ..Dialog::default() });
         commands.push(Command::ShowWindow);
     }
 
@@ -505,19 +507,19 @@ impl App {
     /// desktop has no such dialog, or the one asked for never showed. Whether one was asked for.
     fn type_folder_instead(&mut self) -> bool {
         let Some(dialog) = self.folder_dialog.take() else { return false };
-        self.type_folder(dialog.account, dialog.replace, String::new());
+        self.type_folder(dialog.account, dialog.replace, None);
         true
     }
 
-    /// The window's own dialog where the folder of `account` is typed, with why the one typed
-    /// before was refused.
-    fn type_folder(&mut self, account: OwnedObjectPath, replace: bool, refusal: String) {
+    /// The window's own dialog where the folder of `account` is typed, with what was wrong with
+    /// the one typed before.
+    fn type_folder(&mut self, account: OwnedObjectPath, replace: bool, refusal: Option<FolderRefusal>) {
         let kind = if replace { TYPED_ANOTHER_FOLDER } else { TYPED_FOLDER };
         self.dialog = Some(Dialog { kind: kind.to_owned(), account: Some(account), registration: None, refusal });
     }
 
     /// A folder typed: as one picked, once it is a full path; `~` is the home folder. The dialog
-    /// stays open while the folder is refused, with why under its field.
+    /// stays open while the folder is refused, with what is wrong under its field.
     fn folder_typed(&mut self, typed: &str, commands: &mut Vec<Command>) {
         let Some(Dialog { kind, account: Some(account), .. }) = self.dialog.take() else { return };
         let replace = kind == TYPED_ANOTHER_FOLDER;
@@ -527,9 +529,10 @@ impl App {
             _ => typed.to_owned(),
         };
         if !folder.starts_with('/') {
-            self.type_folder(account, replace, "Type the folder's full path, from / or ~.".to_owned());
+            let refusal = FolderRefusal { title: "Type a Full Path", reason: "Type the folder's full path, from / or ~.".to_owned() };
+            self.type_folder(account, replace, Some(refusal));
         } else if let Err(refusal) = self.folder_picked(&account, replace, folder, commands) {
-            self.type_folder(account, replace, refusal);
+            self.type_folder(account, replace, Some(refusal));
         }
     }
 
@@ -564,14 +567,14 @@ impl App {
     }
 
     /// The folder picked for `account`, in place of the one it has when `replace`: `Err` with
-    /// why it cannot be, and what to do instead.
+    /// what the window says of a folder that cannot be.
     fn folder_picked(
         &mut self,
         account: &OwnedObjectPath,
         replace: bool,
         folder: String,
         commands: &mut Vec<Command>,
-    ) -> Result<(), String> {
+    ) -> Result<(), FolderRefusal> {
         // The path checked is the path registered: the daemon opens it as it is written, and a
         // typed one may say `..` past a folder that is not there.
         let folder = folder_choice::clean(&folder);

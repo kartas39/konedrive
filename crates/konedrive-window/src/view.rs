@@ -6,7 +6,7 @@ use std::rc::Rc;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::account_summary;
-use crate::app::App;
+use crate::app::{App, Dialog};
 use crate::settings_view::{account_settings, app_settings, sign_in};
 use crate::status_view::{self, StatusInput};
 use crate::window_view::{self, Presence};
@@ -44,9 +44,10 @@ impl View {
         let list = &app.list;
         let record = list.current();
         let presence = Presence::of(list);
+        let refusal = app.dialog.as_ref().and_then(|dialog| dialog.refusal.as_ref());
         let dialog_text = match &app.dialog {
-            // A folder refused, picked or typed: why, and what to do.
-            Some(dialog) if !dialog.refusal.is_empty() => dialog.refusal.clone(),
+            // A folder refused, picked or typed: what is wrong with it.
+            Some(Dialog { refusal: Some(refusal), .. }) => refusal.reason.clone(),
             Some(dialog) => {
                 let account = dialog.account.as_ref().and_then(|path| list.record(path.as_str()));
                 window_view::dialog_text(&dialog.kind, account, &app.service.journal)
@@ -76,6 +77,7 @@ impl View {
             }
             .into(),
             dialog_account: dialog_index.map_or(-1, |index| index as i32),
+            dialog_title: refusal.map(|refusal| refusal.title).unwrap_or_default().into(),
             dialog_text: dialog_text.into(),
             rename_name: record.map(|record| record.account.label.as_str()).unwrap_or_default().into(),
             registration_client_id: record.map(|record| record.registration_to_edit().client_id.as_str()).unwrap_or_default().into(),

@@ -241,10 +241,11 @@ export component MainWindow inherits Window {
             Store.close-dialog();
         }
     }
-    // A folder picked that cannot be the account's: why, and what to do. Nothing opens by
-    // itself: Choose Another Folder… asks again, and Cancel leaves the account as it is.
+    // A folder picked that cannot be the account's: what to choose instead, then what is wrong
+    // with it. Nothing opens by itself: Choose Another Folder… asks again, and Cancel leaves the
+    // account as it is.
     if Store.window.dialog == "refusedFolder" || Store.window.dialog == "refusedAnotherFolder": PromptDialog {
-        title: "Can't Use This Folder";
+        title: Store.window.dialog-title;
         text: Store.window.dialog-text;
         accept-text: "Choose Another Folder…";
         accepted => {

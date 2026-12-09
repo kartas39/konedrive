@@ -45,9 +45,9 @@ fn empty_folder() -> (tempfile::TempDir, String) {
     (folder, path)
 }
 
-/// The kind of the window's own dialog open, and why a folder was refused in it.
+/// The kind of the window's own dialog open, and what is wrong with a folder refused in it.
 fn dialog(app: &App) -> Option<(&str, &str)> {
-    app.dialog.as_ref().map(|dialog| (dialog.kind.as_str(), dialog.refusal.as_str()))
+    app.dialog.as_ref().map(|dialog| (dialog.kind.as_str(), dialog.refusal.as_ref().map_or("", |refusal| refusal.reason.as_str())))
 }
 
 fn calls(commands: &[Command]) -> Vec<AccountCall> {
@@ -241,7 +241,7 @@ fn a_folder_refused_is_said_in_the_window_and_asked_again_only_on_request() {
     app.action(Action::ChooseFolder, Instant::now());
     let commands = app.message(Message::FolderPicked(Some(taken.clone())), Instant::now());
     assert_eq!(commands, vec![Command::ShowWindow]);
-    let refusal = format!("{} is already the folder of another account. Choose another empty folder for this one.", taken.replace("/home/u", "~"));
+    let refusal = format!("{} is already the folder of another account.", taken.replace("/home/u", "~"));
     assert_eq!(dialog(&app), Some((REFUSED_FOLDER, refusal.as_str())));
     assert!(app.action(Action::CloseDialog, Instant::now()).is_empty());
     assert_eq!(dialog(&app), None);
@@ -287,7 +287,7 @@ fn a_folder_that_stopped_is_forgotten_before_the_new_one() {
     app.action(Action::ChooseFolder, Instant::now());
     let commands = app.message(Message::FolderPicked(Some(stopped_path.clone())), Instant::now());
     assert_eq!(commands, vec![Command::ShowWindow]);
-    let refusal = format!("{stopped_path} is already this account's folder. Choose another empty folder.");
+    let refusal = format!("{stopped_path} is already this account's folder.");
     assert_eq!(dialog(&app), Some((REFUSED_FOLDER, refusal.as_str())));
     assert_eq!(app.action(Action::AcceptDialog, Instant::now()), vec![Command::ChooseFolder]);
     let (_new, new) = empty_folder();
@@ -312,7 +312,7 @@ fn another_folder_takes_the_place_of_the_one_left_only_once_picked() {
     let inside = format!("{own}/a");
     let commands = app.message(Message::FolderPicked(Some(inside.clone())), Instant::now());
     assert_eq!(commands, vec![Command::ShowWindow]);
-    let refusal = format!("{} is inside this account's folder. Choose an empty folder outside it.", inside.replace("/home/u", "~"));
+    let refusal = format!("{} is inside this account's folder.", inside.replace("/home/u", "~"));
     assert_eq!(dialog(&app), Some((REFUSED_ANOTHER_FOLDER, refusal.as_str())));
     // Cancel: the folder stays, and nothing opens.
     assert!(app.action(Action::CloseDialog, Instant::now()).is_empty());
@@ -322,7 +322,7 @@ fn another_folder_takes_the_place_of_the_one_left_only_once_picked() {
     app.action(Action::AcceptDialog, Instant::now());
     // A folder gone since it was picked: the daemon makes none, so the one left is kept.
     app.message(Message::FolderPicked(Some("/nonexistent/new".into())), Instant::now());
-    let refusal = "There is no folder /nonexistent/new. Create it first, or choose another folder.";
+    let refusal = "There is no folder /nonexistent/new.";
     assert_eq!(dialog(&app), Some((REFUSED_ANOTHER_FOLDER, refusal)));
     // Choose Another Folder…: the folder picked next takes the place of the one left.
     assert_eq!(app.action(Action::AcceptDialog, Instant::now()), vec![Command::ChooseFolder]);
@@ -350,12 +350,9 @@ fn with_no_folder_chooser_the_folder_is_typed() {
     assert!(app.action(Action::FolderTyped("OneDrive".into()), Instant::now()).is_empty());
     assert_eq!(dialog(&app), Some((TYPED_FOLDER, "Type the folder's full path, from / or ~.")));
     assert!(app.action(Action::FolderTyped("~/missing".into()), Instant::now()).is_empty());
-    assert_eq!(dialog(&app), Some((TYPED_FOLDER, "There is no folder ~/missing. Create it first, or choose another folder.")));
+    assert_eq!(dialog(&app), Some((TYPED_FOLDER, "There is no folder ~/missing.")));
     assert!(app.action(Action::FolderTyped("~/second".into()), Instant::now()).is_empty());
-    assert_eq!(
-        dialog(&app),
-        Some((TYPED_FOLDER, "~/second is already the folder of another account. Choose another empty folder for this one."))
-    );
+    assert_eq!(dialog(&app), Some((TYPED_FOLDER, "~/second is already the folder of another account.")));
     // As written, `missing/..` is not there: the path checked, and registered, is the clean one.
     let commands = app.action(Action::FolderTyped(" ~/missing/../new/ ".into()), Instant::now());
     assert_eq!(calls(&commands), vec![AccountCall::Register(format!("{}/new", app.home))]);

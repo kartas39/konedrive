@@ -66,9 +66,12 @@ export struct WindowData {
     dialog: string,
     // The account the dialog is about, at its place in the accounts; or -1.
     dialog-account: int,
+    // The title of a folder refused, picked or typed: what to choose instead; empty for any other
+    // dialog, whose title is its own.
+    dialog-title: string,
     // What a dialog about the account shown says of it: its question, with the account's folder,
-    // what it holds and what is not uploaded; the service's log for serviceLog; why a folder
-    // picked or typed cannot be the account's, and what to do.
+    // what it holds and what is not uploaded; the service's log for serviceLog; what is wrong with
+    // a folder picked or typed that cannot be the account's.
     dialog-text: string,
     // Rename's name when it opened.
     rename-name: string,

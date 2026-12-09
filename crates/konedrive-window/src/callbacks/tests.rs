@@ -796,8 +796,8 @@ fn a_folder_is_typed_in_the_windows_own_dialog() {
     assert_eq!(*recorder.actions.borrow(), [Action::FolderTyped("~/OneDrive".into())]);
 }
 
-/// Each folder that cannot be the account's, picked in the desktop's dialog: the window says why
-/// in a message of its own, and nothing opens by itself. Choose Another Folder… asks for the
+/// Each folder that cannot be the account's, picked in the desktop's dialog: the window says what
+/// to choose instead and what is wrong in a message of its own, and nothing opens by itself. Choose Another Folder… asks for the
 /// desktop's dialog again; Cancel closes the message, and leaves the account as it was.
 #[test]
 fn a_folder_refused_is_said_in_a_message_that_offers_another() {
@@ -842,9 +842,9 @@ fn a_folder_refused_is_said_in_a_message_that_offers_another() {
 
         pick();
         assert_eq!(dialog(), if replace { "refusedAnotherFolder" } else { "refusedFolder" }, "{check:?}");
-        assert_eq!(labelled(&window, "Can't Use This Folder").len(), 1, "{check:?}");
-        let why = refusal(check, &folder, "/home/u").unwrap();
-        assert_eq!(labelled(&window, &why).len(), 1, "{check:?}: {why}");
+        let said = refusal(check, &folder, "/home/u").unwrap();
+        assert_eq!(labelled(&window, said.title).len(), 1, "{check:?}: {}", said.title);
+        assert_eq!(labelled(&window, &said.reason).len(), 1, "{check:?}: {}", said.reason);
         click(&window, "Choose Another Folder…");
         assert_eq!(*live.commands.borrow(), [Command::ChooseFolder], "{check:?}");
         assert_eq!(dialog(), "", "{check:?}");
