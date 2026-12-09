@@ -1,6 +1,7 @@
 # A release for every pushed tag vX.Y.Z: the tag is checked first (it is v and
 # the version in Cargo.toml, and its commit is on main); then the packages,
-# built once for every distribution: konedrive on Debian 12 (the oldest glibc)
+# built once for every distribution, on x86_64 and on aarch64 (arm64), each on
+# GitHub's runner of its architecture: konedrive on Debian 12 (the oldest glibc)
 # and konedrive-kde on Debian 13 (the oldest Qt and KDE Frameworks), each as a
 # .deb, and both as RPMs made from the same programs and plugins; each installed
 # in a clean container of every release it is for, where the programs must
@@ -85,10 +86,18 @@ jobs:
           } >>"$GITHUB_OUTPUT"
 
   # The daemon, konedrivectl and the window, on the oldest glibc of the
-  # releases: konedrive's .deb, and the programs for the RPM.
+  # releases: konedrive's .deb, and the programs for the RPM. Each
+  # architecture builds on its own runner; nothing is cross-compiled. Every
+  # artifact's name ends in the architecture, uname -m's word.
   build-konedrive:
+    name: build-konedrive (${{ matrix.platform.arch }})
     needs: version
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        platform:
+          - { arch: x86_64, runner: ubuntu-latest }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.platform.runner }}
     container: debian:12
     timeout-minutes: 120
     steps:
@@ -125,22 +134,28 @@ jobs:
       - name: Keep the package
         uses: actions/upload-artifact@v7
         with:
-          name: packages-deb-konedrive
+          name: packages-deb-konedrive-${{ matrix.platform.arch }}
           path: target/deb/*.deb
           if-no-files-found: error
 
       - name: Keep the programs, for the RPMs
         uses: actions/upload-artifact@v7
         with:
-          name: prebuilt-konedrive
+          name: prebuilt-konedrive-${{ matrix.platform.arch }}
           path: target/deb/prebuilt/
           if-no-files-found: error
 
   # The Dolphin plugins, on the oldest Qt and KDE Frameworks of the releases:
   # konedrive-kde's .deb, and the plugins for the RPM.
   build-konedrive-kde:
+    name: build-konedrive-kde (${{ matrix.platform.arch }})
     needs: version
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        platform:
+          - { arch: x86_64, runner: ubuntu-latest }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.platform.runner }}
     container: debian:13
     timeout-minutes: 60
     steps:
@@ -170,22 +185,30 @@ jobs:
       - name: Keep the package
         uses: actions/upload-artifact@v7
         with:
-          name: packages-deb-konedrive-kde
+          name: packages-deb-konedrive-kde-${{ matrix.platform.arch }}
           path: target/deb/*.deb
           if-no-files-found: error
 
       - name: Keep the plugins, for the RPMs
         uses: actions/upload-artifact@v7
         with:
-          name: prebuilt-konedrive-kde
+          name: prebuilt-konedrive-kde-${{ matrix.platform.arch }}
           path: target/deb/prebuilt/
           if-no-files-found: error
 
   # Both RPMs, for Fedora and openSUSE alike, from the programs and plugins
-  # built above: no compiler runs here.
+  # built above for the same architecture: no compiler runs here. On that
+  # architecture's runner too, so that rpmbuild reads and strips its objects
+  # with its own tools.
   build-rpm:
+    name: build-rpm (${{ matrix.platform.arch }})
     needs: [version, build-konedrive, build-konedrive-kde]
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        platform:
+          - { arch: x86_64, runner: ubuntu-latest }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.platform.runner }}
     container: fedora:44
     timeout-minutes: 30
     steps:
@@ -203,7 +226,7 @@ jobs:
       - name: Fetch the programs and plugins
         uses: actions/download-artifact@v8
         with:
-          pattern: prebuilt-*
+          pattern: prebuilt-*-${{ matrix.platform.arch }}
           path: target/deb/prebuilt
           merge-multiple: true
 
@@ -215,52 +238,57 @@ jobs:
             scripts/build-rpm.sh --prebuilt target/deb/prebuilt
           fi
 
-      # The architecture's directory by name: a wildcard in the path would keep
-      # the directory in the artifact, and the RPMs would not lie beside the
-      # .deb files.
+      # The architecture's directory by name (RPM's word for it is uname -m's):
+      # a wildcard in the path would keep the directory in the artifact, and
+      # the RPMs would not lie beside the .deb files.
       - name: Keep the RPMs
         uses: actions/upload-artifact@v7
         with:
-          name: packages-rpm
-          path: target/rpm/RPMS/x86_64/*.rpm
+          name: packages-rpm-${{ matrix.platform.arch }}
+          path: target/rpm/RPMS/${{ matrix.platform.arch }}/*.rpm
           if-no-files-found: error
 
   # The packages a person would download, installed where nothing was built, on
-  # every release they are for: a missing dependency or a program that does not
-  # start stops the release before anything is published
-  # (scripts/check-packages.sh).
+  # every release they are for, on both architectures: a missing dependency or
+  # a program that does not start stops the release before anything is
+  # published (scripts/check-packages.sh).
   install:
+    name: install ${{ matrix.release.name }} (${{ matrix.platform.arch }})
     needs: build-rpm
-    runs-on: ubuntu-latest
     strategy:
       fail-fast: true
       matrix:
-        include:
+        platform:
+          - { arch: x86_64, runner: ubuntu-latest }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+        release:
           # No KDE Frameworks 6: konedrive alone.
-          - { release: debian12, image: "debian:12", only: --no-kde }
-          - { release: debian13, image: "debian:13" }
-          - { release: ubuntu26.04, image: "ubuntu:26.04" }
-          - { release: ubuntu26.10, image: "ubuntu:26.10" }
-          - { release: tumbleweed, image: "opensuse/tumbleweed" }
-          - { release: leap16.0, image: "opensuse/leap:16.0" }
-          - { release: leap16.1, image: "opensuse/leap:16.1" }
-          - { release: fedora44, image: "fedora:44" }
-          - { release: fedora45, image: "fedora:45" }
-    container: ${{ matrix.image }}
+          - { name: debian12, image: "debian:12", only: --no-kde }
+          - { name: debian13, image: "debian:13" }
+          - { name: ubuntu26.04, image: "ubuntu:26.04" }
+          - { name: ubuntu26.10, image: "ubuntu:26.10" }
+          - { name: tumbleweed, image: "opensuse/tumbleweed" }
+          - { name: leap16.0, image: "opensuse/leap:16.0" }
+          - { name: leap16.1, image: "opensuse/leap:16.1" }
+          - { name: fedora44, image: "fedora:44" }
+          - { name: fedora45, image: "fedora:45" }
+    runs-on: ${{ matrix.platform.runner }}
+    container: ${{ matrix.release.image }}
     timeout-minutes: 30
     steps:
       - name: Check out
         uses: actions/checkout@v7
 
+      # This architecture's four packages, and no other's.
       - name: Fetch the packages
         uses: actions/download-artifact@v8
         with:
-          pattern: packages-*
+          pattern: packages-*-${{ matrix.platform.arch }}
           path: dist
           merge-multiple: true
 
       - name: Install and start them
-        run: sh scripts/check-packages.sh dist ${{ matrix.only }}
+        run: sh scripts/check-packages.sh dist ${{ matrix.release.only }}
 
   # Only a release (the version job's RELEASE).
   publish:
@@ -276,6 +304,7 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       PREVIOUS_TAG: ${{ needs.version.outputs.previous_tag }}
     steps:
+      # Both architectures' packages, eight, side by side.
       - name: Fetch the packages
         uses: actions/download-artifact@v8
         with:
