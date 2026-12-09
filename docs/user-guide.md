@@ -356,7 +356,8 @@ To move or remove something in OneDrive, do it while the service runs.
   of the folder open first.
 - **Removing**: first **Disconnect This OneDrive…** for every account, then both packages:
   `sudo apt remove konedrive konedrive-kde`, `sudo zypper remove konedrive konedrive-kde` or
-  `sudo dnf remove konedrive konedrive-kde`. A folder still registered when the package goes stays
+  `sudo dnf remove konedrive konedrive-kde`; where only `konedrive` is installed (Debian 12, or
+  without Dolphin), `konedrive` alone. A folder still registered when the package goes stays
   locked, and shows only the files that are on this computer.
 
 ## Troubleshooting

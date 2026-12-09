@@ -49,7 +49,7 @@ Actions. It checks the tag, builds and publishes; it runs no test of the code:
    it loads with `dlopen`; then `konedrive-kde` (not on Debian 12, which has no KDE Frameworks 6),
    as a person with Dolphin would, and checks that every program and plugin finds its libraries
    and their symbols; then it removes both (`scripts/check-packages.sh`). A missing dependency, a
-   package name a release lacks or a plugin too new for its Qt shows here.
+   package name a release lacks or a plugin that uses a symbol its Qt lacks shows here.
 5. It publishes a GitHub Release for the tag, "KOneDrive X.Y.Z", with the eight packages, two
    `.deb` files and two RPMs for each architecture (`_amd64.deb` and `.x86_64.rpm`, `_arm64.deb`
    and `.aarch64.rpm`), and one `SHA256SUMS` for them all. The release notes are
@@ -181,6 +181,7 @@ Only a pushed tag is built as `X.Y.Z` and released; a run by hand never is.
 
 Locally, the same build, for the machine's own architecture, in podman containers of
 `debian:12`, `debian:13` and `fedora:44` with the tools the workflow installs:
-`scripts/build-deb.sh konedrive --version X.Y.Z`, `scripts/build-deb.sh konedrive-kde --version
-X.Y.Z`, then `scripts/build-rpm.sh --prebuilt target/deb/prebuilt --version X.Y.Z`, with `X.Y.Z`
-the file's version; and `scripts/check-packages.sh` as root in a clean container of each release.
+`scripts/build-deb.sh konedrive`, `scripts/build-deb.sh konedrive-kde`, then `scripts/build-rpm.sh
+--prebuilt target/deb/prebuilt`, with a local build's version, as the dry run has; and, as root in
+a clean container of each release, `scripts/check-packages.sh DIR` with `DIR` the directory that
+holds the four packages (`--no-kde` on Debian 12).

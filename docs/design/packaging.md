@@ -13,7 +13,7 @@ removing" in `docs/user-guide.md` and "Switching from the developer install to t
 
 | Package | Contents | Relations |
 |---|---|---|
-| `konedrive` | `/usr/bin/konedrived`, `/usr/bin/konedrivectl`, `/usr/bin/konedrive` (the window); the user unit `/usr/lib/systemd/user/konedrived.service`; the D-Bus activation file `/usr/share/dbus-1/services/org.konedrive.Daemon.service`; the launcher entry `/usr/share/applications/org.konedrive.KOneDrive.desktop`; README, SECURITY.md, LICENSE and `docs/` | `fuse3`, since every folder is mounted with `fusermount3`; `ca-certificates`, the roots the daemon checks OneDrive's certificate against; the desktop portal and one of its backends (the GTK one where the desktop has none: in a `.deb` `xdg-desktop-portal-gtk | xdg-desktop-portal-backend`), through whose file chooser the window picks the folder; what the window loads with `dlopen`, which no library dependency names: xkbcommon and its X11 part, the Wayland client, X11, X11-xcb, Xcursor and Xi; EGL as a recommendation, without which the window is drawn by the processor; nothing of KDE or Qt. The RPM also conflicts with a `konedrive-kde` older than itself, which held the window |
+| `konedrive` | `/usr/bin/konedrived`, `/usr/bin/konedrivectl`, `/usr/bin/konedrive` (the window); the user unit `/usr/lib/systemd/user/konedrived.service`; the D-Bus activation file `/usr/share/dbus-1/services/org.konedrive.Daemon.service`; the launcher entry `/usr/share/applications/org.konedrive.KOneDrive.desktop`; README, SECURITY.md, LICENSE and `docs/` | `fuse3`, since every folder is mounted with `fusermount3`; `ca-certificates`, the roots the daemon checks OneDrive's certificate against; the desktop portal and one of its backends (the GTK one where the desktop has none: in a `.deb` `xdg-desktop-portal-gtk \| xdg-desktop-portal-backend`), through whose file chooser the window picks the folder; what the window loads with `dlopen`, which no library dependency names: xkbcommon and its X11 part, the Wayland client, X11, X11-xcb, Xcursor and Xi; EGL as a recommendation, without which the window is drawn by the processor; nothing of KDE or Qt. The RPM also conflicts with a `konedrive-kde` older than itself, which held the window |
 | `konedrive-kde` | the Dolphin plugins, `kf6/overlayicon/konedriveoverlay.so` and `kf6/kfileitemaction/konedriveactions.so` in Qt's plugin directory (`/usr/lib/x86_64-linux-gnu/qt6/plugins` or `/usr/lib/aarch64-linux-gnu/qt6/plugins` on Debian and Ubuntu, `/usr/lib64/qt6/plugins` on openSUSE and Fedora); LICENSE | `konedrive` of the same version; `dolphin`; Qt's SVG icon engine, which draws the emblems; the RPM's `Supplements: (konedrive and dolphin)`, the `.deb`'s `Enhances: dolphin` |
 
 Nothing is installed as a system service and nothing runs as root: the daemon is a user service,
@@ -131,8 +131,10 @@ the nine releases: `konedrive` alone first, which must bring in no Qt; `konedriv
 `konedrivectl --version` must run, and the window must come up, hidden, under Xvfb, which needs
 every library it loads with `dlopen`; then `konedrive-kde`, after which every program and plugin
 must find its libraries and their symbols (`ldd -r`); then both are removed again, which runs
-their removal scripts. A plugin built against a newer Qt or KDE Frameworks than a release's, or a
-package name a release lacks, shows here.
+their removal scripts. A plugin that uses a symbol of a newer Qt or KDE Frameworks than a
+release's, or a package name a release lacks, shows here. Qt's own refusal of a plugin built with
+a newer Qt is not tried, since no plugin is loaded: the plugins are built with the oldest Qt
+(§2).
 
 ## 3. The daemon's unit
 
