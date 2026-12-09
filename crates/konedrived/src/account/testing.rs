@@ -51,7 +51,8 @@ impl MemoryWallet {
         wallet
     }
 
-    /// Simulates a locked wallet whose unlock prompt the user refuses.
+    /// Simulates a locked wallet whose unlock prompt the user refuses: every load, store and
+    /// delete is refused; whether an item is there is still answered.
     pub fn set_locked(&self, locked: bool) {
         *self.locked.lock().unwrap() = locked;
     }
@@ -92,7 +93,15 @@ impl Wallet for MemoryWallet {
     }
 
     async fn delete(&self, slot: &Slot) -> Result<(), SecretError> {
+        if *self.locked.lock().unwrap() {
+            return Err(SecretError::Locked);
+        }
         self.items.lock().unwrap().remove(slot);
         Ok(())
+    }
+
+    /// The same as [`delete`](Self::delete): a wallet in memory has no prompt to show.
+    async fn delete_while_open(&self, slot: &Slot) -> Result<(), SecretError> {
+        self.delete(slot).await
     }
 }

@@ -49,6 +49,7 @@ pub(crate) use sign_in::{claim_new, new_account_access, signed_in_sentence, NewA
 pub mod state;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+pub(crate) mod unowned_token;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};

@@ -69,11 +69,30 @@ impl Paths {
         if !id.is_valid() {
             return None;
         }
-        let dir = self.state_dir.join("accounts").join(id.as_str());
+        let dir = self.accounts_dir().join(id.as_str());
         Some(AccountPaths {
             account_cache: dir.join("account.json"),
             tree_db: dir.join(TREE_DB),
             dir,
         })
+    }
+
+    /// The ids of the account directories there are, `accounts/<id>/`: those of the accounts
+    /// this configuration has, and of those it had that left their directory behind. A name
+    /// that is not an account id is not one of them; a directory that cannot be read has
+    /// none. Blocking.
+    pub(crate) fn account_directories(&self) -> Vec<AccountId> {
+        let Ok(entries) = std::fs::read_dir(self.accounts_dir()) else { return Vec::new() };
+        entries
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .filter_map(|entry| entry.file_name().to_str().map(AccountId::new))
+            .filter(AccountId::is_valid)
+            .collect()
+    }
+
+    /// `accounts/` under the state directory.
+    fn accounts_dir(&self) -> PathBuf {
+        self.state_dir.join("accounts")
     }
 }

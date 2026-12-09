@@ -3,7 +3,8 @@
 //!
 //! Each account keeps its token in an item of its own ([`Slot::Account`]); version 1's one
 //! item ([`Slot::V1`]) is moved into the migrated account's the first time its token is
-//! loaded ([`AccountSecrets`], `docs/design/accounts.md` §4.4, §9).
+//! loaded ([`AccountSecrets`], `docs/design/accounts.md` §4.4, §9). A token whose account is
+//! gone is deleted at the start (`crate::account::unowned_token`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -33,6 +34,9 @@ pub trait Wallet: Send + Sync {
     async fn load(&self, slot: &Slot) -> Result<Option<String>, SecretError>;
     async fn store(&self, slot: &Slot, label: &str, secret: &str) -> Result<(), SecretError>;
     async fn delete(&self, slot: &Slot) -> Result<(), SecretError>;
+    /// [`delete`](Self::delete), only while the wallet is open: a locked wallet is refused
+    /// [`SecretError::Locked`] with no unlock prompt.
+    async fn delete_while_open(&self, slot: &Slot) -> Result<(), SecretError>;
 }
 
 /// The label version 1 gave its item, and an account's before its email is known.
@@ -253,6 +257,22 @@ impl Wallet for SecretServiceWallet {
         if collection.is_locked().await.map_err(other)? {
             collection.unlock(None).await.map_err(|_| SecretError::Locked)?;
         }
+        self.delete_in(&collection, slot).await
+    }
+
+    async fn delete_while_open(&self, slot: &Slot) -> Result<(), SecretError> {
+        let service = connect().await?;
+        let collection = service.default_collection().await.map_err(other)?;
+        if collection.is_locked().await.map_err(other)? {
+            return Err(SecretError::Locked);
+        }
+        self.delete_in(&collection, slot).await
+    }
+}
+
+impl SecretServiceWallet {
+    /// Deletes `slot`'s items from `collection`, which is open.
+    async fn delete_in(&self, collection: &oo7::dbus::Collection, slot: &Slot) -> Result<(), SecretError> {
         for item in collection.search_items(&self.attributes(slot)).await.map_err(other)? {
             item.delete(None).await.map_err(other)?;
         }

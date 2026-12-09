@@ -1,0 +1,229 @@
+//! The refresh tokens no account owns any more, deleted from the wallet at the daemon's start
+//! (`docs/design/accounts.md` §4.4): only those this configuration records having made, and
+//! only while the wallet is open. The wallet is in memory; Microsoft is wiremock.
+
+mod common;
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use common::*;
+use futures_util::StreamExt;
+use konedrive_dbus::accounts::AccountsProxy;
+use konedrive_dbus::sign_in::FAILED;
+use konedrive_dbus::testing::TestBus;
+use konedrived::account::secret::{Slot, Wallet};
+use konedrived::account::testing::MemoryWallet;
+use konedrived::config::{AccountId, Paths};
+use wiremock::MockServer;
+
+const KEPT: &str = "0123456789ab";
+const GONE: &str = "ba9876543210";
+/// An account of another configuration's, which keeps its token in the same wallet.
+const ELSEWHERE: &str = "c0ffee000000";
+
+fn slot(id: &str) -> Slot {
+    Slot::Account(AccountId::new(id))
+}
+
+/// `config.toml` in `dir` with the accounts `accounts`, as `(id, extra line)`.
+fn write_config(dir: &Path, accounts: &[(&str, &str)]) {
+    let mut text = String::from("config_version = 2\n");
+    for (index, (id, extra)) in accounts.iter().enumerate() {
+        text.push_str(&format!("\n[[accounts]]\nid = \"{id}\"\nlabel = \"Account {index}\"\n{extra}\n"));
+    }
+    std::fs::write(Paths::in_dir(dir).config_file, text).unwrap();
+}
+
+/// `accounts/<id>/` in `dir`.
+fn account_dir(dir: &Path, id: &str) -> std::path::PathBuf {
+    Paths::in_dir(dir).state_dir.join("accounts").join(id)
+}
+
+/// The daemon on the files a test prepared in `dir`, with `wallet`, and Microsoft as
+/// wiremock: a signed-in account's first refresh rotates its token to `RT1`.
+struct Started {
+    daemon: konedrived::daemon::startup::Daemon,
+    _server: MockServer,
+    _bus: TestBus,
+}
+
+async fn start(dir: &Path, wallet: &Arc<MemoryWallet>) -> Started {
+    let bus = TestBus::start();
+    let server = MockServer::start().await;
+    mock_microsoft(&server).await;
+    let daemon = start_daemon(&bus, dir, endpoints(&server), Arc::clone(wallet), Duration::from_secs(5)).await;
+    Started { daemon, _server: server, _bus: bus }
+}
+
+/// The start deletes the token of an account whose directory is here and which `config.toml`
+/// no longer has, and keeps the directory. The token of an account `config.toml` has, and
+/// one this configuration has no record of, are not touched.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_start_deletes_the_token_of_an_account_gone_from_config() {
+    let dir = tempfile::tempdir().unwrap();
+    write_config(dir.path(), &[(KEPT, "")]);
+    for id in [KEPT, GONE] {
+        std::fs::create_dir_all(account_dir(dir.path(), id)).unwrap();
+    }
+    let wallet = Arc::new(MemoryWallet::default());
+    for id in [KEPT, GONE, ELSEWHERE] {
+        wallet.store(&slot(id), "KOneDrive refresh token", &format!("RT-{id}")).await.unwrap();
+    }
+
+    let started = start(dir.path(), &wallet).await;
+    eventually("the token of the account gone from config.toml to be deleted", || {
+        let gone = wallet.current(&slot(GONE)).is_none();
+        async move { gone }
+    })
+    .await;
+    // Once more, after the start's own run: it holds the same lock.
+    started.daemon.manager.remove_unowned_tokens().await;
+
+    assert!(wallet.current(&slot(KEPT)).is_some(), "the token of an account config.toml has");
+    assert_eq!(wallet.current(&slot(ELSEWHERE)).as_deref(), Some("RT-c0ffee000000"), "another configuration's");
+    assert!(account_dir(dir.path(), GONE).is_dir(), "the directory stays, with the store it may hold");
+}
+
+/// A locked wallet is not unlocked for the clean-up: the token stays until a start finds the
+/// wallet open.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_locked_wallet_keeps_the_token_until_a_start_finds_it_open() {
+    let dir = tempfile::tempdir().unwrap();
+    write_config(dir.path(), &[]);
+    std::fs::create_dir_all(account_dir(dir.path(), GONE)).unwrap();
+    let wallet = Arc::new(MemoryWallet::default());
+    wallet.store(&slot(GONE), "KOneDrive refresh token", "RT-GONE").await.unwrap();
+    wallet.set_locked(true);
+
+    let started = start(dir.path(), &wallet).await;
+    started.daemon.manager.remove_unowned_tokens().await;
+    assert_eq!(wallet.current(&slot(GONE)).as_deref(), Some("RT-GONE"));
+
+    wallet.set_locked(false);
+    started.daemon.manager.remove_unowned_tokens().await;
+    assert_eq!(wallet.current(&slot(GONE)), None);
+}
+
+/// Nothing is touched while `config.toml` is missing or cannot be read: a configuration that
+/// cannot be read names no account, and every token would look unowned.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nothing_is_touched_without_a_config_that_can_be_read() {
+    for unreadable in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        if unreadable {
+            std::fs::write(Paths::in_dir(dir.path()).config_file, "this is not = = toml").unwrap();
+        }
+        std::fs::create_dir_all(account_dir(dir.path(), GONE)).unwrap();
+        let wallet = Arc::new(MemoryWallet::default());
+        wallet.store(&slot(GONE), "KOneDrive refresh token", "RT-GONE").await.unwrap();
+
+        let started = start(dir.path(), &wallet).await;
+        started.daemon.manager.remove_unowned_tokens().await;
+        assert_eq!(wallet.current(&slot(GONE)).as_deref(), Some("RT-GONE"), "unreadable: {unreadable}");
+    }
+}
+
+/// Version 1's token goes only where this configuration was migrated from version 1
+/// (`config.toml.v1`) and no account waits for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn version_1s_token_goes_only_where_this_configuration_was_migrated() {
+    let dir = tempfile::tempdir().unwrap();
+    write_config(dir.path(), &[]);
+    let wallet = Arc::new(MemoryWallet::default());
+    wallet.store(&Slot::V1, "KOneDrive refresh token", "RT-OLD").await.unwrap();
+    let started = start(dir.path(), &wallet).await;
+    started.daemon.manager.remove_unowned_tokens().await;
+    assert_eq!(wallet.current(&Slot::V1).as_deref(), Some("RT-OLD"), "never migrated here: another configuration's");
+
+    let mut copy = Paths::in_dir(dir.path()).config_file.into_os_string();
+    copy.push(".v1");
+    std::fs::write(&copy, "").unwrap();
+    started.daemon.manager.remove_unowned_tokens().await;
+    assert_eq!(wallet.current(&Slot::V1), None, "migrated here, and no account waits for it");
+
+    // An account whose `legacy_token` is set: the token is its own, moved into its item at its
+    // first load, never deleted.
+    let dir = tempfile::tempdir().unwrap();
+    write_config(dir.path(), &[(KEPT, "legacy_token = true")]);
+    let mut copy = Paths::in_dir(dir.path()).config_file.into_os_string();
+    copy.push(".v1");
+    std::fs::write(&copy, "").unwrap();
+    let wallet = Arc::new(MemoryWallet::default());
+    wallet.store(&Slot::V1, "KOneDrive refresh token", "RT-OLD").await.unwrap();
+    let started = start(dir.path(), &wallet).await;
+    started.daemon.manager.remove_unowned_tokens().await;
+    assert!(wallet.current(&Slot::V1).or(wallet.current(&slot(KEPT))).is_some(), "the migrated account's token is kept");
+}
+
+/// A bus on which a new account's objects cannot be put, and which locks the wallet first:
+/// an adding that fails after its token was stored, whose delete the wallet refuses.
+struct LockingExports {
+    wallet: Arc<MemoryWallet>,
+}
+
+#[async_trait::async_trait]
+impl konedrived::daemon::manager::Bus for LockingExports {
+    async fn serve(&self, connection: &zbus::Connection, manager: &Arc<konedrived::daemon::manager::AccountManager>) -> zbus::Result<()> {
+        konedrived::dbus::export::OnBus.serve(connection, manager).await
+    }
+
+    async fn export(
+        &self,
+        _connection: &zbus::Connection,
+        _path: &zbus::zvariant::ObjectPath<'_>,
+        _account: Arc<konedrived::account::AccountService>,
+        _sync: Arc<konedrived::account_folder::SyncService>,
+    ) -> zbus::Result<Vec<tokio::task::JoinHandle<()>>> {
+        self.wallet.set_locked(true);
+        Err(zbus::Error::Failure("no account on this bus".into()))
+    }
+
+    async fn unexport(&self, connection: &zbus::Connection, path: &zbus::zvariant::ObjectPath<'_>, partly: bool) -> zbus::Result<()> {
+        konedrived::dbus::export::OnBus.unexport(connection, path, partly).await
+    }
+
+    async fn sign_in_finished(&self, connection: &zbus::Connection, sign_in: u32, outcome: &str, message: &str, account: &zbus::zvariant::ObjectPath<'_>, listed: bool) -> zbus::Result<()> {
+        konedrived::dbus::export::OnBus.sign_in_finished(connection, sign_in, outcome, message, account, listed).await
+    }
+}
+
+/// An adding that fails after its token was stored, with a wallet that refuses the delete:
+/// the account leaves `config.toml`, its directory stays as the record of the token, and the
+/// next start that finds the wallet open deletes the token.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_adding_whose_token_stays_leaves_it_for_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let bus = TestBus::start();
+    let server = MockServer::start().await;
+    mock_microsoft(&server).await;
+    let wallet = Arc::new(MemoryWallet::default());
+    let options = konedrived::daemon::manager::Options {
+        endpoints: endpoints(&server),
+        wallet: wallet.clone(),
+        sign_in_timeout: Duration::from_secs(10),
+        baloo: konedrived::desktop::baloo::Baloo::disabled,
+        thumbnails: None,
+        drive: konedrived::daemon::manager::no_drive(),
+        bus: Arc::new(LockingExports { wallet: wallet.clone() }),
+    };
+    let daemon = start_daemon_with(&bus, dir.path(), options).await;
+    let client = bus.connect().await;
+    let manager = AccountsProxy::builder(&client).cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
+    let mut finished = manager.receive_sign_in_finished().await.unwrap();
+
+    let (_, url) = manager.sign_in("", "", "read-only").await.unwrap();
+    simulate_browser(&url, "code=good-code").await;
+    let signal = tokio::time::timeout(Duration::from_secs(20), finished.next()).await.unwrap().unwrap();
+    assert_eq!(signal.args().unwrap().outcome, FAILED);
+
+    assert!(daemon.manager.config().snapshot().accounts.is_empty(), "the account is not in config.toml");
+    assert_eq!(wallet.count(), 1, "its token stays: the wallet refused the delete");
+    let directories: Vec<_> = std::fs::read_dir(Paths::in_dir(dir.path()).state_dir.join("accounts")).unwrap().flatten().collect();
+    assert_eq!(directories.len(), 1, "its directory stays as the record of the token");
+
+    wallet.set_locked(false);
+    daemon.manager.remove_unowned_tokens().await;
+    assert_eq!(wallet.count(), 0, "a start that finds the wallet open deletes it");
+}

@@ -37,6 +37,16 @@ struct UnderWay {
     connection: Connection,
 }
 
+/// How far [`AccountManager::make_signed_in`] got with an account before a step failed.
+#[derive(Clone, Copy)]
+enum Unfinished {
+    /// The wallet did not take its token: nothing of it is in the wallet, and it is not
+    /// listed.
+    TokenNotStored,
+    /// Listed, with its token stored, and not put on the bus.
+    NotOnBus,
+}
+
 /// How a sign-in ended: the outcome, the message and the account of `SignInFinished`.
 struct End {
     outcome: &'static str,
@@ -233,14 +243,14 @@ impl AccountManager {
             }
         };
         if let Err(e) = account.account.start_signed_in(signed_in, access.scope).await {
-            self.unmake(&account, connection, false).await;
+            self.unmake(&account, connection, Unfinished::TokenNotStored).await;
             return Err(e);
         }
         follow_mode(&account).await;
         // Listed before it is on the bus, as an account `add` makes is.
         self.list(Arc::clone(&account));
         if let Err(e) = self.export(connection, &account).await {
-            self.unmake(&account, connection, true).await;
+            self.unmake(&account, connection, Unfinished::NotOnBus).await;
             return Err(Refused::NotOnBus { detail: e.to_string() });
         }
         // The name and the quota come after the account does.
@@ -251,20 +261,39 @@ impl AccountManager {
 
     /// Leaves nothing of an account [`make_signed_in`](Self::make_signed_in) could not
     /// finish, as `Accounts.Remove` leaves nothing of an account with no folder: no object
-    /// on the bus, no stored token, no entry in `config.toml`, no directory. `listed`:
-    /// it was listed already.
-    async fn unmake(&self, account: &Account, connection: &Connection, listed: bool) {
+    /// on the bus, no stored token, no entry in `config.toml`, no directory. `unfinished`
+    /// says how far the making got.
+    ///
+    /// A stored token the wallet does not let go of stays, and so does the account's
+    /// directory: it is the record by which the next start finds the token and deletes it
+    /// (`AccountManager::remove_unowned_tokens`).
+    async fn unmake(&self, account: &Account, connection: &Connection, unfinished: Unfinished) {
         self.unexport(connection, account, true).await;
-        if listed {
-            self.unlist(account);
-        }
-        if let Err(e) = account.account.retire().await {
-            tracing::warn!("cannot delete the sign-in of the account {}, which could not be added: {e}", account.id);
-        }
+        let token_left = match unfinished {
+            // Nothing of it is in the wallet: no delete, which could only show the unlock
+            // prompt that refused the token once more.
+            Unfinished::TokenNotStored => false,
+            Unfinished::NotOnBus => {
+                self.unlist(account);
+                match account.account.retire().await {
+                    Ok(()) => false,
+                    Err(e) => {
+                        tracing::warn!(
+                            "cannot delete the refresh token of the account {}, which could not be added: {e}; it is deleted at \
+                             the next start that finds the wallet open",
+                            account.id
+                        );
+                        true
+                    }
+                }
+            }
+        };
         if let Err(e) = self.config.remove_account(&account.id) {
             tracing::warn!("cannot take the account {} out of config.toml again: {e}", account.id);
         }
-        remove_account_dir(&account.paths.dir);
+        if !token_left {
+            remove_account_dir(&account.paths.dir);
+        }
         self.siblings.remove(&account.id);
     }
 

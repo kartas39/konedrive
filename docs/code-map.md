@@ -161,6 +161,8 @@ One account: its sign-in, mode, state, quota, cached profile, stored secret.
 - `cache.rs` — the cached profile and quota (`account.json`), shown offline. `[tests]`
 - `secret.rs` — the refresh token's storage in the Secret Service, an item per account.
   `[tests]`
+- `unowned_token.rs` — which refresh tokens no account owns any more: those this configuration
+  records having made (`accounts/<id>/`, `config.toml.v1`) whose account is gone. `[tests]`
 - `testing.rs` — test support, also for `konedrivectl`'s tests and the VM suite: a wallet in
   memory, and one account with no accounts manager. Built only under the `testing` feature.
 
@@ -555,6 +557,8 @@ The daemon as a whole: the accounts and their objects on the bus.
   `[tests]`
 - `manager/sign_in.rs` — `Accounts.SignIn`: the sign-in that belongs to no account, in the mode
   chosen, and the account made when it succeeds.
+- `manager/unowned_tokens.rs` — the start's clean-up of the wallet: the refresh tokens no account
+  owns deleted while the wallet is open, never unlocking it.
 - `startup.rs` — `Daemon`: the configuration's lock, the migration, the start.
 - `stop.rs` — the stop on SIGTERM or SIGINT, with its bound; `Tasks`, the tasks whose end
   stops the daemon. `[tests]`
@@ -606,6 +610,7 @@ Integration tests: the daemon over a private bus, Microsoft as wiremock.
 - `mode.rs` — the account's mode.
 - `app_registration.rs` — `Account.SetAppRegistration`; accounts on different registrations side
   by side; the top-level `client_id` of before moved at start.
+- `unowned_tokens.rs` — the refresh tokens no account owns, deleted at the start.
 
 ## `crates/konedrivectl`: the command line
 
