@@ -1,7 +1,9 @@
 //! What programs hold open, by the kernel's `fh`, each file by the item it is.
 //!
 //! **State owned:** the open files and directories by `fh`; which items are open for
-//! writing and whether anything was written through a handle. Changed by the kernel's
+//! writing and whether anything was written through a handle; how many bytes were read as
+//! ranges through each reader of a file that is not on disk ([`BytesReadAsRanges`]), which
+//! goes with its handle. Changed by the kernel's
 //! open, create, release, opendir and releasedir alone, through the functions here.
 //!
 //! **Answers for:** what is open for writing: the backing file of an item's writer, for the
@@ -25,12 +27,17 @@
 // test: a_reader_not_on_disk_keeps_the_content_it_was_opened_as
 // test: a_reader_that_was_not_on_disk_goes_on_from_the_backing_file_once_it_landed
 // test: a_directory_read_in_parts_reads_the_items_it_listed_first
+// test: the_bytes_read_through_a_handle_make_its_whole_download_due_once_and_count_from_nothing_again
+// test: every_read_of_a_handle_counts_however_many_run_at_once
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use konedrive_tree::{ContentVersion, Item, LocalItemId};
+
+use super::item_download_states::{is_whole_download_due, FileReading};
 
 
 /// A file a program holds open.
@@ -40,13 +47,55 @@ pub(super) enum OpenItemFile {
     /// backing directory. Read as ranges from OneDrive, of the content it was opened as:
     /// once the row's local content is another (a listing's step took OneDrive's new
     /// content), a read through this handle is `ESTALE`, never bytes of the new content at
-    /// the old size.
-    ReadingNotOnDisk { item: LocalItemId, content: ContentVersion },
+    /// the old size. Its own count of the bytes read as ranges says when the whole
+    /// download of that content is due.
+    ReadingNotOnDisk { item: LocalItemId, content: ContentVersion, bytes_read: BytesReadAsRanges },
     /// Opened to be read from its file in the backing directory.
     ReadingBackingFile { item: LocalItemId, backing_file: Arc<File> },
     /// Opened for writing, into its file in the backing directory.
     Writing { item: LocalItemId, backing_file: Arc<File> },
 }
+
+/// The bytes read as ranges through one reader of a file that is not on disk, since its
+/// whole download was last found due: of the content it was opened as, and of no other
+/// handle. It lives as long as the handle, and nothing is left of it to clean up. Shared by
+/// the reads of the handle, which may run at once; clones count together.
+#[derive(Debug, Clone, Default)]
+pub(super) struct BytesReadAsRanges(Arc<AtomicU64>);
+
+impl BytesReadAsRanges {
+    /// `bytes` more were read as ranges through the handle, of a file `file_size` long:
+    /// whether the whole download is due now ([`is_whole_download_due`]). The count starts
+    /// over once it says yes, so a download that ends without landing is asked again after
+    /// as many bytes again. Of reads that run at once, one alone finds it due.
+    pub(super) fn is_whole_download_due_after(&self, bytes: u64, file_size: u64, download_after: u64) -> bool {
+        let is_due = |read_before: u64| is_whole_download_due(FileReading::Read { bytes }, read_before + bytes, file_size, download_after);
+        let mut read_before = self.0.load(Ordering::SeqCst);
+        loop {
+            let counted = if is_due(read_before) { 0 } else { read_before + bytes };
+            match self.0.compare_exchange_weak(read_before, counted, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => return is_due(read_before),
+                // Another read of the handle counted meanwhile: counted again over its count.
+                Err(now) => read_before = now,
+            }
+        }
+    }
+
+    /// The bytes counted now.
+    #[cfg(test)]
+    pub(super) fn count(&self) -> u64 {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// Two counts are the same when they are one handle's.
+impl PartialEq for BytesReadAsRanges {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for BytesReadAsRanges {}
 
 /// A writer that is being closed: what its close will leave, and its file, which the last
 /// close reads the size and the times from. The writer is still among the handles.

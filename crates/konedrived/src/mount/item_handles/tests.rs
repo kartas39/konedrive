@@ -115,9 +115,9 @@ fn a_writer_that_is_closing_still_gives_its_file_for_the_size() {
 #[test]
 fn a_reader_not_on_disk_keeps_the_content_it_was_opened_as() {
     let handles = ItemHandles::new();
-    let fh = handles.add_file(OpenItemFile::ReadingNotOnDisk { item: item(5), content: content("c1") });
-    let other = handles.add_file(OpenItemFile::ReadingNotOnDisk { item: item(5), content: content("c2") });
-    assert!(matches!(handles.find_file(fh), Some(OpenItemFile::ReadingNotOnDisk { item: found, content: opened_as }) if found == item(5) && opened_as == content("c1")));
+    let fh = handles.add_file(OpenItemFile::ReadingNotOnDisk { item: item(5), content: content("c1"), bytes_read: BytesReadAsRanges::default() });
+    let other = handles.add_file(OpenItemFile::ReadingNotOnDisk { item: item(5), content: content("c2"), bytes_read: BytesReadAsRanges::default() });
+    assert!(matches!(handles.find_file(fh), Some(OpenItemFile::ReadingNotOnDisk { item: found, content: opened_as, .. }) if found == item(5) && opened_as == content("c1")));
     assert!(matches!(handles.find_file(other), Some(OpenItemFile::ReadingNotOnDisk { content: opened_as, .. }) if opened_as == content("c2")));
     handles.close_reader(fh);
     assert!(handles.find_file(fh).is_none() && handles.find_file(other).is_some());
@@ -134,7 +134,7 @@ fn a_reader_not_on_disk_keeps_the_content_it_was_opened_as() {
 #[test]
 fn a_reader_that_was_not_on_disk_goes_on_from_the_backing_file_once_it_landed() {
     let handles = ItemHandles::new();
-    let fh = handles.add_file(OpenItemFile::ReadingNotOnDisk { item: item(5), content: content("c1") });
+    let fh = handles.add_file(OpenItemFile::ReadingNotOnDisk { item: item(5), content: content("c1"), bytes_read: BytesReadAsRanges::default() });
     let file = backing_file();
     handles.switch_to_backing_file(fh, Arc::clone(&file));
     assert!(matches!(handles.find_file(fh), Some(OpenItemFile::ReadingBackingFile { item: found, backing_file }) if found == item(5) && Arc::ptr_eq(&backing_file, &file)));
@@ -168,4 +168,45 @@ fn a_directory_read_in_parts_reads_the_items_it_listed_first() {
     assert!(handles.find_listed_items(fh).is_none());
     handles.keep_listed_items(fh, listed);
     assert!(handles.find_listed_items(fh).is_none(), "closed: nothing is kept for it");
+}
+
+/// The bytes read through one handle make its whole download due once they reach
+/// `download_after`, or the whole of a smaller file; the count starts over then: a
+/// download that ends without landing is asked again after as many bytes again.
+#[test]
+fn the_bytes_read_through_a_handle_make_its_whole_download_due_once_and_count_from_nothing_again() {
+    let bytes_read = BytesReadAsRanges::default();
+    assert!(!bytes_read.is_whole_download_due_after(99, 1000, 100));
+    assert!(bytes_read.is_whole_download_due_after(1, 1000, 100), "100 bytes were read");
+    assert_eq!(bytes_read.count(), 0);
+    assert!(!bytes_read.is_whole_download_due_after(4, 1000, 100));
+    assert!(!bytes_read.is_whole_download_due_after(95, 1000, 100));
+    assert!(bytes_read.is_whole_download_due_after(1, 1000, 100), "as many bytes again");
+    // Of a file smaller than `download_after`, once all of it was read.
+    assert!(BytesReadAsRanges::default().is_whole_download_due_after(30, 30, 100));
+    // Another handle's count is its own.
+    let (one, other) = (BytesReadAsRanges::default(), BytesReadAsRanges::default());
+    assert!(!one.is_whole_download_due_after(60, 1000, 100) && !other.is_whole_download_due_after(60, 1000, 100), "60 and 60 bytes of two handles");
+    assert_ne!(one, other);
+    assert_eq!(one, one.clone());
+}
+
+/// Reads of one handle may run at once: every one counts, and one alone finds the whole
+/// download due when they reach `download_after` together.
+#[test]
+fn every_read_of_a_handle_counts_however_many_run_at_once() {
+    let bytes_read = BytesReadAsRanges::default();
+    let found_due = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _thread in 0..10 {
+            scope.spawn(|| {
+                for _read in 0..15 {
+                    if bytes_read.is_whole_download_due_after(1, 1000, 100) {
+                        found_due.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
+            });
+        }
+    });
+    assert_eq!((found_due.load(Ordering::SeqCst), bytes_read.count()), (1, 50), "150 bytes: due once at 100, and 50 counted since");
 }

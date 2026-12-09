@@ -103,7 +103,7 @@ pub const ROOT_ONEDRIVE_ID: &str = crate::fake_onedrive::ROOT;
 pub(crate) const ONEDRIVE_MTIME: i64 = 1_600_000_000;
 /// Unix seconds: what the fixture's clock answers until the test sets another.
 pub(crate) const START_TIME: i64 = 1_700_000_000;
-/// `[transfers] download_after` of the fixture's download states and of a built mount.
+/// `[transfers] download_after` of the fixture's kernel requests and of a built mount.
 pub const DOWNLOAD_AFTER: u64 = 1 << 20;
 /// The names the fixture's folder never uploads.
 pub(crate) const IGNORED_NAMES: [&str; 2] = ["*.tmp", "cache"];
@@ -292,7 +292,7 @@ impl ItemFixture {
             write_operation_thread,
             place_changes,
             read_connections: Arc::new(ReadConnections::new(store_path.clone())),
-            download_states: Arc::new(ItemDownloadStates::new(DOWNLOAD_AFTER)),
+            download_states: Arc::new(ItemDownloadStates::new()),
             directories_with_downloads: Arc::new(DirectoriesWithDownloads::new(Arc::clone(&inotify_bridge))),
             inotify_bridge,
             range_fetcher,

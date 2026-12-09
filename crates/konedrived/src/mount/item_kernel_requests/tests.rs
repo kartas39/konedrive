@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use fuser::FileType;
 use konedrive_fs::placeholder::XATTR_ITEM_ID;
-use konedrive_tree::{ContentPresence, ContentVersion, ItemPlace};
+use konedrive_tree::{ContentPresence, ContentVersion, ItemPlace, ItemVersions, StepCommitOutcome};
 
 use super::*;
 use crate::folder::disk::HOLDING;
@@ -108,6 +108,7 @@ impl Requests {
             free_up,
             Arc::clone(&fixture.access_mode_switch),
             fixture.store.clone(),
+            DOWNLOAD_AFTER,
         ));
         Requests { requests, write_operations, fixture }
     }
@@ -1157,6 +1158,54 @@ fn a_due_whole_download_is_not_started_again_while_downloads_end_without_landing
     }
     assert_eq!(count_whole_fetches(), 1, "the reads that follow start none");
     assert_eq!(mount.fixture.read_disk_file("big.bin").as_deref(), Some(&b"nobody's"[..]));
+}
+
+/// Each open counts the bytes read through it, and the reads of separate opens never add
+/// up, whether one comes after the other or both are open at once: the count lives as long
+/// as its open.
+#[test]
+fn the_reads_of_separate_opens_of_a_file_do_not_add_up() {
+    let mount = Requests::new();
+    let file = mount.fixture.show_onedrive_file("big.bin", &vec![b'a'; 2 << 20]).local_item_id;
+    let count_whole_fetches = || mount.list_fetched_ranges().into_iter().filter(|fetch| fetch.1.is_none()).count();
+    // More than half of `download_after` through each: two of them would reach it.
+    let more_than_half = DOWNLOAD_AFTER as u32 / 2 + 1;
+    let (one, other) = (mount.open_to_read(file).unwrap().fh, mount.open_to_read(file).unwrap().fh);
+    assert_eq!(mount.read(one, 0, more_than_half).unwrap().len(), more_than_half as usize);
+    assert_eq!(mount.read(other, 0, more_than_half).unwrap().len(), more_than_half as usize);
+    mount.release(one);
+    let after = mount.open_to_read(file).unwrap().fh;
+    assert_eq!(mount.read(after, 0, more_than_half).unwrap().len(), more_than_half as usize);
+    mount.wait_until_not_downloading(file);
+    assert_eq!((count_whole_fetches(), mount.row(file).content_presence), (0, ContentPresence::NotOnDisk), "no open reached `download_after` by itself");
+
+    // One of them reads on, and reaches it.
+    assert_eq!(mount.read(other, more_than_half as u64, more_than_half).unwrap().len(), more_than_half as usize);
+    mount.wait_until_on_disk(file);
+    assert_eq!(count_whole_fetches(), 1);
+}
+
+/// An open reads the content it was opened as, and counts toward that content's whole
+/// download alone: once the folder shows a new content, a read through it is refused and
+/// counts nothing, and an open of the new content counts from nothing.
+#[test]
+fn an_open_counts_toward_the_content_it_was_opened_as_alone() {
+    let mount = Requests::new();
+    let file = mount.fixture.show_onedrive_file("big.bin", &vec![b'a'; 2 << 20]).local_item_id;
+    let count_whole_fetches = || mount.list_fetched_ranges().into_iter().filter(|fetch| fetch.1.is_none()).count();
+    let old = mount.open_to_read(file).unwrap().fh;
+    let Ok(ReadAnswer::Range(range)) = mount.decide_read(old, 0, 4096) else { panic!("a range to fetch") };
+    assert_eq!(range.download_when_due.content, local_content(&mount.row(file)), "its whole download is of the content opened");
+    assert_eq!(mount.read(old, 0, DOWNLOAD_AFTER as u32 - 1).unwrap().len(), DOWNLOAD_AFTER as usize - 1);
+
+    // A listing's step takes OneDrive's new content.
+    let versions = ItemVersions::of(&mount.fixture.list_onedrive_file("big.bin", &vec![b'b'; 2 << 20]));
+    assert_eq!(mount.fixture.write_rows(move |store| store.item_store().commit_take_onedrive_content(&versions, None)), StepCommitOutcome::Written);
+    assert_eq!(mount.read(old, DOWNLOAD_AFTER - 1, 4096).err(), Some(Errno::ESTALE));
+    let new = mount.open_to_read(file).unwrap().fh;
+    assert_eq!(mount.read(new, 0, 4096).unwrap(), vec![b'b'; 4096]);
+    mount.wait_until_not_downloading(file);
+    assert_eq!(count_whole_fetches(), 0, "nothing read of the old content counts toward the new one");
 }
 
 #[test]

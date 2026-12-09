@@ -166,7 +166,7 @@ impl ContentSource for QueuedSource {
 /// Download states of its own with one download of `asked` that runs, for a source that
 /// is tested without a downloader.
 fn start_download_alone(asked: &ContentVersion) -> (ItemDownloadStates, DownloadRun) {
-    let download_states = ItemDownloadStates::new(0);
+    let download_states = ItemDownloadStates::new();
     match download_states.start_or_join(&DownloadKey { item: LocalItemId::new(5), content: asked.clone() }, &DownloadAsker::Read, None) {
         ItemDownloadStart::Started { run, .. } => (download_states, run),
         ItemDownloadStart::Joined | ItemDownloadStart::Stopped => panic!("no download of it runs"),

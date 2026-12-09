@@ -196,7 +196,7 @@ fn a_node_whose_row_is_gone_is_answered_from_the_file_of_the_handle_the_request_
     let (writer, _) = fixture.item_handles.add_writer(written.local_item_id, open("written.txt"));
     let reader = fixture.item_handles.add_file(OpenItemFile::ReadingBackingFile { item: read.local_item_id, backing_file: open("read.txt") });
     let (others_writer, _) = fixture.item_handles.add_writer(other.local_item_id, open("other.txt"));
-    let not_on_disk = fixture.item_handles.add_file(OpenItemFile::ReadingNotOnDisk { item: written.local_item_id, content: written.local.clone().unwrap().content.unwrap() });
+    let not_on_disk = fixture.item_handles.add_file(OpenItemFile::ReadingNotOnDisk { item: written.local_item_id, content: written.local.clone().unwrap().content.unwrap(), bytes_read: Default::default() });
     let directory = fixture.item_handles.add_directory();
     // Removed while the programs hold them open: the rows are gone, the files are not.
     fixture.remove_here(written.local_item_id);

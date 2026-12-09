@@ -243,16 +243,22 @@ a transfer pool slot like an open, so what a program reads goes before backgroun
 
 ### 5.2 When the whole download is due
 
-The whole download is due once the bytes read as ranges reach `[transfers] download_after` (1 MiB
-by default; 0 downloads at the first read), or the whole of a smaller file: the file is downloaded
-whole in the background. The bytes are counted for one content: a new content of the file counts
-from nothing. Reads continue as ranges, then from the download, then from the landed copy. A program that reads
-only a file's start downloads nothing more. Why: a peek costs a range, and a full read gets one
-checked download.
+The whole download is due once the bytes read as ranges through one open reach
+`[transfers] download_after` (1 MiB by default; 0 downloads at the first read), or the whole of a
+smaller file: the file is downloaded whole in the background. Reads continue as ranges, then from
+the download, then from the landed copy. A program that reads only a file's start downloads nothing
+more. Why: a peek costs a range, and a full read gets one checked download.
+
+The bytes are counted per open, in its handle (`item_handles::BytesReadAsRanges`), and the reads of
+separate opens never add up, whether one comes after another or two programs read at once. Why: the
+count lives exactly as long as the open, so nothing is left of it to clean up, and an open reads one
+content, so bytes of an old content never count toward a new one. The count starts over once it
+made the download due: a download that ends without landing is asked again after as many bytes
+again.
 
 The rule is asked at the open of a file that is not on disk and at every read of it
-(`item_download_states::is_whole_download_due`). An open reads nothing, so it downloads only a file
-read whole by then: an empty one, whose reads never ask the mount for a byte. `download_after` 0
+(`item_download_states::is_whole_download_due`). An open reads nothing, so it downloads an empty file
+alone, whose reads never ask the mount for a byte. `download_after` 0
 downloads at the first read, not at the open. The download of an empty file asks OneDrive nothing:
 its 0 bytes are whole as they are, so it lands offline and signed out too, through the same landing
 and announcements as any other.
