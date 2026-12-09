@@ -249,6 +249,11 @@ Reads continue as ranges, then from the download, then from the landed copy. A p
 only a file's start downloads nothing more. Why: a peek costs a range, and a full read gets one
 checked download.
 
+The rule is asked at the open of a file that is not on disk and at every read of it
+(`item_download_states::is_whole_download_due`). An open reads nothing, so it downloads only a file
+read whole by then: an empty one, whose reads never ask the mount for a byte. `download_after` 0
+downloads at the first read, not at the open.
+
 ### 5.3 The whole download
 
 `ItemDownloader` downloads one item's given content for a `DownloadAsker`: a read past the

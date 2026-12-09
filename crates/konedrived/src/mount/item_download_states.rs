@@ -68,6 +68,7 @@
 // test: a_download_asked_for_after_the_stop_is_not_started
 // test: a_download_of_the_plans_is_told_when_anything_else_asks_for_it
 // test: the_count_of_bytes_read_as_ranges_starts_over_once_it_reached_the_threshold
+// test: the_whole_download_is_due_by_the_bytes_read_at_a_read_and_by_the_whole_file_at_an_open
 // test: no_more_than_the_latest_contents_onedrive_answered_with_another_are_remembered
 // test: the_failure_of_a_download_onedrive_did_not_answer_is_kept_with_what_is_remembered_of_its_key
 // test: a_handle_kept_after_the_abort_aborts_its_own_task_and_leaves_the_next_download_of_the_key
@@ -107,8 +108,9 @@ pub(crate) struct DownloadKey {
 /// download is the plan's, and from which versions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum DownloadAsker {
-    /// A read: at the threshold of bytes read as ranges, with no waiter; and of a content
-    /// OneDrive stated another one for in its answer to the last download, with one.
+    /// A read: when the whole download is due, at a read as ranges or at an open
+    /// ([`is_whole_download_due`]), with no waiter; and of a content OneDrive stated
+    /// another one for in its answer to the last download, with one.
     Read,
     /// An open for writing, or a truncation, of a file that is not on disk.
     OpenForWriting,
@@ -732,19 +734,27 @@ impl ItemDownloadStates {
         crate::panic::lock(&self.states).by_key.iter().any(|(key, state)| key.item == item && matches!(state, State::Running { .. }))
     }
 
-    /// `bytes` more of `item` were read as ranges; whether that reaches the threshold at
-    /// which the file is downloaded whole ([`reaches_download_threshold`]).
+    /// `reading` of `item`, a file `file_size` long that is not on disk, counted: the bytes
+    /// of a read as ranges added to what was read of it before; whether the whole download
+    /// is due now ([`is_whole_download_due`]). Asked at every open of such a file and at
+    /// every read of it as ranges.
     /// The count starts over once it answered yes: a download that ends without landing
     /// is not started again by the next read, but by as many bytes read again.
-    pub(super) fn count_bytes_read(&self, item: LocalItemId, bytes: u64, file_size: u64) -> bool {
+    pub(super) fn count_reading(&self, item: LocalItemId, reading: FileReading, file_size: u64) -> bool {
         let mut bytes_read_as_ranges = crate::panic::lock(&self.bytes_read_as_ranges);
-        let bytes_read = bytes_read_as_ranges.entry(item).or_default();
-        *bytes_read += bytes;
-        let is_reached = reaches_download_threshold(*bytes_read, self.download_after, file_size);
-        if is_reached {
-            bytes_read_as_ranges.remove(&item);
+        let read_before = bytes_read_as_ranges.get(&item).copied().unwrap_or(0);
+        let bytes_read = match reading {
+            FileReading::Open => read_before,
+            FileReading::Read { bytes } => read_before + bytes,
+        };
+        let is_due = is_whole_download_due(reading, bytes_read, file_size, self.download_after);
+        match (is_due, reading) {
+            (true, _) => drop(bytes_read_as_ranges.remove(&item)),
+            (false, FileReading::Read { .. }) => drop(bytes_read_as_ranges.insert(item, bytes_read)),
+            // An open reads nothing: it leaves no count behind.
+            (false, FileReading::Open) => {}
         }
-        is_reached
+        is_due
     }
 
     /// Nothing is kept of `item` any more: its row is gone, or it shows another content.
@@ -803,11 +813,32 @@ pub(super) struct RunningDownloadFile {
     pub(super) written_up_to: u64,
 }
 
-/// Whether `bytes_read` bytes of a file `file_size` long, read as ranges, are enough for the
-/// whole file to be downloaded. A file smaller than `download_after` is downloaded once all
-/// of it was read: it would be fetched again at every read otherwise.
-pub(super) fn reaches_download_threshold(bytes_read: u64, download_after: u64, file_size: u64) -> bool {
-    bytes_read >= download_after.min(file_size)
+/// What a program did with a file that is not on disk, as the rule of its whole download
+/// counts it (`docs/design/mount.md` §5.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FileReading {
+    /// The file was opened to be read.
+    Open,
+    /// `bytes` of it were read as ranges.
+    Read { bytes: u64 },
+}
+
+/// Whether the whole of a file `file_size` long is to be downloaded after `reading`,
+/// `bytes_read` bytes of it having been read as ranges by then, this reading's counted in.
+/// Pure.
+///
+/// - At a read: once the bytes read reach `download_after`, or the whole file when it is
+///   smaller — it would be fetched again at every read otherwise. `download_after` 0
+///   downloads at the first read.
+/// - At an open: once the whole file was read. That is so of an empty file alone, whose
+///   reads never ask for a byte: its open is all a program does with it. An open reads
+///   nothing, so `download_after` 0 does not download at it: a program that opens a file
+///   and reads none of it downloads nothing.
+pub(super) fn is_whole_download_due(reading: FileReading, bytes_read: u64, file_size: u64, download_after: u64) -> bool {
+    match reading {
+        FileReading::Open => bytes_read >= file_size,
+        FileReading::Read { .. } => bytes_read >= download_after.min(file_size),
+    }
 }
 
 #[cfg(test)]

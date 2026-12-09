@@ -14,7 +14,7 @@
 //! | getattr | mount | `ItemLookup::find_attributes` | — |
 //! | opendir, readdir, readdirplus, releasedir | mount | `ItemLookup::list_entries`, `describe` (`describe_listed_item`, an item at a time) | — |
 //! | getxattr, listxattr | mount | `ItemLookup::find_xattr`, `list_xattr_names` | — |
-//! | open (read) | mount | `decide_open_to_read`, `PlaceChanges::open_at_row_path` | — (a clean row over a missing copy is mended: `NotOnDisk`) |
+//! | open (read) | mount | `decide_open_to_read`, `PlaceChanges::open_at_row_path`, `ItemDownloadStates::count_reading` | — (a clean row over a missing copy is mended: `NotOnDisk`) |
 //! | read | mount, then runtime for a range | `decide_read`, `fetch_read_range` or `fetch_range_after_download` | — |
 //! | open (write) | mount, runtime, write | `find_file_to_fill`, `open_to_write` | `OpenedForWriting` (+ on disk) |
 //! | open (`O_TRUNC`) | mount, write | `open_to_overwrite` | `OpenedForWriting` (+ on disk) |
@@ -104,6 +104,7 @@
 // test: a_range_of_a_file_not_on_disk_per_case
 // test: a_removal_the_bridge_announces_per_case
 // test: a_read_of_a_small_file_not_on_disk_downloads_it_once_all_of_it_was_read
+// test: an_open_of_an_empty_file_not_on_disk_downloads_it
 // test: a_read_through_a_handle_whose_content_onedrive_changed_is_stale
 // test: a_file_not_on_disk_is_downloaded_before_it_is_opened_for_writing
 // test: a_download_that_fails_refuses_the_open_for_writing_and_the_truncation_with_its_errno
@@ -148,7 +149,7 @@ use tokio::sync::oneshot;
 use super::access_mode_switch::AccessModeSwitch;
 use super::errno::{to_errno, THROTTLE_WAIT_ERRNO};
 use super::item_announcements::{find_announced_name, AnnouncedName, ItemAnnouncement};
-use super::item_download_states::{DownloadAsker, DownloadKey, ItemDownloadStates};
+use super::item_download_states::{DownloadAsker, DownloadKey, FileReading, ItemDownloadStates};
 use super::item_downloader::{ItemDownloader, ItemToDownload};
 use super::item_free_up::ItemFreeUp;
 use super::item_handles::{ItemHandles, OpenItemFile};
@@ -510,10 +511,14 @@ impl ItemKernelRequests {
     /// open for reading. `decide_open_to_read` of the shown item; a file on disk is
     /// opened through `PlaceChanges::open_at_row_path` (the row and its path read in one
     /// closure of the thread's connection); a file that is not gets a handle that holds
-    /// the item and its content (`ItemHandles::add_file`). `ENOENT` from the disk for a
-    /// row that says on disk: `ItemFreeUp::mend_missing_copy` as a job of the
-    /// write-operation thread, waited for here, then decided once more; a second time it
-    /// is `ENOENT`. No local version is written. Opening downloads nothing.
+    /// the item and its content (`ItemHandles::add_file`), and the open is counted towards
+    /// its whole download (`count_reading` with `FileReading::Open`, then
+    /// `ItemDownloader::download` as `DownloadAsker::Read`, with no waiter, when it is
+    /// due): an open reads nothing, so it downloads only a file that was read whole by
+    /// then, as an empty one is. `ENOENT` from the disk for a row that says on disk:
+    /// `ItemFreeUp::mend_missing_copy` as a job of the write-operation thread, waited for
+    /// here, then decided once more; a second time it is `ENOENT`. No local version is
+    /// written.
     pub(super) fn answer_open_to_read(&self, node: LocalItemId) -> Result<OpenedFile, Errno> {
         let mut is_mended = false;
         for _try in 0..ROW_TRIES {
@@ -524,7 +529,13 @@ impl ItemKernelRequests {
                 // VM: `cat` said "Input/output error"). A handle opened before the wait is
                 // refused at its read all the same (`fetch_range`).
                 OpenToRead::NotOnDisk { .. } if self.downloader.throttle_wait().seconds_left() > 0 => return Err(Errno::from_i32(THROTTLE_WAIT_ERRNO)),
-                OpenToRead::NotOnDisk { item, content } => return Ok(OpenedFile { fh: self.item_handles.add_file(OpenItemFile::ReadingNotOnDisk { item, content }), keeps_cache: true }),
+                OpenToRead::NotOnDisk { file } => {
+                    let fh = self.item_handles.add_file(OpenItemFile::ReadingNotOnDisk { item: file.item, content: file.content.clone() });
+                    if self.download_states.count_reading(file.item, FileReading::Open, file.content.size()) {
+                        self.downloader.download(file, DownloadAsker::Read, None);
+                    }
+                    return Ok(OpenedFile { fh, keeps_cache: true });
+                }
                 OpenToRead::BackingFile => {}
             }
             let opened = self.place_changes.open_at_row_path(|| {
@@ -624,13 +635,13 @@ impl ItemKernelRequests {
 
     /// The rest of a read as ranges, on the runtime: `ItemRangeFetcher::fetch_range`
     /// (another content than the one opened is `ESTALE`), the bytes counted towards the
-    /// whole download (`count_bytes_read`, then `ItemDownloader::download` as
-    /// `DownloadAsker::Read`, with no waiter, at the threshold). No row is read here. The
-    /// caller keeps the task's abort handle for the kernel's interrupt
-    /// (`interruptible_reads`).
+    /// whole download (`count_reading` with `FileReading::Read`, then
+    /// `ItemDownloader::download` as `DownloadAsker::Read`, with no waiter, when it is
+    /// due). No row is read here. The caller keeps the task's abort handle for the
+    /// kernel's interrupt (`interruptible_reads`).
     pub(super) async fn fetch_read_range(&self, range: RangeToFetch) -> Result<Vec<u8>, Errno> {
         let bytes = self.fetch_range(&range).await?;
-        if self.download_states.count_bytes_read(range.item, bytes.len() as u64, range.source.content.size()) {
+        if self.download_states.count_reading(range.item, FileReading::Read { bytes: bytes.len() as u64 }, range.source.content.size()) {
             self.downloader.download(range.download_at_threshold, DownloadAsker::Read, None);
         }
         Ok(bytes)

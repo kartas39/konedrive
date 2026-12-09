@@ -412,8 +412,9 @@ impl ItemDownloader {
     /// line, whatever drops it — `abandon`. None of them touches a later download of the
     /// same item and content.
     ///
-    /// Called by read at the threshold of bytes read as ranges (`DownloadAsker::Read`, no
-    /// waiter), by a read of a content OneDrive stated another one for (`Read`, with a
+    /// Called by a read as ranges and an open to read when the whole download is due
+    /// (`item_download_states::is_whole_download_due`; `DownloadAsker::Read`, no waiter),
+    /// by a read of a content OneDrive stated another one for (`Read`, with a
     /// waiter: `ItemKernelRequests::fetch_range_after_download`), by the open for writing and the truncation of a file that is not on disk
     /// (`OpenForWriting`), by `ItemFilesInterface::download` (`FilesInterface`), and by
     /// [`download_and_land`](Self::download_and_land) (`PlanPin`, which carries the

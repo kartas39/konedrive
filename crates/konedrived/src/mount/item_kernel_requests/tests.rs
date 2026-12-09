@@ -537,6 +537,20 @@ fn a_read_of_a_small_file_not_on_disk_downloads_it_once_all_of_it_was_read() {
     assert_eq!(mount.fixture.read_disk_file("small.txt").as_deref(), Some(&b"0123456789"[..]));
 }
 
+/// No read of an empty file asks for a byte: its open is all a program does with it, and
+/// 0 bytes of 0 is the whole file (#358).
+#[test]
+fn an_open_of_an_empty_file_not_on_disk_downloads_it() {
+    let mount = Requests::new();
+    let file = mount.fixture.show_onedrive_file("empty.txt", b"").local_item_id;
+    assert_eq!(mount.row(file).content_presence, ContentPresence::NotOnDisk);
+    let fh = mount.open_to_read(file).unwrap().fh;
+    mount.wait_until_on_disk(file);
+    assert_eq!(mount.fixture.read_disk_file("empty.txt").as_deref(), Some(&b""[..]));
+    mount.release(fh);
+    mount.fixture.assert_rows_and_disk_agree();
+}
+
 #[test]
 fn a_read_through_a_handle_whose_content_onedrive_changed_is_stale() {
     let mount = Requests::new();

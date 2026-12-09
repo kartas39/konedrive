@@ -22,8 +22,9 @@
 // test: a_directory_and_an_item_the_folder_does_not_show_are_not_opened_to_be_read
 
 use fuser::Errno;
-use konedrive_tree::{ContentPresence, ContentVersion, Item, ItemKind, LocalItemId, OneDriveItemReference};
+use konedrive_tree::{ContentPresence, ContentVersion, Item, ItemKind, OneDriveItemReference};
 
+use super::item_downloader::ItemToDownload;
 use super::item_lookup::NodeRow;
 
 /// How a file is opened to be read.
@@ -33,8 +34,8 @@ pub(super) enum OpenToRead {
     /// through `PlaceChanges::open_at_row_path`.
     BackingFile,
     /// Its content is not on disk: the handle holds the item and the content it is opened
-    /// as.
-    NotOnDisk { item: LocalItemId, content: ContentVersion },
+    /// as; `file` is what its whole download asks for, when the open makes it due.
+    NotOnDisk { file: ItemToDownload },
 }
 
 /// How `item`, a file the folder shows, is opened to be read. Pure. Called by the open
@@ -50,7 +51,7 @@ pub(super) fn decide_open_to_read(item: &Item) -> Result<OpenToRead, Errno> {
     }
     match (item.content_presence, &local.content, &item.onedrive_item) {
         (ContentPresence::OnDisk, _, _) => Ok(OpenToRead::BackingFile),
-        (ContentPresence::NotOnDisk, Some(content), Some(_)) => Ok(OpenToRead::NotOnDisk { item: item.local_item_id, content: content.clone() }),
+        (ContentPresence::NotOnDisk, Some(content), Some(onedrive_item)) => Ok(OpenToRead::NotOnDisk { file: ItemToDownload { item: item.local_item_id, onedrive_item: onedrive_item.clone(), content: content.clone() } }),
         (ContentPresence::NotOnDisk, _, _) => Err(Errno::EIO),
     }
 }

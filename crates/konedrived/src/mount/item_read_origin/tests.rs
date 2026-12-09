@@ -1,4 +1,4 @@
-use konedrive_tree::{DriveId, OneDriveItemId};
+use konedrive_tree::{DriveId, LocalItemId, OneDriveItemId};
 
 use super::*;
 use crate::mount::item_attributes::tests::shown_item;
@@ -26,7 +26,7 @@ fn a_file_on_disk_is_opened_from_its_backing_file() {
 #[test]
 fn a_file_not_on_disk_is_opened_by_its_item_and_its_content_and_nothing_on_disk() {
     let opened = decide_open_to_read(&file(content("c1", 10), ContentPresence::NotOnDisk));
-    assert_eq!(opened, Ok(OpenToRead::NotOnDisk { item: LocalItemId::new(7), content: content("c1", 10) }));
+    assert_eq!(opened, Ok(OpenToRead::NotOnDisk { file: ItemToDownload { item: LocalItemId::new(7), onedrive_item: binding(), content: content("c1", 10) } }));
 }
 
 #[test]

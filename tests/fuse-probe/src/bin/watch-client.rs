@@ -1,5 +1,10 @@
 //! What a file manager does: an inotify watch on a directory, every event printed.
-//! `watch-client <dir> <seconds>`.
+//! `watch-client <dir> <seconds> [attributes]`.
+//!
+//! With `attributes`, an event that names an entry is printed with what the entry's
+//! `user.konedrive.state`, `user.konedrive.sync` and `user.konedrive.pin` say, read by
+//! lgetxattr(2) as soon as the event is read: what the Dolphin plugin reads to draw the
+//! entry's emblem anew (`dolphin/src/overlayengine.cpp`).
 
 use std::ffi::CString;
 
@@ -9,10 +14,21 @@ fn now_ms() -> u64 {
     ts.tv_sec as u64 * 1000 + ts.tv_nsec as u64 / 1_000_000
 }
 
+/// What the attribute `name` of `path` says, or `none`.
+fn read_attribute(path: &CString, name: &str) -> String {
+    let name = CString::new(name).unwrap();
+    let mut value = [0u8; 64];
+    let size = unsafe { libc::lgetxattr(path.as_ptr(), name.as_ptr(), value.as_mut_ptr().cast(), value.len()) };
+    if size < 0 {
+        return "none".into();
+    }
+    String::from_utf8_lossy(&value[..size as usize]).into_owned()
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    assert!(a.len() == 3, "watch-client <dir> <seconds>");
-    let (dir, secs): (&str, u64) = (&a[1], a[2].parse().unwrap());
+    assert!(a.len() == 3 || (a.len() == 4 && a[3] == "attributes"), "watch-client <dir> <seconds> [attributes]");
+    let (dir, secs, reads_attributes): (&str, u64, bool) = (&a[1], a[2].parse().unwrap(), a.len() == 4);
     unsafe {
         let fd = libc::inotify_init1(0);
         let mask = libc::IN_CREATE | libc::IN_DELETE | libc::IN_ATTRIB | libc::IN_MODIFY | libc::IN_MOVED_FROM | libc::IN_MOVED_TO;
@@ -35,7 +51,13 @@ fn main() {
                     .map(|(_, n)| *n)
                     .collect::<Vec<_>>()
                     .join("|");
-                println!("inotify: {kind} {name}");
+                if reads_attributes && !name.is_empty() {
+                    let path = CString::new(format!("{dir}/{name}")).unwrap();
+                    let [state, sync, pin] = ["state", "sync", "pin"].map(|attribute| read_attribute(&path, &format!("user.konedrive.{attribute}")));
+                    println!("inotify: {kind} {name} state={state} sync={sync} pin={pin}");
+                } else {
+                    println!("inotify: {kind} {name}");
+                }
                 off += 16 + ev.len as usize;
             }
         }
