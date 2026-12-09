@@ -48,11 +48,8 @@ slint-build = "=1.19.1"
 [dev-dependencies]
 # Tests only: the private session bus.
 konedrive-dbus = { path = "../konedrive-dbus", features = ["testing"] }
-# Tests only: the window headless, with a clock the test moves; drawn by Skia on the CPU for
-# the README's screenshots.
-i-slint-backend-testing = { version = "=1.19.1", features = ["renderer-skia"] }
-# Tests only: the README's screenshots, written as PNG.
-png = "0.18"
+# Tests only: the window headless, with a clock the test moves.
+i-slint-backend-testing = "=1.19.1"
 # Tests only: the kinds of event the daemon sends (`ActivityKind`), which the window's words
 # are checked against.
 konedrive-tree = { path = "../konedrive-tree" }

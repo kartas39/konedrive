@@ -1058,9 +1058,6 @@ parts that speak to the desktop are each tested against a fake of the service on
 - `self_restart.rs` — a newer package installed: the window starts the installed program in its
   place. `[tests]`
 - `icons.rs` — the Fluent icons, built into the program and found by name.
-- `readme_screenshots.rs` — tests only: the README's screenshots, the window with example data
-  drawn by Skia into `docs/screenshots/`; its one test is ignored and run by hand for a release
-  (`docs/releasing.md`). `[tests]`
 
 ### `crates/konedrive-window/ui/`
 
