@@ -3,13 +3,15 @@
 # built once for every distribution, on x86_64 and on aarch64 (arm64), each on
 # GitHub's runner of its architecture: konedrive on Debian 12 (the oldest glibc)
 # and konedrive-kde on Debian 13 (the oldest Qt and KDE Frameworks), each as a
-# .deb, and both as RPMs made from the same programs and plugins; each installed
-# in a clean container of every release it is for, where the programs must
-# start; then a GitHub Release for the tag, with the packages. No test of the
-# code runs here: the pull requests ran them (tests.yml). Run by hand
-# (workflow_dispatch) it is a dry run: the packages are kept as the run's
-# artifacts, and nothing is released. docs/releasing.md,
-# docs/design/packaging.md.
+# .deb, and both as RPMs made from the same programs and plugins; the package
+# repository of these packages and of the two releases before them, signed;
+# the packages installed from it in a clean container of every release they are
+# for, where the programs must start; then a GitHub Release for the tag, with
+# the packages, and the repository on GitHub Pages. No test of the code runs
+# here: the pull requests ran them (tests.yml). Run by hand (workflow_dispatch)
+# it is a dry run: the packages and the repository, signed with a key made for
+# the run, are kept as the run's artifacts, and nothing is released or
+# deployed. docs/releasing.md, docs/design/packaging.md.
 name: Release
 
 on:
@@ -248,13 +250,104 @@ jobs:
           path: target/rpm/RPMS/${{ matrix.platform.arch }}/*.rpm
           if-no-files-found: error
 
-  # The packages a person would download, installed where nothing was built, on
-  # every release they are for, on both architectures: a missing dependency or
-  # a program that does not start stops the release before anything is
-  # published (scripts/check-packages.sh).
+  # The package repository, the site GitHub Pages serves (docs/design/packaging.md
+  # §6): this run's packages, with its RPMs signed here, and those of the two
+  # releases before it, from their release pages, all in one rpm-md repository
+  # and one apt repository with signed metadata
+  # (scripts/build-package-repository.sh). A release signs with the release key,
+  # which only a tag's run can read: it is a secret of the package-signing
+  # environment, which admits tags v* alone. A dry run takes no environment, and
+  # signs with a key made for the run. The site is kept as the Pages artifact:
+  # the install checks install from it, publish takes the release's packages
+  # from it, and deploy publishes it.
+  repository:
+    needs: [version, build-rpm]
+    runs-on: ubuntu-latest
+    container: debian:13
+    environment: ${{ needs.version.outputs.release == 'true' && 'package-signing' || '' }}
+    timeout-minutes: 30
+    env:
+      RELEASE: ${{ needs.version.outputs.release }}
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+    steps:
+      - name: Install the tools
+        run: |
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            ca-certificates gh gnupg rpm createrepo-c apt-utils
+
+      - name: Check out
+        uses: actions/checkout@v7
+
+      # Both architectures' packages, eight, side by side.
+      - name: Fetch this run's packages
+        uses: actions/download-artifact@v8
+        with:
+          pattern: packages-*
+          path: packages
+          merge-multiple: true
+
+      # The two newest published releases besides this one, from 0.3.0 on: the
+      # releases before it had RPMs for Fedora alone. Their RPMs are signed
+      # already, and are taken as their release pages have them.
+      - name: Fetch the two releases before it
+        run: |
+          first=0.3.0
+          mkdir earlier
+          releases=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 \
+              --json tagName --jq '.[].tagName' | sed -n 's/^v\([0-9.]*\)$/\1/p' |
+            while read -r release; do
+              [ "$release" != "$VERSION" ] || continue
+              [ "$(printf '%s\n%s\n' "$first" "$release" | sort -V | head -n 1)" = "$first" ] || continue
+              echo "$release"
+            done | sort -Vr | head -n 2)
+          for release in $releases; do
+            gh release download "v$release" --pattern '*.rpm' --pattern '*.deb' --dir "earlier/$release"
+            echo "$release: $(cd "earlier/$release" && echo *)"
+          done
+          [ -n "$releases" ] || echo "no release before this one"
+
+      # A keyring of its own, outside the checkout, with one secret key.
+      - name: Take the signing key
+        env:
+          PACKAGE_SIGNING_KEY: ${{ secrets.PACKAGE_SIGNING_KEY }}
+        run: |
+          GNUPGHOME=$RUNNER_TEMP/gnupg
+          export GNUPGHOME
+          echo "GNUPGHOME=$GNUPGHOME" >>"$GITHUB_ENV"
+          mkdir -m 700 "$GNUPGHOME"
+          if [ "$RELEASE" = true ]; then
+            if [ -z "$PACKAGE_SIGNING_KEY" ]; then
+              echo "::error::the package-signing environment has no PACKAGE_SIGNING_KEY (docs/releasing.md)"
+              exit 1
+            fi
+            printf '%s\n' "$PACKAGE_SIGNING_KEY" | gpg --batch --import
+          else
+            gpg --batch --pinentry-mode loopback --passphrase '' \
+              --quick-gen-key 'KOneDrive packages (dry run)' rsa4096 sign never
+          fi
+          gpg --batch --list-secret-keys
+
+      - name: Build the repository
+        run: sh scripts/build-package-repository.sh "$SITE_URL" site packages earlier
+
+      - name: Keep it as the Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+          retention-days: 90
+
+  # The packages a person would install, installed from the package repository
+  # where nothing was built, on every release they are for, on both
+  # architectures: a missing dependency, a signature the package manager does
+  # not accept or a program that does not start stops the release before
+  # anything is published (scripts/check-packages.sh).
   install:
     name: install ${{ matrix.release.name }} (${{ matrix.platform.arch }})
-    needs: build-rpm
+    needs: [version, repository]
     strategy:
       fail-fast: true
       matrix:
@@ -279,16 +372,17 @@ jobs:
       - name: Check out
         uses: actions/checkout@v7
 
-      # This architecture's four packages, and no other's.
-      - name: Fetch the packages
+      - name: Fetch the package repository
         uses: actions/download-artifact@v8
         with:
-          pattern: packages-*-${{ matrix.platform.arch }}
-          path: dist
-          merge-multiple: true
+          name: github-pages
+          path: site
 
-      - name: Install and start them
-        run: sh scripts/check-packages.sh dist ${{ matrix.release.only }}
+      - name: Install from it and start
+        run: |
+          tar -xf site/artifact.tar -C site
+          rm site/artifact.tar
+          sh scripts/check-packages.sh site "${{ needs.version.outputs.version }}" ${{ matrix.release.only }}
 
   # Only a release (the version job's RELEASE).
   publish:
@@ -304,16 +398,19 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       PREVIOUS_TAG: ${{ needs.version.outputs.previous_tag }}
     steps:
-      # Both architectures' packages, eight, side by side.
-      - name: Fetch the packages
+      - name: Fetch the package repository
         uses: actions/download-artifact@v8
         with:
-          pattern: packages-*
-          path: dist
-          merge-multiple: true
+          name: github-pages
+          path: site
 
-      - name: List their checksums
+      # This release's packages, eight, as the repository has them: the RPMs
+      # signed. The repository's other packages are earlier releases'.
+      - name: Take this release's packages, and list their checksums
         run: |
+          tar -xf site/artifact.tar -C site
+          mkdir dist
+          cp site/rpm/*-"$VERSION"-1.*.rpm site/deb/pool/main/*_"$VERSION"-1_*.deb dist/
           cd dist
           sha256sum -- *.deb *.rpm >SHA256SUMS
           cat SHA256SUMS
@@ -349,3 +446,23 @@ jobs:
             fi
             gh release create "$tag" dist/* --verify-tag --title "KOneDrive $VERSION" "$@"
           fi
+
+  # The package repository on GitHub Pages, once the release page has the same
+  # packages: only a release, from the Pages artifact this run built. A failed
+  # deploy leaves the release as it is; rerunning this job alone deploys the
+  # same site again (docs/releasing.md).
+  deploy:
+    needs: [version, publish]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Deploy the package repository
+        id: deploy
+        uses: actions/deploy-pages@v5

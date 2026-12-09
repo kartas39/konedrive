@@ -23,11 +23,43 @@ KOneDrive comes as two packages:
 - `konedrive-kde`: the Dolphin plugins, which need KDE Frameworks 6.13 or later. Debian 12 takes
   `konedrive` alone.
 
-Download the packages for your system from the
+Add KOneDrive's package repository once, then install both packages. After that the system's
+updates bring every new release. The repository serves Fedora 44 and 45, openSUSE Tumbleweed,
+Leap 16.0 and 16.1, Debian 12 and 13, and Ubuntu 26.04 LTS and 26.10, on x86_64 and arm64.
+
+Fedora:
+
+```
+sudo dnf config-manager addrepo --from-repofile=https://kartas39.github.io/konedrive/rpm/konedrive.repo
+sudo dnf install konedrive konedrive-kde
+```
+
+openSUSE:
+
+```
+sudo zypper addrepo --refresh https://kartas39.github.io/konedrive/rpm/konedrive.repo
+sudo zypper install konedrive konedrive-kde
+```
+
+Debian and Ubuntu:
+
+```
+sudo wget -qO /etc/apt/keyrings/konedrive.asc https://kartas39.github.io/konedrive/konedrive.asc
+sudo wget -qO /etc/apt/sources.list.d/konedrive.sources https://kartas39.github.io/konedrive/deb/konedrive.sources
+sudo apt update
+sudo apt install konedrive konedrive-kde
+```
+
+Without Dolphin, and on Debian 12, install `konedrive` alone. The first time, dnf and zypper ask
+whether to trust KOneDrive's key. Check that its fingerprint is
+`145E 4B52 8FDC 2ED9 8ADF 58EE C379 20A8 9213 8E88`, and answer yes (zypper: `a`, trust always).
+The packages and the repository are signed with it, and the package manager checks them.
+
+**Without the repository**, download the packages for your system from the
 [latest release](https://github.com/kartas39/konedrive/releases/latest). `uname -m` prints your
 machine's type.
 
-| `uname -m` | Debian 12 and 13, Ubuntu 26.04 LTS and 26.10 | openSUSE Tumbleweed, Leap 16.0 and 16.1, Fedora 44 and 45 |
+| `uname -m` | Debian, Ubuntu | openSUSE, Fedora |
 |---|---|---|
 | `x86_64` (Intel, AMD) | `_amd64.deb` | `.x86_64.rpm` |
 | `aarch64` (ARM) | `_arm64.deb` | `.aarch64.rpm` |
@@ -36,25 +68,35 @@ Then, in the folder with the files, run:
 
 ```
 sudo apt install ./konedrive_*.deb ./konedrive-kde_*.deb               # Debian, Ubuntu
-sudo zypper install --allow-unsigned-rpm ./konedrive-*.rpm             # openSUSE
+sudo rpm --import https://kartas39.github.io/konedrive/konedrive.asc   # openSUSE: the key first,
+sudo zypper install ./konedrive-*.rpm                                  # then the packages
 sudo dnf install ./konedrive-*.rpm                                     # Fedora
 ```
 
-Without Dolphin, install `./konedrive_*.deb` or `./konedrive-[0-9]*.rpm` alone. The packages are
-not signed. To check them, download `SHA256SUMS` too, and run
-`sha256sum -c --ignore-missing SHA256SUMS`.
+Without Dolphin, install `./konedrive_*.deb` or `./konedrive-[0-9]*.rpm` alone. `SHA256SUMS` on
+the release page lists the files' checksums: download it too, and run
+`sha256sum -c --ignore-missing SHA256SUMS`. Such an install is not updated: install each newer
+release the same way.
 
 ## Upgrade
 
-Install the newer packages the same way: both together, or `konedrive` alone if that is what you
-installed. Close programs that have files of the folder open first. While the service restarts, the
-folder shows only downloaded files, and an open file gives an error.
+With the repository, the system's updates bring each release, as they bring the system's own
+packages: Discover or GNOME Software, or `sudo dnf upgrade`, `sudo zypper update`
+(`sudo zypper dup` on Tumbleweed), `sudo apt update && sudo apt upgrade`. Without it, install the
+newer packages as [above](#install).
+
+Close programs that have files of the folder open first. While the service restarts, the folder
+shows only downloaded files, and an open file gives an error.
 
 ## Remove
 
 1. On **Account Settings**, choose **Disconnect This Account…**, for every account.
 2. Remove the packages: `sudo apt remove konedrive konedrive-kde`, or the same with `zypper` or
    `dnf`. If you installed `konedrive` alone, name only `konedrive`.
+3. Remove the repository: `sudo rm /etc/yum.repos.d/konedrive.repo` on Fedora,
+   `sudo zypper removerepo konedrive` on openSUSE, or
+   `sudo rm /etc/apt/sources.list.d/konedrive.sources /etc/apt/keyrings/konedrive.asc` on Debian
+   and Ubuntu.
 
 Your folders stay, with the downloaded files and your own. Previews stay in the desktop's
 thumbnail cache, `~/.cache/thumbnails/`. The settings, the service's state and the start-at-login

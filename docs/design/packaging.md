@@ -3,18 +3,19 @@
 KOneDrive installs as two packages, `konedrive` and `konedrive-kde`. They are built for Debian 12
 and 13, Ubuntu 26.04 LTS and 26.10, openSUSE Tumbleweed, Leap 16.0 and 16.1, and Fedora 44 and 45:
 the latest release of each and the one before it, on x86_64 and aarch64. A release has a `.deb` and
-an `.rpm` of each package for each architecture, on GitHub Releases. Debian 12 has no KDE
-Frameworks 6, so it gets `konedrive` alone. There is no package repository.
+an `.rpm` of each package for each architecture, on GitHub Releases and in the package repository
+on GitHub Pages (§6). Debian 12 has no KDE Frameworks 6, so it gets `konedrive` alone.
 
 How to install, upgrade and remove: [the user guide](../user-guide.md#install). The files, each
 with comments that say what it does and why:
 
 | File | What it is |
 |---|---|
-| `.github/workflows/release.yml` | The release: build, install check, GitHub Release |
+| `.github/workflows/release.yml` | The release: build, package repository, install check, GitHub Release, Pages |
 | `scripts/build-deb.sh` | A `.deb` of either package |
 | `scripts/build-rpm.sh`, `packaging/rpm/konedrive.spec` | Both RPMs, from the `.deb`s' binaries or from source |
-| `scripts/check-packages.sh` | Installs the packages in a clean container and starts the programs |
+| `scripts/build-package-repository.sh` | The package repository: both repositories, signed |
+| `scripts/check-packages.sh` | Installs the packages from the repository in a clean container and starts the programs |
 | `scripts/version.sh` | The version of a build ([releasing.md](../releasing.md#the-version)) |
 | `scripts/install-session-files.sh` | The unit, D-Bus and launcher files, with `/usr/bin` paths |
 | `packaging/debian/` | The control files and the maintainer scripts |
@@ -54,8 +55,9 @@ that architecture. Nothing is cross-compiled, and the same binaries go into the 
 The RPMs are made from those binaries with no compiler. They serve Fedora and openSUSE both, so
 each of their dependencies names a library, or a package both distributions have. A release's
 `konedrived` must not serve the token export: the RPM's `%check` stops the build if it does
-([desktop.md](desktop.md) §2.5). The release then installs each architecture's packages in a clean
-container of every release, where the programs must start.
+([desktop.md](desktop.md) §2.5). The release then installs each architecture's packages from the
+package repository it built (§6) in a clean container of every release, where the programs must
+start.
 
 ## 3. The daemon's unit
 
@@ -98,3 +100,53 @@ So the two must not be used together. `scripts/dev-uninstall.sh` removes the dev
 keeps the settings, the stores, the refresh tokens and the folders, so the packaged daemon starts
 where the other stopped
 ([developing.md](../developing.md#switching-from-the-developer-install-to-the-packages)).
+
+## 6. The package repository
+
+One site on GitHub Pages, `https://kartas39.github.io/konedrive/`, holds two repositories: an
+rpm-md one for Fedora and openSUSE, and an apt one for Debian and Ubuntu, each with both
+architectures. A person adds it once, as [the user guide](../user-guide.md#install) says, and the
+system's updates bring every release after that.
+
+| Path | What it is |
+|---|---|
+| `konedrive.asc` | The public key |
+| `rpm/konedrive.repo` | What `dnf config-manager addrepo` and `zypper addrepo` add |
+| `rpm/*.rpm`, `rpm/repodata/` | The RPMs, and createrepo_c's metadata with `repomd.xml.asc` |
+| `deb/konedrive.sources` | The apt source (deb822), with `Signed-By` |
+| `deb/pool/main/`, `deb/dists/stable/` | The `.deb` files; `Release`, `InRelease`, `Release.gpg` and the `Packages` of `main` for `amd64` and `arm64` |
+
+**Made by the release, of its own packages**: nothing is built twice. The release's `repository`
+job runs `scripts/build-package-repository.sh` on this run's packages and on those of the two
+releases before it, from 0.3.0 on, which it downloads from their release pages: about 260 MB of
+the 1 GB a Pages site may hold, and a version or two to go back to. The site is built anew each
+time and deployed from an artifact (`actions/deploy-pages`), so no branch keeps the packages'
+history.
+
+**One suite for every release.** The `.deb` files serve Debian 12 and 13 and both Ubuntu releases
+alike, so apt has one suite, `stable`, with one component, `main`. On Debian 12 `konedrive-kde` is
+in the index but cannot be installed, since KDE Frameworks 6 are not there; nothing pulls it in. The
+RPMs serve Fedora and openSUSE alike (§2), so one rpm-md repository holds both architectures, and
+each machine takes its own.
+
+**Signed with a key made for KOneDrive's packages alone**: RSA 4096, for signing only, with no
+expiry. An expiry would make every user import the key again, which no package manager does by
+itself; a key that leaks is revoked instead. Where the key is kept:
+[releasing.md](../releasing.md#the-signing-key).
+
+- Every RPM carries a signature (`rpmsign`), and the RPMs on the release page are the same files.
+- `repomd.xml` has a detached signature, `repomd.xml.asc`. `konedrive.repo` makes dnf and zypper
+  check it and every package.
+- apt's `Release` is signed as `InRelease` and `Release.gpg`. A `.deb` carries no signature: apt
+  checks it against its hash in the signed `Release`, as Debian's own repositories have it.
+
+**Caches.** GitHub Pages lets a cache keep a file for 10 minutes. apt reads each index by its hash
+(`Acquire-By-Hash`), so a new `Release` never meets an older index. createrepo_c names the metadata
+files by their hashes too. Only `repomd.xml` and its signature can disagree for those minutes, and
+dnf or zypper then reports a bad signature until its next refresh.
+
+**Checked before it is published.** The release installs each architecture's packages from the
+site in a clean container of every release (`scripts/check-packages.sh`). The site is served over
+HTTP there, and the repository is added as the user guide adds it, so the package manager checks
+every signature. A dry run builds and checks the same site, signed with a key made for the run
+alone: the release key is read only by a tag's run.

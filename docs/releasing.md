@@ -1,10 +1,12 @@
 # Releasing
 
 A release is a pushed tag `vX.Y.Z` on `main`. The release workflow (`.github/workflows/release.yml`)
-checks the tag, builds both packages as `.deb` and RPM on x86_64 and aarch64, installs them in a
-clean container of every supported release, and publishes them on GitHub. It runs no tests: the
-pull requests ran them ([developing.md](developing.md#tests)). How the packages are built:
-[design/packaging.md](design/packaging.md) §2.
+checks the tag, builds both packages as `.deb` and RPM on x86_64 and aarch64, and builds the
+package repository with them, signed. It installs them from that repository in a clean container
+of every supported release, publishes them on GitHub Releases, and then deploys the repository to
+GitHub Pages. It runs no tests: the pull requests ran them
+([developing.md](developing.md#tests)). How the packages are built:
+[design/packaging.md](design/packaging.md) §2; the package repository: §6 there.
 
 ## Checklist
 
@@ -13,7 +15,9 @@ pull requests ran them ([developing.md](developing.md#tests)). How the packages 
 2. **A dry run, if you want one.** Nothing requires it: the tagged run makes the same builds and
    checks, and publishes nothing when one fails. A dry run finds a failure before there is a tag
    to delete. Start it with `gh workflow run release.yml --ref main`, or on GitHub under
-   **Actions → Release → Run workflow**. Its packages are the run's artifacts for 90 days.
+   **Actions → Release → Run workflow**. It builds and checks the package repository too, signed
+   with a key made for the run, and deploys nothing. Its packages, and the repository as
+   `github-pages`, are the run's artifacts for 90 days.
 3. **Tag the commit and push the tag:**
 
    ```
@@ -28,6 +32,13 @@ pull requests ran them ([developing.md](developing.md#tests)). How the packages 
 
    ```
    gh release view vX.Y.Z --json isDraft --jq .isDraft
+   ```
+
+   Then check that the repository has it: `X.Y.Z-1` is among the versions this prints, within
+   10 minutes of the `deploy` job:
+
+   ```
+   curl -s https://kartas39.github.io/konedrive/deb/dists/stable/main/binary-amd64/Packages | grep '^Version'
    ```
 
 6. **Bump the version.** Open a one-line pull request that moves `version` in `Cargo.toml` from
@@ -58,10 +69,45 @@ git tag -d vX.Y.Z
 - **The version bump was merged before the release was published.** `main` now says the next
   version, so a fix on `main` cannot be tagged `vX.Y.Z`. Delete the tag, and release the fix as
   the next version: rename the notes to that version in the fix's pull request.
+- **The `repository` job found no signing key.** The `package-signing` environment has no
+  `PACKAGE_SIGNING_KEY` ([below](#the-signing-key)). Set it, then rerun the failed jobs.
 - **Publishing failed.** Rerun it. A rerun replaces the files of a release that exists already,
-  and publishes one left as a draft.
+  and publishes one left as a draft. The repository is deployed after it.
+- **Deploying the repository failed.** The release is published already. Rerun the failed jobs:
+  `deploy` alone runs again, with the same site. Do it before the next tag: a deploy replaces the
+  whole site, so a late one would take the newer release out of the repository.
 
 A published version keeps its tag and its release. A fix to it is released as the next version.
+
+## The signing key
+
+The packages and the repository are signed with a key made for KOneDrive's packages alone
+([design/packaging.md](design/packaging.md) §6): RSA 4096, for signing only, with no expiry, named
+`KOneDrive packages`, with the fingerprint `145E 4B52 8FDC 2ED9 8ADF 58EE C379 20A8 9213 8E88`.
+The user guide shows that fingerprint.
+
+- **In GitHub:** the private key, armored and with no passphrase, is the secret
+  `PACKAGE_SIGNING_KEY` of the environment `package-signing`. That environment admits only tags
+  `v*`, so only a release's run reads the key; a branch's run cannot, even with its workflow
+  changed. The repository's owner keeps the private key and its revocation certificate outside
+  GitHub.
+- **What the release needs set in GitHub:** Pages built by **GitHub Actions**; the
+  `github-pages` environment admits `main` and tags `v*`; `package-signing` admits tags `v*`
+  only.
+- **A new key**, when the old one is lost, or leaked and revoked. Make it in a directory of its
+  own, keep a copy of the private key and of `openpgp-revocs.d/` in it outside GitHub, and set
+  the secret; then remove the directory. Write the new fingerprint into the user guide and into
+  this section.
+
+  ```
+  export GNUPGHOME=$(mktemp -d)
+  gpg --batch --pinentry-mode loopback --passphrase '' --quick-gen-key 'KOneDrive packages' rsa4096 sign never
+  gpg --armor --export-secret-keys | gh secret set PACKAGE_SIGNING_KEY --env package-signing
+  ```
+
+  The next release is signed with it. dnf and zypper then ask each user to trust the new key,
+  which they take from the site; on Debian and Ubuntu each user downloads the key again, with the
+  user guide's first command.
 
 ## Writing release notes
 
