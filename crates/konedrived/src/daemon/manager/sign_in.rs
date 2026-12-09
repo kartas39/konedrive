@@ -13,10 +13,12 @@ use tokio::sync::oneshot;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 use zbus::Connection;
 
+use super::unowned_tokens::WALLET_ANSWER;
 use super::{follow_mode, remove_account_dir, Account, AccountManager, ManagerError};
 use crate::account::account_trouble::SignInFailure;
 use crate::account::attempt::{self, Attempt, SignedIn};
 use crate::account::{claim_new, new_account_access, signed_in_sentence, NewAccountAccess, Refused};
+use crate::account::secret::Slot;
 use crate::config::{AccountId, AppRegistration, Mode};
 
 /// The sign-ins `Accounts.SignIn` answered: the number of the last one, which is never
@@ -40,8 +42,7 @@ struct UnderWay {
 /// How far [`AccountManager::make_signed_in`] got with an account before a step failed.
 #[derive(Clone, Copy)]
 enum Unfinished {
-    /// The wallet did not take its token: nothing of it is in the wallet, and it is not
-    /// listed.
+    /// The wallet refused its token, and it is not listed.
     TokenNotStored,
     /// Listed, with its token stored, and not put on the bus.
     NotOnBus,
@@ -270,9 +271,22 @@ impl AccountManager {
     async fn unmake(&self, account: &Account, connection: &Connection, unfinished: Unfinished) {
         self.unexport(connection, account, true).await;
         let token_left = match unfinished {
-            // Nothing of it is in the wallet: no delete, which could only show the unlock
-            // prompt that refused the token once more.
-            Unfinished::TokenNotStored => false,
+            // No delete, which could only show the unlock prompt that refused the token once
+            // more. A store that failed may still have stored it, its reply lost: the wallet
+            // is asked, with no unlock, and only one that says it has the token keeps the
+            // directory. One that cannot say failed the store the same way.
+            Unfinished::TokenNotStored => {
+                let slot = Slot::Account(account.id.clone());
+                let stored = matches!(tokio::time::timeout(WALLET_ANSWER, self.options.wallet.exists(&slot)).await, Ok(Ok(true)));
+                if stored {
+                    tracing::warn!(
+                        "the wallet kept the refresh token of the account {}, which could not be added, though it refused \
+                         it; it is deleted at the next start that finds the wallet open",
+                        account.id
+                    );
+                }
+                stored
+            }
             Unfinished::NotOnBus => {
                 self.unlist(account);
                 match account.account.retire().await {

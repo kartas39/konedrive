@@ -34,8 +34,9 @@ pub trait Wallet: Send + Sync {
     async fn load(&self, slot: &Slot) -> Result<Option<String>, SecretError>;
     async fn store(&self, slot: &Slot, label: &str, secret: &str) -> Result<(), SecretError>;
     async fn delete(&self, slot: &Slot) -> Result<(), SecretError>;
-    /// [`delete`](Self::delete), only while the wallet is open: a locked wallet is refused
-    /// [`SecretError::Locked`] with no unlock prompt.
+    /// [`delete`](Self::delete), only while the wallet is open and asks the user nothing: a
+    /// locked wallet, or one that would show a prompt for the delete, is refused
+    /// [`SecretError::Locked`], and no prompt is shown.
     async fn delete_while_open(&self, slot: &Slot) -> Result<(), SecretError>;
 }
 
@@ -257,24 +258,36 @@ impl Wallet for SecretServiceWallet {
         if collection.is_locked().await.map_err(other)? {
             collection.unlock(None).await.map_err(|_| SecretError::Locked)?;
         }
-        self.delete_in(&collection, slot).await
+        for item in collection.search_items(&self.attributes(slot)).await.map_err(other)? {
+            item.delete(None).await.map_err(other)?;
+        }
+        Ok(())
     }
 
     async fn delete_while_open(&self, slot: &Slot) -> Result<(), SecretError> {
-        let service = connect().await?;
-        let collection = service.default_collection().await.map_err(other)?;
+        // Through the Secret Service's own calls, not `oo7::dbus::Item::delete`, which shows
+        // whatever prompt the wallet answers `Delete` with. A prompt is shown only once its
+        // `Prompt` is called: one the wallet asks for is dismissed instead, unseen. The default
+        // collection is found as `exists` finds it.
+        let connection = zbus::Connection::session()
+            .await
+            .map_err(|e| SecretError::Unavailable(e.to_string()))?;
+        let service = oo7::dbus::api::Service::new(&connection).await.map_err(other)?;
+        let Some(collection) = service.read_alias("default").await.map_err(other)? else {
+            return Ok(());
+        };
         if collection.is_locked().await.map_err(other)? {
             return Err(SecretError::Locked);
         }
-        self.delete_in(&collection, slot).await
-    }
-}
-
-impl SecretServiceWallet {
-    /// Deletes `slot`'s items from `collection`, which is open.
-    async fn delete_in(&self, collection: &oo7::dbus::Collection, slot: &Slot) -> Result<(), SecretError> {
         for item in collection.search_items(&self.attributes(slot)).await.map_err(other)? {
-            item.delete(None).await.map_err(other)?;
+            let reply = item.inner().call_method("Delete", &()).await.map_err(other)?;
+            let prompt: zbus::zvariant::OwnedObjectPath = reply.body().deserialize().map_err(other)?;
+            if let Some(prompt) = oo7::dbus::api::Prompt::new(&connection, prompt).await.map_err(other)? {
+                if let Err(e) = prompt.dismiss().await {
+                    tracing::debug!("cannot dismiss the wallet's prompt to delete an item: {e}");
+                }
+                return Err(SecretError::Locked);
+            }
         }
         Ok(())
     }

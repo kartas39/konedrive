@@ -10,9 +10,10 @@ use crate::account::secret::{SecretError, Slot};
 use crate::account::unowned_token::{unowned_slots, Version1Owner};
 use crate::config::AccountId;
 
-/// How long the clean-up waits for each answer of the wallet. One that does not come ends the
-/// clean-up until the next start: the changes of the accounts wait while it runs.
-const WALLET_ANSWER: Duration = Duration::from_secs(10);
+/// How long the manager waits for each answer of the wallet it asks with `changing` held,
+/// where an answer needs no unlock: the changes of the accounts wait meanwhile. One that does
+/// not come ends the clean-up until the next start.
+pub(super) const WALLET_ANSWER: Duration = Duration::from_secs(10);
 
 impl AccountManager {
     /// Deletes every refresh token no account owns any more ([`unowned_slots`]), under
@@ -53,7 +54,10 @@ impl AccountManager {
             match tokio::time::timeout(WALLET_ANSWER, wallet.delete_while_open(&slot)).await {
                 Ok(Ok(())) => tracing::info!("deleted {token}, which no account in config.toml owns"),
                 Ok(Err(SecretError::Locked)) => {
-                    tracing::info!("{token} is owned by no account, and the wallet is locked; it is deleted at a start that finds the wallet open");
+                    tracing::info!(
+                        "{token} is owned by no account, and the wallet is locked or would ask before deleting it; it is deleted \
+                         at a start that finds the wallet open"
+                    );
                     return;
                 }
                 Ok(Err(e)) => tracing::warn!("cannot delete {token}, which no account owns: {e}; it is tried again at the next start"),

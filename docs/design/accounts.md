@@ -227,8 +227,9 @@ configuration records having made are looked for.
   `legacy_token` is set.
 
 Nothing is deleted while `config.toml` is missing, cannot be read or is poisoned. Whether an item
-is there is asked without an unlock, and it is deleted only while the wallet is open: a locked
-wallet keeps it, with no prompt, until a start finds the wallet open. This runs under the
+is there is asked without an unlock, and it is deleted only while the wallet is open and asks
+nothing: a locked wallet keeps it, with no prompt, until a start finds the wallet open, and so does
+one that answers the delete with a prompt, which is dismissed unseen. This runs under the
 manager's `changing` lock, so no account is added or removed meanwhile, and each answer of the
 wallet is waited for 10 s at most. The journal says what was deleted, and what waits; nothing
 else shows it. A token whose account was taken out of `config.toml` while the daemon runs stays
@@ -451,9 +452,10 @@ that lock:
 A step that fails takes back what the steps before it made, and the outcome is `failed`. The entry
 is written before the token is stored, so that a daemon that stops in between leaves a signed-out
 account anybody can see, sign in or remove — never a token in the wallet that no account owns.
-A token the wallet did not take is not deleted again, which could only show the unlock prompt
-once more. A stored token the wallet refuses to delete stays, and so does `accounts/<id>/`, the
-record by which the next start that finds the wallet open deletes it (§4.4).
+A token the wallet refused is not deleted again, which could only show the unlock prompt once
+more. A stored token the wallet refuses to delete stays, and so does `accounts/<id>/`, the record
+by which the next start that finds the wallet open deletes it (§4.4); so does a refused one the
+wallet says, asked with no unlock, that it has all the same.
 
 **The label** is the account's email, or the first free one of `<email> 2`, `<email> 3`, … when
 another account has it as its label. With no email, or one the rules refuse (longer than 40
