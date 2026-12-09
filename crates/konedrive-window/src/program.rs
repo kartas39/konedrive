@@ -195,6 +195,16 @@ impl Program {
         window.with_winit_window(|winit| winit.focus_window());
     }
 
+    /// Asks for the user's attention when the window is not the active one: the desktop marks it,
+    /// in its task bar, until it is. Not from a click, the window has no token to take the focus
+    /// with (`show_window`).
+    fn ask_attention(&self) {
+        use slint::winit_030::{winit::window::UserAttentionType, WinitWindowAccessor};
+        if !self.in_front() {
+            self.window.window().with_winit_window(|winit| winit.request_user_attention(Some(UserAttentionType::Informational)));
+        }
+    }
+
     /// The one account needing attention, when exactly one does.
     fn needing_attention(&self) -> Option<zbus::zvariant::OwnedObjectPath> {
         let app = self.app.borrow();
@@ -446,7 +456,10 @@ impl Program {
                     });
                     *self.folder_request.borrow_mut() = Some(request.abort_handle());
                 }
-                Command::ShowWindow => self.show_window(None),
+                Command::ShowWindow => {
+                    self.show_window(None);
+                    self.ask_attention();
+                }
                 Command::StopChoosingFolder => {
                     if let Some(request) = self.folder_request.take() {
                         request.abort();
@@ -563,11 +576,20 @@ pub fn run(background: bool) -> Result<(), Box<dyn std::error::Error>> {
     slint::set_xdg_app_id("org.konedrive.KOneDrive")?;
     let icons = Rc::new(IconCache::default());
     window.global::<Icons>().on_get(move |name, _size, _dark| icons.get(&name));
-    // The compositor's answer to an activation token asked for an opening (`Program::open`).
-    slint::winit_030::WinitWindowAccessor::on_winit_window_event(window.window(), |_, event| {
-        if let slint::winit_030::winit::event::WindowEvent::ActivationTokenDone { serial, token } = event {
-            let (serial, token) = (*serial, token.clone().into_raw());
-            with_program(|program| program.token_came(serial, token));
+    slint::winit_030::WinitWindowAccessor::on_winit_window_event(window.window(), |window, event| {
+        use slint::winit_030::{winit::event::WindowEvent, WinitWindowAccessor};
+        match event {
+            // The compositor's answer to an activation token asked for an opening (`Program::open`).
+            WindowEvent::ActivationTokenDone { serial, token } => {
+                let (serial, token) = (*serial, token.clone().into_raw());
+                with_program(|program| program.token_came(serial, token));
+            }
+            // Active, the window has the attention it asked for (`Program::ask_attention`): on X11
+            // the mark stays until taken away; on Wayland the compositor takes it itself.
+            WindowEvent::Focused(true) => {
+                window.with_winit_window(|winit| winit.request_user_attention(None));
+            }
+            _ => {}
         }
         slint::winit_030::EventResult::Propagate
     });

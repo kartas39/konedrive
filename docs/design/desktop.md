@@ -189,9 +189,11 @@ answer in 5 s, the window takes a typed path. Before `Folder.Register`, `folder_
 `FolderCheck`) refuses a folder that is missing, not empty, or in an account's folder. A message
 of the window's own says first what to choose instead, then what is wrong with this folder
 (`folder_choice::refusal`); its Choose Another Folder… asks the portal again, and nothing opens by
-itself. While the portal's dialog is open, over the window or on its own, the window is modal, under
-a smoke that says so: it takes no action but Type the Path Instead, and the tray or a
-notification shows no other account. A typed path is refused under its field.
+itself. The message shows the window, which asks for the user's attention when it is not the
+active one: with no click, it has no token to take the focus with. While the portal's dialog is
+open, over the window or on its own, the window is modal, under a smoke that says so: it takes no
+action but Type the Path Instead, and the tray or a notification shows no other account. A typed
+path is refused under its field.
 
 **Before loss.** Forgetting a folder and removing an account read `UploadQueue.UnsentCount`, and
 warn when changes are unsent.

@@ -132,7 +132,8 @@ pub enum Command {
     Copy(String),
     /// Opens the dialog that picks a folder.
     ChooseFolder,
-    /// Shows the window and gives it the focus: a message in it waits for the user.
+    /// Shows the window, and asks for the user's attention when it is not the active one: a message
+    /// in it waits for the user.
     ShowWindow,
     /// Stops waiting for the dialog that picks a folder: an answer it gives later is not taken.
     StopChoosingFolder,
@@ -487,8 +488,9 @@ impl App {
 
     /// The window's own message that the folder picked for `account`, the account shown, cannot be
     /// its folder: what to choose instead, what is wrong with this one, and Choose Another
-    /// Folder…, which asks again; nothing opens by itself. The window is brought forward: the
-    /// dialog that picked the folder may have stood on its own, with the window hidden.
+    /// Folder…, which asks again; nothing opens by itself. The window is shown, and asks for the
+    /// user's attention when it is not the active one: the dialog that picked the folder may have
+    /// stood on its own, with the window hidden or behind others.
     fn refuse_folder(&mut self, account: OwnedObjectPath, replace: bool, refusal: FolderRefusal, commands: &mut Vec<Command>) {
         let kind = if replace { REFUSED_ANOTHER_FOLDER } else { REFUSED_FOLDER };
         self.dialog = Some(Dialog { kind: kind.to_owned(), account: Some(account), refusal: Some(refusal), ..Dialog::default() });
