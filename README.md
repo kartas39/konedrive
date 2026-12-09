@@ -35,8 +35,8 @@ its menu keeps it on this device or frees it up.
 | --- | --- | --- |
 | ![Status page](docs/screenshots/status.png) | ![Issues page](docs/screenshots/issues.png) | ![OneDrive Settings page](docs/screenshots/onedrive-settings.png) |
 
-(Shown with example data from a test daemon, not a real OneDrive account: two accounts,
-"Personal" chosen in the switcher at the top of the sidebar.)
+(Shown with example data, not a real OneDrive account: two accounts, "Personal" chosen in the
+switcher at the top of the sidebar.)
 
 ## Status
 

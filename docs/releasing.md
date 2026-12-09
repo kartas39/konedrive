@@ -7,7 +7,18 @@ commit. A release is a tag on `main`, pushed by hand, in three steps:
 
 1. `version` in `[workspace.package]` of the root `Cargo.toml` on `main` is the version to
    release, `X.Y.Z` (the bump after the previous release put it there: step 3), and
-   `docs/release-notes/X.Y.Z.md`, when the release has notes written by hand, is merged.
+   `docs/release-notes/X.Y.Z.md`, when the release has notes written by hand, is merged. So are
+   the README's screenshots (`docs/screenshots/`), drawn again from that `main` when the window
+   changed. One command draws Status, Issues and OneDrive Settings with example data, never a real
+   account, and writes the three files; it is an ignored test, which CI never runs:
+
+   ```
+   TZ=UTC cargo test -p konedrive-window readme_screenshots -- --ignored
+   ```
+
+   It needs what the window's build needs ([developing.md](developing.md)), and Noto Sans as the
+   system's sans-serif font (`fc-match sans-serif`), as on a Plasma desktop; no display. The
+   sidebar's foot shows the version of `Cargo.toml`.
 2. Tag the commit of `main` that is released, and push the tag:
 
    ```

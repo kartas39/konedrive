@@ -25,6 +25,8 @@ mod places_entries;
 mod plasma_job_view;
 mod program;
 mod properties;
+#[cfg(test)]
+mod readme_screenshots;
 mod release_check;
 mod self_restart;
 mod service_unit;
