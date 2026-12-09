@@ -19,6 +19,9 @@ use crate::status::snapshot::SyncSnapshot;
 use crate::status::transfers::Transfer;
 use crate::account_folder::SyncService;
 
+/// `Folder.Source`, which goes out with `Folder.Path`.
+const SOURCE: &str = "Source";
+
 /// The shortest time between two coalesced `PropertiesChanged`: at most four
 /// a second.
 pub(crate) const COALESCE: Duration = Duration::from_millis(250);
@@ -65,22 +68,14 @@ pub(crate) async fn start_signals(
         }
     }));
 
-    let at_once = emitter.clone();
+    let (at_once, source_of) = (emitter.clone(), Arc::clone(&service));
     let states = tokio::spawn(async move {
         while changes.changed().await.is_ok() {
             // Nothing sent at once is read from the downloads.
             let current = Seen { snapshot: changes.borrow_and_update().clone(), ..Seen::default() };
-            let changed = properties::changed(AT_ONCE, &previous, &current);
-            // `Source` is the folder's record, decided when the folder is registered and
-            // kept with it: it changes only when the path does.
-            let moved = changed.get(PATH.interface).is_some_and(|folder| folder.contains_key(PATH.name));
+            let changed = changed_at_once(&previous, &current, || source_of.root_source());
             if let Err(e) = emit(&at_once, changed).await {
                 tracing::warn!("cannot emit PropertiesChanged for the folder: {e}");
-            }
-            if moved {
-                if let Err(e) = folder.get().await.source_changed(folder.signal_emitter()).await {
-                    tracing::warn!("cannot emit PropertiesChanged for the folder's source: {e}");
-                }
             }
             previous = current;
         }
@@ -111,6 +106,19 @@ pub(crate) async fn start_signals(
         }
     });
     Ok(vec![states, coalesced, activity, decided])
+}
+
+/// The properties of [`AT_ONCE`] whose value in `new` is not the one in `old`, and with
+/// `Path`, `Source`, read by `source` then: the folder's record, decided when the folder is
+/// registered and kept with it, changes only when the path does, and goes out in the same
+/// message. The record is in the view before the path is published
+/// (`SyncService::publish`). Pure but for `source`.
+fn changed_at_once(old: &Seen, new: &Seen, source: impl FnOnce() -> String) -> Changed {
+    let mut changed = properties::changed(AT_ONCE, old, new);
+    if let Some(folder) = changed.get_mut(PATH.interface).filter(|folder| folder.contains_key(PATH.name)) {
+        folder.insert(SOURCE, source().into());
+    }
+    changed
 }
 
 /// What the three hold now, each taken as seen.

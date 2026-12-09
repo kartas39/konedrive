@@ -1,8 +1,9 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use tokio::task::JoinHandle;
 use zbus::object_server::InterfaceRef;
-use zbus::zvariant::ObjectPath;
+use zbus::zvariant::{ObjectPath, Value};
 use zbus::{interface, Connection};
 
 use crate::account::{AccountService, UserCode};
@@ -204,54 +205,59 @@ pub(crate) async fn unexport(connection: &Connection, path: &ObjectPath<'_>, par
     ])
 }
 
+/// A property of `Account` by its name on the bus, and how it is read from a snapshot.
+type AnnouncedProperty = (&'static str, fn(&AccountSnapshot) -> Value<'static>);
+
+/// What `Account` announces of the account's state: each property read from a snapshot as
+/// its getter reads it from the state now. `Id` is not here: it never changes.
+const ANNOUNCED: [AnnouncedProperty; 14] = [
+    ("Label", |s| s.label.clone().into()),
+    ("ClientId", |s| s.registration.own_client_id().to_owned().into()),
+    ("Tenant", |s| s.registration.tenant().as_stored().to_owned().into()),
+    ("Mode", |s| s.mode.as_str().to_owned().into()),
+    ("State", |s| s.state.as_str().to_owned().into()),
+    ("LastError", |s| s.published_error().into()),
+    ("ReadOnlyWanted", |s| s.read_only_wish.is_some().into()),
+    ("UnsentBeforeReadOnly", |s| s.read_only_wish.map_or(0, |wish| wish.unsent).into()),
+    ("DisplayName", |s| s.display_name.clone().into()),
+    ("Email", |s| s.email.clone().into()),
+    ("QuotaUsed", |s| s.quota.used.into()),
+    ("QuotaTotal", |s| s.quota.total.into()),
+    ("QuotaRemaining", |s| s.quota.remaining.into()),
+    ("QuotaState", |s| s.quota.state.clone().into()),
+];
+
+/// The properties whose value in `new` is not the one in `old`, each with its value in
+/// `new`: what one change of the account's state is announced with. Pure.
+fn changed_properties(old: &AccountSnapshot, new: &AccountSnapshot) -> HashMap<&'static str, Value<'static>> {
+    ANNOUNCED
+        .iter()
+        .filter_map(|(name, read)| {
+            let value = read(new);
+            (read(old) != value).then_some((*name, value))
+        })
+        .collect()
+}
+
+/// One `PropertiesChanged` for one change of the account's state, carrying every property
+/// it changed ([`changed_properties`]); none when it changed none. Not the `*_changed`
+/// each `#[zbus(property)]` generates: those put a message on the bus for every property,
+/// and a client would read `signed-out` with the name of the account that signed out until
+/// the next one came.
 async fn emit_changes(
     iface: &InterfaceRef<Account>,
     old: &AccountSnapshot,
     new: &AccountSnapshot,
 ) -> zbus::Result<()> {
-    let emitter = iface.signal_emitter();
-    let account = iface.get().await;
-    if old.state != new.state {
-        account.state_changed(emitter).await?;
+    let changed = changed_properties(old, new);
+    if changed.is_empty() {
+        return Ok(());
     }
-    if old.published_error() != new.published_error() {
-        account.last_error_changed(emitter).await?;
-    }
-    if old.read_only_wish.is_some() != new.read_only_wish.is_some() {
-        account.read_only_wanted_changed(emitter).await?;
-    }
-    if old.read_only_wish.map_or(0, |wish| wish.unsent) != new.read_only_wish.map_or(0, |wish| wish.unsent) {
-        account.unsent_before_read_only_changed(emitter).await?;
-    }
-    if old.label != new.label {
-        account.label_changed(emitter).await?;
-    }
-    if old.display_name != new.display_name {
-        account.display_name_changed(emitter).await?;
-    }
-    if old.email != new.email {
-        account.email_changed(emitter).await?;
-    }
-    if old.quota.used != new.quota.used {
-        account.quota_used_changed(emitter).await?;
-    }
-    if old.quota.total != new.quota.total {
-        account.quota_total_changed(emitter).await?;
-    }
-    if old.quota.remaining != new.quota.remaining {
-        account.quota_remaining_changed(emitter).await?;
-    }
-    if old.quota.state != new.quota.state {
-        account.quota_state_changed(emitter).await?;
-    }
-    if old.mode != new.mode {
-        account.mode_changed(emitter).await?;
-    }
-    if old.registration.own_client_id() != new.registration.own_client_id() {
-        account.client_id_changed(emitter).await?;
-    }
-    if old.registration.tenant() != new.registration.tenant() {
-        account.tenant_changed(emitter).await?;
-    }
-    Ok(())
+    zbus::fdo::Properties::properties_changed(
+        iface.signal_emitter(),
+        zbus::names::InterfaceName::from_static_str(konedrive_dbus::ACCOUNT_INTERFACE_NAME)?,
+        changed,
+        std::borrow::Cow::Borrowed(&[]),
+    )
+    .await
 }

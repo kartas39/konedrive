@@ -3,10 +3,12 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use common::*;
+use futures_util::{Stream, StreamExt};
 use konedrive_dbus::accounts::{AccountProxy, AccountsProxy};
 use konedrive_dbus::testing::TestBus;
 use konedrive_dbus::ACCOUNT_INTERFACE_NAME;
@@ -113,6 +115,61 @@ async fn sign_in_and_out_over_dbus() {
     eventually("signed-out", || async move { proxy.state().await.unwrap() == "signed-out" }).await;
     assert_eq!(proxy.display_name().await.unwrap(), "");
     assert_eq!(s.wallet.current(&item), None);
+}
+
+/// The properties of `Account`, as their names and values, that the next `PropertiesChanged`
+/// of `Account` saying `property` is `value` carries; those before it are passed over.
+async fn next_carrying(changes: &mut (impl Stream<Item = zbus::fdo::PropertiesChanged> + Unpin), property: &str, value: zbus::zvariant::Value<'_>) -> BTreeMap<String, zbus::zvariant::OwnedValue> {
+    loop {
+        let signal = tokio::time::timeout(Duration::from_secs(10), changes.next()).await.expect("a PropertiesChanged within 10 s").expect("the bus goes on");
+        let args = signal.args().unwrap();
+        if args.interface_name.as_str() == ACCOUNT_INTERFACE_NAME && args.changed_properties.get(property) == Some(&value) {
+            return args.changed_properties.iter().map(|(name, value)| (name.to_string(), value.try_to_owned().unwrap())).collect();
+        }
+    }
+}
+
+/// Every one of `together` is in `carried`, with the value the daemon answers now.
+async fn assert_carried(properties: &zbus::fdo::PropertiesProxy<'_>, carried: &BTreeMap<String, zbus::zvariant::OwnedValue>, together: &[&str]) {
+    let interface = zbus::names::InterfaceName::from_static_str(ACCOUNT_INTERFACE_NAME).unwrap();
+    let answered = properties.get_all(interface).await.unwrap();
+    for name in together {
+        assert_eq!(carried.get(*name), answered.get(*name), "{name} in {:?}", carried.keys().collect::<Vec<_>>());
+    }
+}
+
+/// One change of the account's state is one `PropertiesChanged`, carrying every property it
+/// changed with the value the daemon answers: a client never reads `signed-out` with the
+/// name of the account that signed out, nor a name without its email, nor half a quota
+/// (#363). Changes that come close together may go out as one; one is never split.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_of_the_account_is_one_properties_changed() {
+    let s = setup(Duration::from_secs(10)).await;
+    let properties = zbus::fdo::PropertiesProxy::builder(&s.client)
+        .destination(konedrive_dbus::SERVICE_NAME)
+        .unwrap()
+        .path(s.proxy.inner().path().to_owned())
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+    let mut changes = properties.receive_properties_changed().await.unwrap();
+
+    let url = s.proxy.begin_sign_in().await.unwrap();
+    assert_eq!(simulate_browser(&url, "code=good-code").await.status(), 200);
+    // The profile is one change, and the quota read after it another.
+    let named = next_carrying(&mut changes, "DisplayName", "Test User".into()).await;
+    assert_carried(&properties, &named, &["DisplayName", "Email"]).await;
+    let quota = match named.contains_key("QuotaTotal") {
+        true => named,
+        false => next_carrying(&mut changes, "QuotaTotal", 5368709120u64.into()).await,
+    };
+    assert_carried(&properties, &quota, &["QuotaTotal", "QuotaUsed"]).await;
+
+    s.proxy.sign_out().await.unwrap();
+    let signed_out = next_carrying(&mut changes, "State", "signed-out".into()).await;
+    assert_carried(&properties, &signed_out, &["State", "DisplayName", "Email", "QuotaTotal", "QuotaUsed"]).await;
+    assert_eq!(s.proxy.display_name().await.unwrap(), "", "the cache took the name with the state");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

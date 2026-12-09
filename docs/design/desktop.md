@@ -39,6 +39,9 @@ Properties change through `PropertiesChanged`. One table, `dbus/properties.rs`, 
 | decided | `Overall`, `Trouble`, `NotUpdated` | on change, after pending counters |
 
 So a drive of many items cannot flood the bus, and a reason never arrives before its count.
+Each change of an object goes out as one `PropertiesChanged` of each interface it touches, carrying
+every property it changed: a client never reads `signed-out` with the name of the account that
+signed out.
 
 ### 2.2 The account's state
 

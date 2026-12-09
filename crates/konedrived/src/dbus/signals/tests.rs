@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 use konedrive_dbus::rows::Transfer;
@@ -5,7 +6,7 @@ use zbus::zvariant::Value;
 
 use super::*;
 use crate::status::transfers::Transfers as Downloads;
-use crate::status::snapshot::SyncStateHandle;
+use crate::status::snapshot::{RootState, SyncStateHandle};
 
 /// A download moves its `Downloads` entry on with every
 /// read, and a listing the counters with every page, but what goes on
@@ -211,4 +212,21 @@ async fn a_reason_is_not_sent_ahead_of_the_count_it_speaks_of() {
     settle().await;
     assert_eq!(carrying(CONFLICTS_INTERFACE_NAME, "Count").last(), Some(&(3, Value::from(2u32))));
     assert_eq!(carrying(FOLDER_INTERFACE_NAME, "Overall").len(), 1);
+}
+
+/// `Source` goes out in the message that carries the `Path` it changes with, and in no other.
+#[test]
+fn the_source_goes_out_with_the_path_and_not_without_it() {
+    let at = |path: &str, state: RootState| {
+        let mut seen = Seen::default();
+        (seen.snapshot.folder.root_path, seen.snapshot.folder.root_state) = (path.to_owned(), state);
+        seen
+    };
+    let folder = |changed: &Changed| changed.get(PATH.interface).map(|folder| folder.keys().copied().collect::<BTreeSet<_>>()).unwrap_or_default();
+
+    let moved = changed_at_once(&at("/home/u/OneDrive", RootState::Ready), &at("/home/u/Cloud", RootState::Ready), || "onedrive".to_owned());
+    assert_eq!(folder(&moved), BTreeSet::from([PATH.name, SOURCE]));
+    assert_eq!(moved[PATH.interface][SOURCE], Value::from("onedrive"));
+    let stayed = changed_at_once(&at("/home/u/OneDrive", RootState::Ready), &at("/home/u/OneDrive", RootState::Error), || unreachable!("the source is read only when the path changed"));
+    assert!(!folder(&stayed).contains(SOURCE), "{stayed:?}");
 }
