@@ -34,6 +34,16 @@ impl Persisted {
         Self { path: root.path.clone(), root_id: root.root_id.clone(), source_as_written: None, baloo_excluded }
     }
 
+    /// As `config.toml` records it.
+    pub(super) fn to_config(&self) -> RootConfig {
+        RootConfig {
+            path: self.path.clone(),
+            id: self.root_id.clone(),
+            source: self.source_as_written.clone().unwrap_or_else(|| ONEDRIVE.into()),
+            baloo_excluded: self.baloo_excluded,
+        }
+    }
+
     fn read(root: RootConfig) -> Self {
         Self {
             path: root.path,
@@ -50,18 +60,23 @@ impl SyncService {
     /// the file, so nothing else in it is lost. `Err` when the file could not
     /// be written — or could not be read: what could not be read is never
     /// overwritten. The account's drive stays: it is the account's, not the
-    /// folder's (`docs/design/accounts.md` §6.1).
+    /// folder's (`docs/design/accounts.md` §6.1). Once written, the account's own record
+    /// of its folder says the same ([`record_folder`](Self::record_folder)).
     pub(super) fn save_root(&self, root: Option<&Persisted>) -> Result<(), SyncError> {
         let persist = &self.wiring.persist;
-        let root = root.map(|root| RootConfig {
-            path: root.path.clone(),
-            id: root.root_id.clone(),
-            source: root.source_as_written.clone().unwrap_or_else(|| ONEDRIVE.into()),
-            baloo_excluded: root.baloo_excluded,
-        });
-        persist.store.set_root(&persist.account, root).map_err(|e| {
+        let root = root.map(Persisted::to_config);
+        persist.store.set_root(&persist.account, root.clone()).map_err(|e| {
             SyncError::Config(format!("cannot record the sync folder in {}: {e}", persist.store.file().display()))
-        })
+        })?;
+        self.record_folder(root.as_ref());
+        Ok(())
+    }
+
+    /// The account's own record of its folder, `accounts/<id>/folder.toml`, made to say
+    /// `root`: by which the start's clean-up gives the folder back once the account is gone
+    /// from `config.toml` (`docs/design/accounts.md` §4.4).
+    pub(super) fn record_folder(&self, root: Option<&RootConfig>) {
+        crate::config::folder_record::write(&self.wiring.persist.record, root);
     }
 
     /// [`save_root`](Self::save_root) where a failure cannot be undone

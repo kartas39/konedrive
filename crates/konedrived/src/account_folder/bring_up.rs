@@ -234,6 +234,9 @@ impl SyncService {
             return;
         }
         if let Some(persisted) = self.persisted_root() {
+            // The account's own record says what `config.toml` does: a folder recorded
+            // before that record was kept, or edited by hand meanwhile, is recorded at the start.
+            self.record_folder(Some(&persisted.to_config()));
             let (record, down) = self.recorded(persisted).await;
             stopped.folder_mut().is = Is::Down(record, down);
         }

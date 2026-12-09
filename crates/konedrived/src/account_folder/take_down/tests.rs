@@ -195,6 +195,23 @@ async fn a_retirement_forgets_the_folder_and_takes_no_registration_afterwards() 
     assert_eq!(service.retire().await.unwrap(), None, "an account with no folder is retired all the same");
 }
 
+/// The account's own record of its folder says what `config.toml` does: written with it, and
+/// gone with a Forget.
+#[tokio::test]
+async fn a_forget_takes_the_accounts_own_record_of_its_folder_with_it() {
+    let (service, _clock) = make_service();
+    let folder = tempfile::tempdir().unwrap();
+    let record = service.wiring.persist.record.clone();
+    let root = crate::folder::root::SyncRoot { path: folder.path().to_owned(), root_id: "root-id".into() };
+    service.save_root(Some(&crate::account_folder::persisted::Persisted::of(&root, true))).unwrap();
+    let recorded = crate::config::folder_record::read(&record).map(|root| (root.path, root.baloo_excluded));
+    assert_eq!(recorded, Some((folder.path().to_owned(), true)));
+
+    stage_folder(&service, folder.path(), Sync::Stopped(Why::CannotStart(store_failed())), None).await;
+    service.unregister_root().await.unwrap();
+    assert!(!record.exists());
+}
+
 #[tokio::test]
 async fn nothing_is_unsent_for_an_account_with_no_folder() {
     let (service, _clock) = make_service();

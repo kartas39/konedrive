@@ -1,0 +1,27 @@
+use std::path::PathBuf;
+
+use super::{read, write};
+use crate::config::RootConfig;
+
+/// A folder is recorded as it is given, written again only when it differs, and its record
+/// goes with it.
+#[test]
+fn a_folder_is_recorded_and_its_record_goes_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("folder.toml");
+    let root = RootConfig { path: PathBuf::from("/home/u/OneDrive"), id: "ROOT".into(), source: "onedrive".into(), baloo_excluded: true };
+    write(&file, Some(&root));
+    assert_eq!(read(&file), Some(root.clone()));
+
+    let moved = RootConfig { path: PathBuf::from("/home/u/Elsewhere"), ..root };
+    write(&file, Some(&moved));
+    assert_eq!(read(&file), Some(moved));
+
+    write(&file, None);
+    assert!(!file.exists());
+    write(&file, None);
+    assert_eq!(read(&file), None);
+
+    std::fs::write(&file, "not = [a record").unwrap();
+    assert_eq!(read(&file), None, "what cannot be read records no folder");
+}

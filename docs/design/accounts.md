@@ -194,6 +194,7 @@ A later start with the file fixed loads it then.
 | Configuration | `~/.config/konedrive/config.toml`, one for every account; `config.toml.lock` beside it while a daemon runs; `config.toml.v1` after a migration (§9) |
 | The store: the rows, the step memory, the pins, the activity log, the conflicts | `$XDG_STATE_HOME/konedrive/accounts/<id>/fuse.sqlite` |
 | Cached name, email and quota, and the scopes and the drive of the last token | `$XDG_STATE_HOME/konedrive/accounts/<id>/account.json` |
+| Its folder, as `config.toml` records it, for the start's clean-up once the account is gone from it (§4.4) | `$XDG_STATE_HOME/konedrive/accounts/<id>/folder.toml` |
 | Refresh token | the Secret Service, one item per account (§4.4) |
 | The folder's root id and drive | `user.konedrive.root` and `user.konedrive.drive` on the folder's own directory in the backing directory (§6.3) |
 | Thumbnails | the freedesktop cache, shared by every account: it is keyed by file URI |
@@ -214,29 +215,43 @@ token stays in the daemon's memory, one per account.
 
 A token can outlive its account: an adding that fails after storing it, with a wallet that then
 refuses the delete (§8.2), or an account taken out of `config.toml` by hand. At every start, once
-the bus name is claimed, the daemon deletes the tokens no account owns, then their accounts'
-directories, as `Remove` deletes them (§8.3) (`daemon/manager/unowned_tokens.rs`; which they are,
-and what is done with each, is `account/unowned_token.rs`). Another configuration's daemon may keep
-its accounts' tokens in the same wallet (the host trial of `tests/fuse-probe/try-on-host.sh` does),
-so the wallet is not searched: only the tokens this configuration records having made are looked
-for.
+the bus name is claimed, the daemon undoes what such an account left, as `Remove` does (§8.3): its
+token, then its folder, then its directory (`daemon/manager/unowned_tokens.rs`; which they are, and
+what is done with each, is `account/unowned_token.rs`). Another configuration's daemon may keep its
+accounts' tokens in the same wallet (the host trial of `tests/fuse-probe/try-on-host.sh` does), so
+the wallet is not searched: only the tokens this configuration records having made are looked for.
 
 - Account `<id>`'s, where `accounts/<id>/` is in the state directory and the account is neither in
   `config.toml` as it is read then nor one the daemon runs. Once its token is deleted, or found
-  gone already, the directory goes with what is left in it: an account taken out by hand loses its
-  store, its pins, conflicts and unsent changes with it, and the files in its folder stay.
+  gone already, its folder is seen to, and the directory goes with what is left in it: an account
+  taken out by hand loses its store, its pins, conflicts and unsent changes with it, and the files
+  in its folder stay.
 - Version 1's, where `config.toml.v1` is there (this file was migrated, §9) and no account's
-  `legacy_token` is set.
+  `legacy_token` is set, in `config.toml` as it is read then or as the daemon loaded it: an
+  account the daemon runs may still move the item into its own.
 
-Nothing is deleted while `config.toml` is missing, cannot be read or is poisoned. Whether an item is
+**The folder.** Each account records its folder in its own directory too,
+`accounts/<id>/folder.toml`, as `config.toml` records it (`config/folder_record.rs`): written with
+`config.toml`'s root, removed by a Forget, and made at the start for an account that has none. By it
+the folder of a gone account is given back as a Forget leaves it: a stale mount taken off, the write
+bits given back (the tidy step took them off, [decisions.md](decisions.md) §2.11), and Baloo's
+exclusion taken off where this daemon added it. A folder that is, holds or lies in one an account in
+`config.toml` has is that account's now, and is not touched; one no longer there has nothing to give
+back; one with no record (its account went before the record was kept) is left as it is. The places
+entries of a gone account are not the daemon's: the window drops them when it next writes them
+([desktop.md](desktop.md) §4).
+
+Nothing is touched while `config.toml` is missing, cannot be read or is poisoned. Whether an item is
 there is asked without an unlock, and it is deleted only while the wallet is open and asks nothing:
 a locked wallet keeps it, with no prompt, until a start finds the wallet open, and so does one that
-answers the delete with a prompt, which is dismissed unseen. The directory stays as long as its
-token does: it is the token's record. This runs under the manager's `changing` lock, so no account
-is added or removed meanwhile, and each answer of the wallet is waited for 10 s at most. The journal
-says what was deleted, and what waits; nothing else shows it. A token whose account was taken out of
-`config.toml` while the daemon runs stays until the next start, and one orphaned by a version before
-this one, whose directory went already, is not found ([decisions.md](decisions.md) §5.14).
+answers the delete with a prompt, which is dismissed unseen. The directory stays as long as anything
+of its account is not undone — its token, a folder whose write bits cannot all be set or that a
+mount still lies over, Baloo's exclusion while Baloo does not answer — as the record by which the
+next start tries again. This runs under the manager's `changing` lock, so no account is added or
+removed meanwhile, and each answer of the wallet is waited for 10 s at most. The journal says what
+was undone, and what waits; nothing else shows it. What an account taken out of `config.toml`
+while the daemon runs left stays until the next start, and a token orphaned by a version before this
+one, whose directory went already, is not found ([decisions.md](decisions.md) §5.14).
 
 ## 5. On the bus
 

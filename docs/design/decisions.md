@@ -235,7 +235,8 @@ security](#5-account-and-security), [the desktop](#6-the-desktop), [testing](#7-
   backing directory while nothing serves it could be found only by the start-up check, which does
   not see moves or removals (§2.10); without write bits nothing is put there by mistake.
 - **Trade-off.** While the daemon is stopped the folder shows the downloaded files, read-only, and
-  no file that is not on disk (F296). Removing the package leaves a registered folder so (R3).
+  no file that is not on disk (F296). Removing the package leaves a registered folder so (R3). An
+  account taken out of `config.toml` by hand has its folder given back at the next start (§5.14).
 
 ### 2.12 What a step changed is told through the mount
 
@@ -672,24 +673,32 @@ answer a user already knows, it is followed.
 - **Trade-off.** An organization may let konedrive in only once its administrator approves it.
   "Open in OneDrive" opens under whichever personal account the browser is signed in to (F295).
 
-### 5.14 A refresh token no account owns is deleted at the start, by this configuration's own record
+### 5.14 What an account gone from `config.toml` left is undone at the start, by its own record
 
-- **Decision.** At every start the daemon deletes from the wallet the refresh tokens no account
-  owns any more, and then their accounts' directories, as a removal would: account `<id>`'s where
-  `accounts/<id>/` is in its state directory and `config.toml` has no such account, and version
-  1's where `config.toml.v1` is there and no account's `legacy_token` is set. The wallet is not
-  searched, and it is never unlocked for this: a locked wallet keeps the token, and the directory
-  stays with it as its record, until a start finds the wallet open. Nothing is touched while
-  `config.toml` is missing or cannot be read ([accounts.md](accounts.md) §4.4).
+- **Decision.** At every start the daemon undoes, as a removal would, what an account no longer
+  in `config.toml` left: account `<id>`'s where `accounts/<id>/` is in its state directory. Its
+  refresh token is deleted from the wallet; then its folder, as `accounts/<id>/folder.toml`
+  records it, is given back as a Forget leaves it (a stale mount taken off, the write bits given
+  back, Baloo's exclusion taken off where this daemon added it); then the directory goes. Version
+  1's token goes where `config.toml.v1` is there and no account, in the file or as the daemon
+  loaded it, has `legacy_token` set. The wallet is not searched, and it is never unlocked for
+  this. The directory stays while anything of the account is not undone — a token a locked wallet
+  keeps, a folder whose write bits cannot all be set or that a mount still lies over, Baloo that
+  does not answer — as the record by which a later start tries again. A folder another account in
+  `config.toml` has now is not touched. Nothing is touched while `config.toml` is missing or
+  cannot be read ([accounts.md](accounts.md) §4.4).
 - **Why.** An adding that fails after storing the token, with a wallet that then refuses the
   delete, and an account taken out of `config.toml` by hand, would leave a live credential that
-  nothing shows, and a directory nothing reads. The wallet is the user's, and another
-  configuration's daemon may keep its accounts' tokens in it, so only what this configuration made
-  is looked for.
+  nothing shows, a directory nothing reads, and a folder without its write bits (§2.11). The
+  wallet is the user's, and another configuration's daemon may keep its accounts' tokens in it, so
+  only what this configuration made is looked for.
 - **Trade-off.** An account taken out of `config.toml` by hand loses its store, as a removal does:
-  its pins, conflicts and unsent changes; the files in its folder stay. A token orphaned by a
-  version before this one, whose directory went already, is not found. A token whose account was
-  taken out of `config.toml` while the daemon runs stays until the next start.
+  its pins, conflicts and unsent changes; the files in its folder stay. The folder of an account
+  that went before its folder was recorded in its own directory (a version before this one) is
+  left without its write bits, and a token orphaned by such a version, whose directory went
+  already, is not found. What an account taken out of `config.toml` while the daemon runs left
+  stays until the next start. The places entries of a gone account go when the window next
+  writes them ([desktop.md](desktop.md) §4), not at the daemon's start.
 
 ## 6. The desktop
 

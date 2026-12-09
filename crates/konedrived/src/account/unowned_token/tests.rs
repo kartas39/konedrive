@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use super::*;
 
@@ -75,4 +76,37 @@ fn version_1_with_no_token_left_needs_nothing() {
 fn a_wallet_that_does_not_say_keeps_everything() {
     assert_eq!(decide(&Slot::Account(id(GONE)), ItemPresence::Unknown), Cleanup::Wait);
     assert_eq!(decide(&Slot::V1, ItemPresence::Unknown), Cleanup::Wait);
+}
+
+fn record(path: &str, baloo_excluded: bool) -> RootConfig {
+    RootConfig { path: PathBuf::from(path), id: "ROOT".into(), source: "onedrive".into(), baloo_excluded }
+}
+
+/// With no record of the folder, nothing is known to give back.
+#[test]
+fn a_folder_with_no_record_is_left_as_it_is() {
+    assert_eq!(decide_folder(None, true, &[]), FolderCleanup::Unknown);
+}
+
+/// A folder an account in `config.toml` has now, or one around or inside it, is that account's.
+#[test]
+fn a_folder_another_account_has_is_not_touched() {
+    for folder in ["/home/u/OneDrive", "/home/u", "/home/u/OneDrive/Work"] {
+        assert_eq!(decide_folder(Some(&record("/home/u/OneDrive", true)), true, &[PathBuf::from(folder)]), FolderCleanup::InUse, "{folder}");
+    }
+    assert_ne!(decide_folder(Some(&record("/home/u/OneDrive", true)), true, &[PathBuf::from("/home/u/OneDrive 2")]), FolderCleanup::InUse);
+}
+
+/// A folder that is not there any more has nothing to give back.
+#[test]
+fn a_folder_no_longer_there_has_nothing_to_give_back() {
+    assert_eq!(decide_folder(Some(&record("/home/u/OneDrive", true)), false, &[]), FolderCleanup::Gone);
+}
+
+/// A folder that is there is given back, and taken back into Baloo only where this daemon
+/// excluded it.
+#[test]
+fn a_folder_that_is_there_is_given_back_as_a_forget_leaves_it() {
+    assert_eq!(decide_folder(Some(&record("/home/u/OneDrive", true)), true, &[]), FolderCleanup::GiveBack { baloo: true });
+    assert_eq!(decide_folder(Some(&record("/home/u/OneDrive", false)), true, &[]), FolderCleanup::GiveBack { baloo: false });
 }

@@ -1,10 +1,11 @@
 //! The refresh tokens no account owns any more, deleted from the wallet at the daemon's start,
-//! then their accounts' directories (`docs/design/accounts.md` §4.4): only those this
-//! configuration records having made, and only while the wallet is open. The wallet is in
-//! memory; Microsoft is wiremock.
+//! then their accounts' folders given back and their directories removed
+//! (`docs/design/accounts.md` §4.4): only those this configuration records having made, and
+//! only while the wallet is open. The wallet is in memory; Microsoft is wiremock.
 
 mod common;
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -42,6 +43,27 @@ fn write_config(dir: &Path, accounts: &[(&str, &str)]) {
 /// `accounts/<id>/` in `dir`.
 fn account_dir(dir: &Path, id: &str) -> std::path::PathBuf {
     Paths::in_dir(dir).state_dir.join("accounts").join(id)
+}
+
+/// A folder as the tidy step leaves it at `path`, a file in it: a plain directory without its
+/// write bits.
+fn tidied_folder(path: &Path) {
+    std::fs::create_dir_all(path).unwrap();
+    std::fs::write(path.join("a.txt"), "a").unwrap();
+    std::fs::set_permissions(path.join("a.txt"), std::fs::Permissions::from_mode(0o444)).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o555)).unwrap();
+}
+
+/// The modes of the folder at `path` and of its file.
+fn modes(path: &Path) -> (u32, u32) {
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    (mode(path), mode(&path.join("a.txt")))
+}
+
+/// Account `id`'s own record of its folder, at `folder`.
+fn record_folder(dir: &Path, id: &str, folder: &Path) {
+    std::fs::create_dir_all(account_dir(dir, id)).unwrap();
+    std::fs::write(account_dir(dir, id).join("folder.toml"), format!("path = {:?}\nsource = \"onedrive\"\n", folder.display().to_string())).unwrap();
 }
 
 /// The daemon on the files a test prepared in `dir`, with `wallet`, and Microsoft as
@@ -236,4 +258,83 @@ async fn an_adding_whose_token_stays_leaves_it_for_the_next_start() {
     daemon.manager.remove_unowned_tokens().await;
     assert_eq!(wallet.count(), 0, "a start that finds the wallet open deletes it");
     assert_eq!(directories(), 0, "and the directory after it");
+}
+
+/// The folder of an account gone from `config.toml` is given back as a Forget leaves it, then
+/// its directory goes. A folder another account in `config.toml` has now is not touched, and
+/// one no longer there has nothing to give back. An account `config.toml` has gets its own
+/// record of its folder at the start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_folder_of_an_account_gone_from_config_is_given_back() {
+    const TAKEN: &str = "bbbbbbbbbbbb";
+    const VANISHED: &str = "cccccccccccc";
+    let dir = tempfile::tempdir().unwrap();
+    let kept = dir.path().join("Kept");
+    let given_back = dir.path().join("Gone");
+    tidied_folder(&kept);
+    tidied_folder(&given_back);
+    // A folder of another kind than OneDrive's: never brought up.
+    write_config(dir.path(), &[(KEPT, &format!("root = {{ path = {:?}, source = \"local\" }}", kept.display().to_string()))]);
+    record_folder(dir.path(), GONE, &given_back);
+    record_folder(dir.path(), TAKEN, &kept);
+    record_folder(dir.path(), VANISHED, &dir.path().join("Vanished"));
+    let wallet = Arc::new(MemoryWallet::default());
+    wallet.store(&slot(GONE), "KOneDrive refresh token", "RT-GONE").await.unwrap();
+
+    let _started = start(dir.path(), &wallet).await;
+    eventually("the directories of the accounts gone from config.toml to be removed", || {
+        let gone = [GONE, TAKEN, VANISHED].iter().all(|id| !account_dir(dir.path(), id).exists());
+        async move { gone }
+    })
+    .await;
+    assert_eq!(wallet.current(&slot(GONE)), None);
+    assert_eq!(modes(&given_back), (0o755, 0o644), "given back with its write bits");
+    assert_eq!(modes(&kept), (0o555, 0o444), "another account's folder is not touched");
+    let record = std::fs::read_to_string(account_dir(dir.path(), KEPT).join("folder.toml")).unwrap();
+    assert!(record.contains(&kept.display().to_string()), "{record}");
+    std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A folder that cannot all be given back keeps its account's directory, as the record by
+/// which the next start tries again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_folder_not_all_given_back_keeps_the_directory_until_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    write_config(dir.path(), &[]);
+    let closed = dir.path().join("Closed");
+    let folder = closed.join("Gone");
+    tidied_folder(&folder);
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+    record_folder(dir.path(), GONE, &folder);
+    let wallet = Arc::new(MemoryWallet::default());
+
+    let started = start(dir.path(), &wallet).await;
+    started.daemon.manager.remove_unowned_tokens().await;
+    assert!(account_dir(dir.path(), GONE).is_dir(), "its directory stays while its folder cannot be reached");
+
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+    started.daemon.manager.remove_unowned_tokens().await;
+    assert_eq!(modes(&folder), (0o755, 0o644));
+    assert!(!account_dir(dir.path(), GONE).exists());
+}
+
+/// An account the daemon runs, taken out of `config.toml` by hand before it moved version 1's
+/// item into its own, still may: the item is not deleted from under it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn version_1s_token_stays_while_an_account_that_runs_may_move_it() {
+    let dir = tempfile::tempdir().unwrap();
+    write_config(dir.path(), &[(KEPT, "legacy_token = true")]);
+    let mut copy = Paths::in_dir(dir.path()).config_file.into_os_string();
+    copy.push(".v1");
+    std::fs::write(&copy, "").unwrap();
+    let wallet = Arc::new(MemoryWallet::default());
+    wallet.store(&Slot::V1, "KOneDrive refresh token", "RT-OLD").await.unwrap();
+    // Locked: the account cannot move the item at its load.
+    wallet.set_locked(true);
+    let started = start(dir.path(), &wallet).await;
+
+    write_config(dir.path(), &[]);
+    wallet.set_locked(false);
+    started.daemon.manager.remove_unowned_tokens().await;
+    assert!(wallet.current(&Slot::V1).or(wallet.current(&slot(KEPT))).is_some(), "the running account's token is kept");
 }

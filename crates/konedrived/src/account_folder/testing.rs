@@ -158,7 +158,8 @@ pub fn persist(file: &Path) -> Persist {
         Some(account) => account.id.clone(),
         None => store.add_account("Personal").map(|a| a.id).unwrap_or_else(|_| crate::config::AccountId::new("0123456789ab")),
     };
-    Persist { store: Arc::new(store), account }
+    let record = paths.account(&account).map(|paths| paths.folder_record).expect("an account id");
+    Persist { store: Arc::new(store), account, record }
 }
 
 /// The content sources of a test: the real ones, until the test puts its own in their

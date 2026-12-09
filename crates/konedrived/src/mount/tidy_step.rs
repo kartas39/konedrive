@@ -1,12 +1,13 @@
 //! The tidy step: what follows the daemon's end, however it ended (the unit's
 //! `ExecStopPost`, `konedrived --tidy`). While the daemon runs a folder is under its mount
 //! and open to it alone; from here on it is a plain directory that shows the downloaded
-//! files and takes nothing.
+//! files and takes nothing. And its undoing for good, for the folder of an account that is
+//! gone ([`give_back_folder`]).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::backing_directory::remove_write_bits;
+use super::backing_directory::{remove_write_bits, restore_write_bits};
 use super::stale_mount::unmount_stale_mount;
 
 /// The path of a mount as the kernel's table of mounts writes it, read back: a space, a
@@ -54,6 +55,16 @@ pub fn tidy_folder(folder: &Path) {
     if !is_mounted(folder) {
         remove_write_bits(folder);
     }
+}
+
+/// Gives `folder` back to its owner for good, as a Forget leaves it, once no daemon of this
+/// configuration is to serve it again (the start's clean-up of an account that is gone,
+/// `daemon/manager/unowned_tokens.rs`): a stale mount is taken off it, then the write bits are
+/// given back to everything in it. Whether it is so: not while a mount still lies over it — a
+/// daemon serves it — nor where a mode could not be set. Blocking: it walks the folder.
+pub(crate) fn give_back_folder(folder: &Path) -> bool {
+    unmount_stale_mount(folder);
+    !is_mounted(folder) && restore_write_bits(folder)
 }
 
 /// The folders `config_file`, the daemon's configuration, records as showing OneDrive: each

@@ -122,6 +122,8 @@ The directories below are in layer order: a directory uses only the directories 
 
 - `mod.rs` — what the module gives the rest of the daemon. `[tests]`
 - `paths.rs` — where the daemon's files are, and each account's.
+- `folder_record.rs` — an account's own record of its folder (`accounts/<id>/folder.toml`), by
+  which the start gives the folder back once the account is gone from `config.toml`. `[tests]`
 - `ids.rs` — `AccountId`, and how `config.toml` holds a `DriveId` (the store's type).
 - `model.rs` — what `config.toml` holds (version 2), and the rules of labels, client IDs and
   held accounts.
@@ -163,7 +165,7 @@ One account: its sign-in, mode, state, quota, cached profile, stored secret.
   `[tests]`
 - `unowned_token.rs` — which refresh tokens no account owns any more: those this configuration
   records having made (`accounts/<id>/`, `config.toml.v1`) whose account is gone; what is done with
-  each, the token and the directory. `[tests]`
+  each, the token, the folder and the directory. `[tests]`
 - `testing.rs` — test support, also for `konedrivectl`'s tests and the VM suite: a wallet in
   memory, and one account with no accounts manager. Built only under the `testing` feature.
 
@@ -398,7 +400,8 @@ Who else asks, and the mount's end:
 - `stale_mount.rs` — the mount a daemon that died left on a folder: how one is told, and
   taken off. `[tests]`
 - `tidy_step.rs` — what follows the daemon's end (`konedrived --tidy`): each folder a plain
-  directory without its write bits. `[tests]`
+  directory without its write bits; and the folder of an account that is gone given back for
+  good. `[tests]`
 
 Test support:
 
@@ -521,7 +524,7 @@ access mode.
 - `wiring.rs` — `Wiring`: everything `SyncService` takes from the rest of the daemon, given
   once.
 - `registry.rs` — the folders of every account of one daemon, and what they share.
-- `persisted.rs` — the folder as `config.toml` records it.
+- `persisted.rs` — the folder as `config.toml` records it, and the account's own record of it.
 - `bring_up.rs` — bringing a folder up: a new registration, the folder taken up at the
   daemon's start, a folder brought back up.
 - `start_stop.rs` — a folder's sync started, and asked for a cycle (`Refresh()`, the network
@@ -558,8 +561,9 @@ The daemon as a whole: the accounts and their objects on the bus.
   `[tests]`
 - `manager/sign_in.rs` — `Accounts.SignIn`: the sign-in that belongs to no account, in the mode
   chosen, and the account made when it succeeds.
-- `manager/unowned_tokens.rs` — the start's clean-up of the wallet: the refresh tokens no account
-  owns deleted while the wallet is open, never unlocking it, then their accounts' directories.
+- `manager/unowned_tokens.rs` — the start's clean-up after the accounts that are gone: the
+  refresh tokens no account owns deleted while the wallet is open, never unlocking it, then their
+  accounts' folders given back and their directories removed.
 - `startup.rs` — `Daemon`: the configuration's lock, the migration, the start.
 - `stop.rs` — the stop on SIGTERM or SIGINT, with its bound; `Tasks`, the tasks whose end
   stops the daemon. `[tests]`
@@ -611,8 +615,8 @@ Integration tests: the daemon over a private bus, Microsoft as wiremock.
 - `mode.rs` — the account's mode.
 - `app_registration.rs` — `Account.SetAppRegistration`; accounts on different registrations side
   by side; the top-level `client_id` of before moved at start.
-- `unowned_tokens.rs` — the refresh tokens no account owns, and their directories, deleted at the
-  start.
+- `unowned_tokens.rs` — the refresh tokens no account owns, deleted at the start, then their
+  accounts' folders given back and their directories removed.
 
 ## `crates/konedrivectl`: the command line
 

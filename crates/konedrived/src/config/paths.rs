@@ -29,11 +29,17 @@ pub struct AccountPaths {
     pub account_cache: PathBuf,
     /// Its tree store, activity log and conflicts.
     pub(crate) tree_db: PathBuf,
+    /// Its folder, as `config.toml` records it: the start's clean-up gives the folder back
+    /// once the account is gone from `config.toml` ([`folder_record`](super::folder_record)).
+    pub(crate) folder_record: PathBuf,
 }
 
 /// The tree store's file. Not the name an older konedrive kept its store under: that one
 /// described a folder of placeholders, and is never read.
 pub(crate) const TREE_DB: &str = "fuse.sqlite";
+
+/// The file of an account's folder record.
+const FOLDER_RECORD: &str = "folder.toml";
 
 impl Paths {
     /// Standard XDG locations for the current user.
@@ -73,6 +79,7 @@ impl Paths {
         Some(AccountPaths {
             account_cache: dir.join("account.json"),
             tree_db: dir.join(TREE_DB),
+            folder_record: dir.join(FOLDER_RECORD),
             dir,
         })
     }

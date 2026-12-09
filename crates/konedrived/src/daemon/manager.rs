@@ -260,7 +260,7 @@ impl AccountManager {
             self.options.sign_in_timeout,
         )?;
         self.siblings.add(&account);
-        let persist = Persist { store: Arc::clone(&self.config), account: entry.id.clone() };
+        let persist = Persist { store: Arc::clone(&self.config), account: entry.id.clone(), record: paths.folder_record.clone() };
         let config = self.config.snapshot();
         // The folder asks its account for the sign-in, the one quota, the mode
         // worked out again when the folder finds that the account may not write, and tells it
