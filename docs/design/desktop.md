@@ -189,6 +189,14 @@ day, unless turned off, and only notifies.
 another build and the program file changed, the window runs the new program in the same process
 (`SelfRestart`).
 
+**Opening a folder.** Open Folder, in the window and in the tray, calls
+`org.freedesktop.FileManager1.ShowFolders` with an activation token: KWin's or Mutter's for the
+click, or the tray host's. The file manager takes the token itself, also to bring forward a window
+of its own that shows the folder already. The portal would start the file manager through GLib,
+which passes no token to a program without `StartupNotify=true`, as Dolphin is; it opens the folder
+only when no file manager serves `FileManager1`. A token raises a window that is open already only
+when it carries the click's serial: winit comes from a fork that sets it (#353).
+
 **Places.** Each folder gets an entry `OneDrive — <label>` in KDE's `user-places.xbel` and in GTK's
 bookmarks, on any desktop. The user's own entries are never changed.
 

@@ -64,3 +64,7 @@ zbus = { version = "5", default-features = false, features = ["tokio"] }
 
 [patch.crates-io]
 fuser = { path = "vendor/fuser" }
+# winit 0.30.13 with rust-windowing/winit#4783 (#4782 on its main branch): an activation token
+# carries the serial of the user's last press, without which KWin raises no window that is open
+# already (a file manager showing the folder, a browser). Back to a release once one has it.
+winit = { git = "https://github.com/kartas39/winit", rev = "ca5594b1662a9e9b5300c5772508bb8073f1bfd4" }

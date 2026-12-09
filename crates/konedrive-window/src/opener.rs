@@ -61,6 +61,26 @@ async fn answered(answer: Result<(), ashpd::Error>, uri: &str, token: Option<&st
     if status.success() { Ok(()) } else { Err(format!("xdg-open {uri}: {status}")) }
 }
 
+/// Opens the folder at `path` in the file manager (`org.freedesktop.FileManager1.ShowFolders`),
+/// which takes `token` itself, also to bring forward a window of its own that shows the folder
+/// already; with no file manager that can, as [`open_folder`].
+pub async fn show_folder(connection: &zbus::Connection, path: &str, token: Option<&str>) -> Result<(), String> {
+    let uri = file_uri(path).ok_or_else(|| format!("not a full path: {path}"))?;
+    let shown = connection
+        .call_method(
+            Some("org.freedesktop.FileManager1"),
+            "/org/freedesktop/FileManager1",
+            Some("org.freedesktop.FileManager1"),
+            "ShowFolders",
+            &(vec![uri], token.unwrap_or_default()),
+        )
+        .await;
+    if shown.is_ok() {
+        return Ok(());
+    }
+    open_folder(path, token).await
+}
+
 /// Shows `paths` in the file manager, selected; with no file manager that can, the folder of
 /// the first is opened. `token` lets the file manager take the focus.
 pub async fn show_items(connection: &zbus::Connection, paths: &[String], token: Option<&str>) -> Result<(), String> {
