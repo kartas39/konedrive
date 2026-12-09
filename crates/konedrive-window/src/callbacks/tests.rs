@@ -183,6 +183,10 @@ fn with_no_account_the_page_that_adds_one_signs_in() {
     let (window, recorder) = show(&app);
     click(&window, "Sign In…");
     assert_eq!(*recorder.actions.borrow(), [Action::AddAccount]);
+    // The sidebar's Add Account offers both ways also here, for a page that offers only Try Again.
+    click(&window, "Add Account");
+    click(&window, "Add Account with Own Application…");
+    assert_eq!(*recorder.actions.borrow(), [Action::AddAccount, Action::AddWithOwnApplication]);
 }
 
 /// The window as the program runs it: an action goes to `App`, whose view is shown again, and

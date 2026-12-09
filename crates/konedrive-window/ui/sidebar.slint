@@ -225,11 +225,10 @@ component MenuRow inherits Rectangle {
     }
 }
 
-// Add Account. With no account yet it shows the page that adds one; with accounts, a menu of the
-// two ways to add one more: with KOneDrive's app registration, or with the user's own.
+// Add Account: a menu of the two ways to add an account, with KOneDrive's app registration or
+// with the user's own.
 component AddAccountEntry inherits Rectangle {
     in property <bool> selected;
-    callback show-sign-in();
     callback add-requested();
     callback add-own-application-requested();
     // An account coming or going closes the menu.
@@ -245,12 +244,10 @@ component AddAccountEntry inherits Rectangle {
         selected: root.selected;
         accessible-role: button;
         accessible-item-selectable: false;
+        // Both ways, also with no account: the page of a sign-in that failed offers only to
+        // try the same way again.
         clicked => {
-            if Store.accounts.length == 0 {
-                root.show-sign-in();
-            } else {
-                menu.show();
-            }
+            menu.show();
         }
     }
     menu := PopupWindow {
@@ -373,9 +370,6 @@ export component Sidebar inherits Rectangle {
                 // Adding needs the service.
                 if Store.window.has-service: AddAccountEntry {
                     selected: root.page == "signIn";
-                    show-sign-in => {
-                        root.show-page("signIn");
-                    }
                     add-requested => {
                         root.add-requested();
                     }

@@ -182,7 +182,9 @@ The sidebar shows every account's state, its count of issues and how full its On
 the total or while `UploadQueue.QuotaFull`.
 
 **Adding an account** asks for the mode, then calls `Accounts.SignIn` and waits for its
-`SignInFinished`. The folder comes from the desktop's FileChooser portal. Without one, or with no
+`SignInFinished`. One that adds nothing says why, and Try Again calls `SignIn` again with the same
+registration and mode (`FailedSignIn`); a `SignIn` refused by a service of another build is said
+to need a restart of the service, not in the call's D-Bus words. The folder comes from the desktop's FileChooser portal. Without one, or with no
 answer in 5 s, the window takes a typed path. Before `Folder.Register`, `folder_choice::check` (a
 `FolderCheck`) refuses a folder that is missing, not empty, or in an account's folder.
 
