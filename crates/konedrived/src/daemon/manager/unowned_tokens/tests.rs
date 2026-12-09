@@ -1,3 +1,5 @@
+//! A gone account's folder path, resolved as far as it is there.
+
 use std::path::PathBuf;
 
 use super::resolved;

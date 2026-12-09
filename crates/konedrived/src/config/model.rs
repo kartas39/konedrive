@@ -28,7 +28,7 @@ pub struct Config {
     #[serde(default, rename = "client_id", skip_serializing_if = "Option::is_none")]
     pub old_client_id: Option<String>,
     /// The drives the development build may hand a read-write token out for
-    /// (`TokenExport.ReadWrite`; `docs/design/desktop.md` §2.11, `docs/design/writes.md` §8.1): the test accounts'. It decides
+    /// (`TokenExport.ReadWrite`; `docs/design/desktop.md` §2.5, `docs/design/writes.md` §8.1): the test accounts'. It decides
     /// nothing else — an account's mode is the user's choice, whatever its drive. Empty, the
     /// default, hands none out: the developer install sets it to the test account's drive by
     /// hand, and nothing in the daemon writes it.

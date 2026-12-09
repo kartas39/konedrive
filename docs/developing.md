@@ -1,218 +1,261 @@
 # Developing KOneDrive
 
-Building, installing a development copy and running the tests. The checklist before sending a
-change is in [CONTRIBUTING.md](../CONTRIBUTING.md); the map of the code is
-[code-map.md](code-map.md).
+How to build KOneDrive, install a development copy and run the tests. The checklist before you
+push is in [CONTRIBUTING.md](../CONTRIBUTING.md). How it works: [design/](design/README.md).
 
-## Build dependencies (Fedora)
-
-The daemon, `konedrivectl` and the window:
+## Build dependencies
 
 ```
-sudo dnf install rust cargo gcc-c++ fontconfig-devel freetype-devel dbus-daemon desktop-file-utils
+# Fedora
+sudo dnf install rust cargo gcc-c++ fontconfig-devel freetype-devel dbus-daemon desktop-file-utils \
+  cmake extra-cmake-modules qt6-qtbase-devel kf6-ki18n-devel kf6-kcoreaddons-devel kf6-kio-devel
+# Debian 13 and Ubuntu
+sudo apt install build-essential pkg-config curl git libfontconfig-dev libfreetype-dev dbus-daemon \
+  cmake extra-cmake-modules gettext qt6-base-dev libkf6kio-dev libkf6coreaddons-dev libkf6i18n-dev
+# openSUSE
+sudo zypper install gcc-c++ pkg-config curl git fontconfig-devel freetype2-devel dbus-1-daemon \
+  cmake kf6-extra-cmake-modules qt6-base-devel kf6-kio-devel kf6-kcoreaddons-devel kf6-ki18n-devel
 ```
 
-A stable Rust toolchain (edition 2021) is needed. The window's first build downloads Skia's
-prebuilt library from GitHub (the `skia-bindings` crate's build script).
+- **Rust:** CI uses Rust 1.98.1 (`RUST_VERSION` in each workflow under `.github/workflows/`; one
+  pull request moves all three). On Debian, Ubuntu and openSUSE, install Rust with
+  [rustup](https://rustup.rs), as the release workflow does. `rustup toolchain install 1.98.1`
+  gives you CI's version.
+- **The Dolphin plugins:** the second line of each command. They need CMake 3.24, Qt 6.8 and KDE
+  Frameworks 6.13 or later, so not Debian 12. Their tests also need Qt's SVG icon engine and the
+  Breeze icons, which a Plasma desktop has (on Debian, `qt6-svg-plugins` and `breeze-icon-theme`).
+- **The window:** its first build downloads Skia's prebuilt library from GitHub.
 
-The Dolphin plugins, what `dolphin/CMakeLists.txt` looks for; CMake 3.24+:
+## Build and install for your user
 
 ```
-sudo dnf install cmake extra-cmake-modules qt6-qtbase-devel kf6-ki18n-devel kf6-kcoreaddons-devel \
-  kf6-kio-devel
+cargo build --workspace
+scripts/dev-install.sh
 ```
 
-## What it needs to run
+`scripts/dev-install.sh` builds with the `dev-tools` feature ([below](#exporting-an-access-token))
+and installs for your user: `konedrived`, `konedrivectl` and the window `konedrive` in
+`~/.local/bin`, the systemd user unit, the D-Bus activation file and the launcher entry. The
+daemon starts when something asks for it, and needs `fusermount3` (the `fuse3` package) to mount
+a folder. `scripts/dev-uninstall.sh` removes it all and keeps your settings, tokens and folders.
+Never use it together with the packages:
+[switching](#switching-from-the-developer-install-to-the-packages).
 
-- **FUSE 3**: the daemon serves each sync folder as a FUSE mount, put on and taken off with
-  `fusermount3` (the `fuse3` package). Nothing runs as root.
-- **The window**: a Wayland or X11 desktop. It loads xkbcommon, Wayland's and X11's client
-  libraries when it starts, and draws with EGL where there is one. Its tray icons need a tray that
-  shows StatusNotifierItems (Plasma's; GNOME's with the AppIndicator extension).
-- **The Dolphin plugins**: Qt 6.8 or later and KDE Frameworks 6.13 or later, Debian 13's, the
-  oldest the packages serve. With KIO before 6.21 "Move to Trash" in a sync folder copies the file
-  into the home trash, which downloads it ([kio-behavior.md](kio-behavior.md), D; limitations log
-  K34).
+To try this tree's daemon without installing it: `tests/fuse-probe/try-on-host.sh start`. It
+stops the installed daemon and runs this tree's, with its own configuration and state in
+`~/.konedrive-fuse-trial`. Add an account with `target/release/konedrivectl`, and register a new,
+empty folder. `stop` starts the installed daemon again.
+
+## Watching the daemon's log
+
+```
+journalctl --user -u konedrived -f
+```
+
+For debug detail, run `systemctl --user edit konedrived`, add these lines, and run
+`systemctl --user restart konedrived`. Delete the lines the same way when you are done.
+
+```
+[Service]
+Environment=RUST_LOG=konedrived=debug,konedrive_graph=debug,konedrive_tree=debug
+```
+
+The window logs to its terminal: quit it from its tray icon, then start `~/.local/bin/konedrive`
+in a terminal. The trial daemon of `try-on-host.sh` logs to `~/.konedrive-fuse-trial/daemon.log`.
+
+## The Dolphin plugins
+
+Build and test the two plugins of `dolphin/`:
+
+```
+cmake -S dolphin -B build/dolphin -DBUILD_TESTING=ON
+cmake --build build/dolphin
+ctest --test-dir build/dolphin --output-on-failure
+```
+
+To install them for your user, with no root, install them into `~/.local` and tell Plasma to look
+there. Then log out and back in. The install prints where the plugins went; if it is not
+`lib64/plugins`, change the path to match.
+
+```
+cmake -S dolphin -B build/dolphin-user -DCMAKE_INSTALL_PREFIX="$HOME/.local" \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=OFF
+cmake --build build/dolphin-user && cmake --install build/dolphin-user
+mkdir -p ~/.config/plasma-workspace/env
+echo 'export QT_PLUGIN_PATH="$HOME/.local/lib64/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"' \
+  > ~/.config/plasma-workspace/env/konedrive-dolphin.sh
+```
+
+To remove them, delete the files listed in `build/dolphin-user/install_manifest.txt` and
+`konedrive-dolphin.sh`. To install them for the whole system instead, use
+`-DCMAKE_INSTALL_PREFIX=/usr` and `sudo cmake --install`; Qt finds them there by itself.
 
 ## Building the RPM packages
 
-Build the packages as yourself, never as root. `rpm-build` and the build
-dependencies are needed once (`builddep` installs whatever of the list above, and of the spec's,
-is missing):
+On Fedora, as yourself, never as root:
 
 ```
 sudo dnf install rpm-build
 sudo dnf builddep packaging/rpm/konedrive.spec
 scripts/build-rpm.sh
-```
-
-`scripts/build-rpm.sh` packages the committed tree (`HEAD`: uncommitted changes are left out),
-with its Rust crates vendored so that the build itself is offline. The version is the next
-release's, from `Cargo.toml`, with the number of commits in `HEAD`'s history — for example
-`0.1.1~dev.57` — so a later build upgrades an earlier one, and the release 0.1.1 upgrades them all
-(`docs/releasing.md`). Everything it makes is under `target/rpm/`, and it lists the RPMs at the end. Then, from the
-repository:
-
-```
 sudo dnf install ./target/rpm/RPMS/$(uname -m)/konedrive-*.rpm
 ```
 
-Installing, upgrading and removing them: [user-guide.md](user-guide.md), "Install".
+The script packages the committed tree; uncommitted changes are left out. The version is a local
+build's, such as `0.3.1~dev.57`, which the release upgrades
+([releasing.md](releasing.md#the-version)). `--dev-tools` adds the token export.
 
-The release's packages, the `.deb` files and the RPMs for every distribution, are built by the
-release workflow from one build of the programs on Debian 12 and one of the plugins on Debian 13,
-for each architecture, x86_64 and aarch64 (`scripts/build-deb.sh`, then `scripts/build-rpm.sh
---prebuilt`; [design/packaging.md](design/packaging.md) §2). Locally they are built the same way in
-podman containers of those releases, for the machine's own architecture.
+## Building the Debian packages
 
-## Install for your user
+On Debian or Ubuntu, with `dpkg-dev` installed, as yourself:
 
 ```
-scripts/dev-install.sh
+scripts/build-deb.sh konedrive
+scripts/build-deb.sh konedrive-kde
+sudo apt install ./target/deb/konedrive_*.deb ./target/deb/konedrive-kde_*.deb
 ```
 
-This installs `konedrived`, `konedrivectl` and `konedrive` into `~/.local/bin`, the systemd
-user unit, the D-Bus activation file and the launcher entry. The daemon starts on demand; it
-needs `fusermount3` (the `fuse3` package) to mount a folder. `scripts/dev-uninstall.sh`
-removes it all again.
+Debian 12 has no KDE Frameworks 6: build and install `konedrive` alone there
+(`scripts/build-deb.sh konedrive`, then `sudo apt install ./target/deb/konedrive_*.deb`).
+
+To build as the release does, run these in podman containers of `debian:12` and `debian:13`, then
+`scripts/build-rpm.sh --prebuilt target/deb/prebuilt` in one of `fedora:44`. As root in a clean
+container of a release, `scripts/check-packages.sh DIR` installs the packages in `DIR` and checks
+that they start (`--no-kde` on Debian 12). Why: [design/packaging.md](design/packaging.md) §2.
 
 ## Switching from the developer install to the packages
 
-The developer install (`scripts/dev-install.sh`) and the packages must not be installed
-together. The developer install's files take precedence over the package's: the daemon's unit in
-`~/.config`, its D-Bus activation file and programs in `~/.local`. Build the RPMs first, then,
-from the repository:
+The development install's files take precedence over the packages'
+([design/packaging.md](design/packaging.md) §5). Remove it first:
 
 ```
 scripts/dev-uninstall.sh
 sudo dnf install ./target/rpm/RPMS/$(uname -m)/konedrive-*.rpm
 ```
 
-(or, from a release, `sudo dnf install ./konedrive-*.rpm` where you downloaded them).
-
-`scripts/dev-uninstall.sh` runs as you. It stops the daemon, removes exactly the files
-`scripts/dev-install.sh` installed, and reloads your systemd and D-Bus. It never touches your
-settings (`~/.config/konedrive/config.toml`), the tree stores, the refresh tokens in the secret
-store or the sync folders, so the packaged daemon carries on from where this one stopped. It points
-"Start at login" at `/usr/bin/konedrive`, and it points out Dolphin plugins you installed for
-your user by hand: remove those, and `~/.config/plasma-workspace/env/konedrive-dolphin.sh`,
-as "The Dolphin plugins" below says, so that Dolphin loads the packaged ones. If the KOneDrive
-window was running, quit it from its tray icon and start it again from the launcher.
-
-## The Dolphin plugins
-
-`dolphin/` holds the two Dolphin plugins of the `konedrive-kde` package; what they do is in
-[user-guide.md](user-guide.md), "Dolphin".
-
-Build and test (the tests run on private D-Bus buses, and one of them takes 30
-seconds):
-
-```
-cmake -S dolphin -B build/dolphin -DBUILD_TESTING=ON && cmake --build build/dolphin && ctest --test-dir build/dolphin --output-on-failure
-```
-
-**Install for your user** (no root). This puts two files under
-`~/.local/lib64/plugins/kf6/` (the install output shows the exact paths):
-
-```
-cmake -S dolphin -B build/dolphin-user -DCMAKE_INSTALL_PREFIX="$HOME/.local" -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=OFF
-cmake --build build/dolphin-user && cmake --install build/dolphin-user
-```
-
-Qt does not look there by itself. Tell Plasma to, then log out and back in:
-
-```
-mkdir -p ~/.config/plasma-workspace/env
-echo 'export QT_PLUGIN_PATH="$HOME/.local/lib64/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"' > ~/.config/plasma-workspace/env/konedrive-dolphin.sh
-```
-
-To try it before logging out, start a separate Dolphin with the variable set:
-`QT_PLUGIN_PATH="$HOME/.local/lib64/plugins" dolphin --new-window`. To remove it,
-delete the files listed in `build/dolphin-user/install_manifest.txt` and the
-`konedrive-dolphin.sh` above.
-
-**Install for the whole system** — Qt finds the plugins there with no
-environment; restart Dolphin afterwards:
-
-```
-cmake -S dolphin -B build/dolphin-system -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=OFF
-cmake --build build/dolphin-system && sudo cmake --install build/dolphin-system
-```
-
-This installs into `/usr/lib64/qt6/plugins/kf6/overlayicon/` and
-`.../kf6/kfileitemaction/`; `sudo xargs rm < build/dolphin-system/install_manifest.txt`
-removes it.
-
-## What `konedrivectl` says of a refusal
-
-When the daemon refuses a command, `konedrivectl` says what that means for
-your file and what to do next — for example, that a file you changed here
-and has not been uploaded cannot be freed up without losing your edits —
-rather than repeating the daemon's D-Bus error. It tells the refusals apart
-by their D-Bus error names (`org.konedrive.Error.ModifiedLocally`,
-`.NotHydrated`, `.NotUp`, …), which is also what a script should match on.
+The packaged daemon carries on where this one stopped. Remove the Dolphin plugins you installed
+for your user, as [above](#the-dolphin-plugins). If the window was running, quit it from its tray
+icon and start it again from the launcher.
 
 ## Tests
 
-```
-cargo test --workspace
-```
+| Suite | What it tests | How to run it | CI |
+|---|---|---|---|
+| Every crate | Unit and integration tests; nothing mounted | `cargo test --workspace` | Yes |
+| Development build | The token export, `konedrivectl dev` | Below | Yes |
+| The window | Its state, pages and connections | `cargo test -p konedrive-window` | Yes |
+| The words | The catalogue, the generated C++ | `cargo test -p konedrive-text` | Yes |
+| Dolphin plugins | Emblems and the context menu | `ctest`, [above](#the-dolphin-plugins) | Yes |
+| Structure | The rules of CONTRIBUTING.md | `scripts/check-structure.sh` | Yes |
+| Doc comments | rustdoc's warnings and broken links | Below | Yes |
+| Dead code | What nothing in `konedrived` calls | `scripts/check-dead-code.sh` | Yes |
+| Secret store | Your real KWallet or GNOME Keyring | Below | No |
+| VM suite | A mounted folder | [Below](#the-vm-suite) | No |
+| Upload harness | OneDrive itself, on a test account | [Below](#the-guarded-upload-harness) | No |
+| Stress run | Many uploads, on a test account | [tests/stress](../tests/stress/README.md) | No |
 
-The window's tests (`cargo test -p konedrive-window`) need no display: its pages run on Slint's
-testing backend, and its connections on private buses.
-
-The Secret Service test touches your real secret store, KWallet or GNOME Keyring (under a
-test-only attribute), and is opt-in:
-
 ```
+cargo test -p konedrived -p konedrivectl --features konedrived/dev-tools,konedrivectl/dev-tools
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --document-private-items
 cargo test -p konedrived secret_service_round_trip -- --ignored
 ```
 
+While you work on one part, narrow the run: `cargo test -p konedrived --lib`, or one test binary
+with `cargo test -p konedrivectl --test sync_cli`.
+
+CI runs on every pull request: every test of the workspace with all features, unit and
+integration alike (`cargo test --workspace --all-features`, the window in a job of its own), the
+dead-code check, the Dolphin plugins' `ctest` and the structure checks. The tests that need a
+mounted folder are ignored there and run in the VM suite. A release runs no tests.
+
 ### The VM suite
 
-A sync folder is a FUSE mount, and nothing is mounted on the host: the tests that need a mounted
-folder run inside a `virtme-ng` VM, on an ext4 disk of its own, over the fake OneDrive.
+A sync folder is a FUSE mount, and nothing is mounted on the host. So the tests of a mounted
+folder run in a `virtme-ng` VM, over the fake OneDrive. The host needs `vng` (virtme-ng), QEMU and
+`/dev/kvm` (your user in the group `kvm`), and no `sudo`.
 
 ```
-tests/fuse-probe/run.sh                           # every default group
-tests/fuse-probe/run.sh file_reads                # one group, or several
-ONLY="<scenario>" tests/fuse-probe/run.sh file_writes     # one scenario of a group
-tests/fuse-probe/run.sh kio_trash                 # by name only
+tests/fuse-probe/run.sh                                # every default group
+tests/fuse-probe/run.sh file_reads                     # one group, or several
+ONLY="<scenario>" tests/fuse-probe/run.sh file_writes  # one scenario of a group
+tests/fuse-probe/run.sh kio_trash                      # by name only; needs Qt and KF 6 headers
 ```
 
-- **The groups**: `service` (the daemon's service command by command; it prints lines for a
-  person and checks nothing), `mounted_folder`, `file_writes`, `file_reads` and
-  `daemon_restarts` (scenarios with checks, a file each in `tests/fuse-probe/`), and `cli`
-  (`konedrivectl`'s tests of a mounted folder, `crates/konedrivectl/tests/sync_cli`).
-- **`kio_trash`** runs by name only: it builds `tests/kio/trash_probe.cpp`, which needs the Qt 6
-  and KDE Frameworks 6 development packages on the host, and the guest runs it with the host's
-  libraries.
-- **One scenario**: `ONLY` names the scenarios to run, of the groups asked for.
-- **Reading a failure**: `SERVICE_LOG=debug EVIDENCE_LOG_LINES=400` set the level of the daemon's
-  log and how much of it a failed scenario prints.
-- **The result**: the run fails when a scenario fails that `tests/fuse-probe/expected-to-fail.txt`
-  does not name, or when the guest does not reach its end.
-- **What the host needs**: `vng` (virtme-ng), QEMU and `/dev/kvm` (your user in the group `kvm`).
-  No `sudo`. `run.sh` builds the suite's programs in release mode into `tests/fuse-probe/target/`
-  and makes the guest's disk there, `disk.img`, 24 GiB; `VM_MEMORY` sets the guest's memory (8G
-  unless said).
+- **Groups:** `service`, `mounted_folder`, `file_writes`, `file_reads`, `daemon_restarts` and
+  `cli`. `service` prints the daemon's answers for a person and checks nothing. `cli` runs
+  `konedrivectl`'s tests of a mounted folder.
+- **A failure:** the run fails when a scenario fails that `tests/fuse-probe/expected-to-fail.txt`
+  does not name. `SERVICE_LOG=debug` sets the daemon's log level, and `EVIDENCE_LOG_LINES=400` how
+  much of it a failed scenario prints.
+- **Space:** the guest's disk, `tests/fuse-probe/target/disk.img`, takes 24 GiB. `VM_MEMORY` sets
+  the guest's memory, 8G by default.
 
-A trial of this tree's daemon on your own machine, beside an installed one and with a
-configuration and a state of its own: `tests/fuse-probe/try-on-host.sh start | restart | stop |
-status`. Register a new, empty folder with it, never the installed daemon's.
+## A new reason or refusal
 
-### The test account
+The daemon sends codes. What a code means to a person is written once, in
+`crates/konedrive-text` ([design/desktop.md](design/desktop.md) §2.6). For a new code:
 
-Uploads are checked against a real account only on a separate test account, by hand, with
-`konedrive-write-test` (`tests/write-account/`): it refuses to start unless the drive is the test
-account's, is listed in `write_test_drive_ids` in `config.toml`, and looks like a test account, and it writes only inside a
-folder of its own. How to run it: [`docs/design/writes.md`](design/writes.md) §12.1.
+1. **The code:** a variant with its key in `crates/konedrive-reason/src/lib.rs` (`Reason`,
+   `WaitsFor`), or a name in `crates/konedrive-dbus/src/refusal.rs` (`Refusal`).
+2. **Its words:** an entry in `src/reasons.rs`, `src/waits.rs`, `src/skipped.rs`, `src/files.rs`
+   or `src/menu.rs` of `konedrive-text`: one sentence, as the window or the plugin shows it. The
+   crate's tests fail until the code has an entry; an entry may say that the code has no sentence.
+3. **The generated C++**, when `src/files.rs` or `src/menu.rs` changed: write it again and commit
+   it. Never edit `dolphin/src/generated/` by hand. CI fails when it differs from the catalogue.
 
-For a heavier, end-to-end workout of the upload path — many files, edits, moves, a file moved or
-edited mid-upload, deletes — against a real read-write test account, see
-[`tests/stress/README.md`](../tests/stress/README.md). It refuses to start unless the account's drive
-is listed in `write_test_drive_ids` in `config.toml`: that an account is read-write does not make
-it a test account.
+```
+KONEDRIVE_UPDATE_GENERATED=1 cargo test -p konedrive-text
+```
 
-See [CONTRIBUTING.md](../CONTRIBUTING.md) for the full checklist before sending a change, and
-[SECURITY.md](../SECURITY.md) for how to report a vulnerability privately.
+## Exporting an access token
+
+A development build can write an account's access token to a file, for test runs. Only the
+`dev-tools` feature has this; `scripts/dev-install.sh` and `scripts/build-rpm.sh --dev-tools` turn
+it on. A released package has neither the daemon's `org.konedrive.TokenExport` interface nor
+`konedrivectl dev`, and its build fails if `konedrived` names that interface.
+
+```
+konedrivectl --account <account> dev export-access-token --out <file>
+konedrivectl --account <account> dev export-access-token --read-write --out <file>
+```
+
+- The token lasts about an hour, and is never the refresh token. Only you can read the file.
+  Delete it when the test is done.
+- Without `--read-write`, the token can only read, whatever the account's mode.
+- With `--read-write`, the token can change files. The daemon hands it out only when the account
+  is read-write, its drive is listed in `write_test_drive_ids`, and the token reaches that drive.
+  That is all the list decides: whether an account uploads is its user's choice.
+- `write_test_drive_ids` is empty by default, and nothing in KOneDrive writes it. Add the test
+  account's `drive_id` by hand, at the top of `~/.config/konedrive/config.toml`, before the first
+  `[[accounts]]`: `write_test_drive_ids = ["<drive id>"]`.
+
+## The guarded upload harness
+
+`konedrive-write-test` (`tests/write-account/`) checks, against OneDrive itself, what the uploads
+assume of it ([design/writes.md](design/writes.md)). It writes, so it runs only against a separate
+test account, never your own. It refuses to start unless every guard holds:
+
+1. `--graph-test-drive` is the drive both tokens reach, and `write_test_drive_ids` in the
+   `config.toml` given with `--daemon-config` lists it.
+2. The drive has less than 1 GiB in use and fewer than 1000 items, unless `--large-test-drive`.
+3. Every write stays in `/konedrive-write-test/<run id>/`, which goes to the recycle bin at the
+   end. A proxy on `127.0.0.1` refuses any other request before it leaves the machine.
+4. At most 64 MiB per file, 200 MiB of content and 500 requests per run.
+
+A run, within the hour a token lasts; `Test` is the test account:
+
+```
+konedrivectl --account Test account mode read-write
+konedrivectl --account Test dev export-access-token --read-write --out /tmp/kd-rw.token
+konedrivectl --account Test account mode read-only
+konedrivectl --account Test dev export-access-token --out /tmp/kd-ro.token
+cargo run -p konedrive-write-test -- --graph-test-drive <id> \
+    --graph-token /tmp/kd-rw.token --graph-read-only-token /tmp/kd-ro.token \
+    --daemon-config ~/.config/konedrive/config.toml
+rm /tmp/kd-rw.token /tmp/kd-ro.token
+```
+
+`--only placeholders` (what holds an upload session's empty file) and `--only notifications`
+(what a write sends on the notification socket) need the read-write token only. Each check prints
+`PASS`, `FAIL` or `LOOK` (check it by hand). The exit status is 0 when nothing failed, 1 when a
+check failed, and 2 when a guard refused: `REFUSED` before anything was written, `STOPPED` mid-run.

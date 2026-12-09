@@ -102,7 +102,7 @@ fn to_shown_mode(kind: EntryKind, write_bits: WriteBits, is_executable: bool) ->
 /// The attributes of the node `item` of `kind`, with this size, these blocks and this
 /// time. A read-only folder shows no write bit anywhere: a file manager reads that from
 /// the modes before anything is tried. `is_executable` is the row's executable bit, of a
-/// file alone. The link count is a constant: an item has one place (`docs/design/decisions.md` §2.1).
+/// file alone. The link count is a constant: an item has one place.
 fn make_attributes(item: LocalItemId, kind: ItemKind, access_mode: AccessMode, is_executable: bool, size: u64, blocks: u64, modified: SystemTime) -> FileAttr {
     let write_bits = match access_mode {
         AccessMode::ReadWrite => WriteBits::Present,

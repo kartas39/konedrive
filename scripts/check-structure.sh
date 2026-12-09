@@ -13,9 +13,10 @@
 #   8. a `// test: <name>` line of a module's doc names a test function
 #      (`#[test]`, `#[tokio::test]`) that is in the checkout.
 #
-# It reads the files git tracks, except the vendored crates (vendor/), prints one line for each thing against a rule
-# and exits with 1 if there is any. A file over the advised size is printed too,
-# and does not change the exit status. Run from anywhere in the checkout:
+# It reads the .rs, .cpp, .h, .sh, .py and .md files git tracks, except the vendored crates
+# (vendor/), prints one line for each thing against a rule and exits with 1 if there is any. A
+# file over the advised size is printed too, and does not change the exit status. Run from
+# anywhere in the checkout:
 #
 #   scripts/check-structure.sh
 #
@@ -28,7 +29,25 @@
 # A file under a `generated` directory is written by a generator
 # (crates/konedrive-text): the size advice leaves it out.
 #
-# What it does not see is in CONTRIBUTING.md, "The structure of the code".
+# It reads lines, not Rust. What it does not see:
+#
+#   - rule 3: only a path written as `crate::<directory>` counts, and `super::<directory>` in a
+#     directory's own mod.rs. A higher layer's item reached through a re-export, a `use … as`
+#     name or a path a macro builds passes;
+#   - test code behind another condition (`#[cfg(any(test, feature = "…"))]`) is taken for
+#     source, and a single `#[cfg(test)]` function or constant in a source file is held to the
+#     layer order;
+#   - rule 2: a test attribute a macro writes;
+#   - rule 7: a lock result kept in a variable and looked at later, `match` or
+#     `if let Ok(…) = ….lock()`, `try_lock`, a `Condvar`'s wait, a result handed to a function or
+#     returned with `?`, a lock taken through another name, and a chain whose next call is two or
+#     more code lines away. Any other `.read()` or `.write()` that takes nothing and whose result
+#     is unwrapped is taken for a lock (none in the code today). konedrivectl, konedrive-dbus and
+#     konedrive-fs take no lock of std::sync today: the first one there needs a function of its
+#     own and its file in locks_checked below;
+#   - rule 8: only that each name is a test function, not that the test checks the module that
+#     names it, nor that the list is whole;
+#   - rules 4 and 5 of CONTRIBUTING.md.
 set -eu
 
 cd "$(dirname "$0")/.."

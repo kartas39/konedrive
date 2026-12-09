@@ -4,12 +4,12 @@
 //! writing and whether anything was written through a handle. Changed by the kernel's
 //! open, create, release, opendir and releasedir alone, through the functions here.
 //!
-//! **Answers for:** what is open for writing: the backing file of an item's writer, for
-//! the size and the times of a file open for writing (a rule of correctness:
-//! `docs/design/decisions.md` §2.2), and yes or no for one item (free-up, the
-//! steps). The plan's `items_open_for_writing` is NOT read here: it is read from the rows
-//! of the plan's own moment (`content_before_write`, which the row-first order keeps set
-//! from before the first writer is added until after the last one left).
+//! **Answers for:** what is open for writing: the backing file of an item's writer, for the
+//! size and the times of a file open for writing (a rule of correctness), and yes or no for
+//! one item (free-up, the steps). The plan's `items_open_for_writing` is NOT read here: it
+//! is read from the rows of the plan's own moment (`content_before_write`, which the
+//! row-first order keeps set from before the first writer is added until after the last one
+//! left).
 //!
 //! **The last close** is three steps, so that getattr never finds a file with neither a
 //! writer nor its new size in the row: [`find_closing_writer`](ItemHandles::find_closing_writer)

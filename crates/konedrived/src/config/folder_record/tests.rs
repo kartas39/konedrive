@@ -1,3 +1,5 @@
+//! The account's own record of its folder: written, read and removed.
+
 use std::path::PathBuf;
 
 use super::{read, write};

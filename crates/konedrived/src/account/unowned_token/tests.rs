@@ -1,3 +1,5 @@
+//! Which tokens no account owns, and what the clean-up does with each and with the folder.
+
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
