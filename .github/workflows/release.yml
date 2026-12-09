@@ -297,8 +297,11 @@ jobs:
         run: |
           first=0.3.0
           mkdir earlier
-          releases=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 \
-              --json tagName --jq '.[].tagName' | sed -n 's/^v\([0-9.]*\)$/\1/p' |
+          # Asked on its own, so that a failed request stops the job: in a
+          # pipeline it would leave the site without the releases before it.
+          tags=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 \
+              --json tagName --jq '.[].tagName')
+          releases=$(echo "$tags" | sed -n 's/^v\([0-9.]*\)$/\1/p' |
             while read -r release; do
               [ "$release" != "$VERSION" ] || continue
               [ "$(printf '%s\n%s\n' "$first" "$release" | sort -V | head -n 1)" = "$first" ] || continue
