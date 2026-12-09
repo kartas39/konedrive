@@ -253,7 +253,9 @@ checked download.
 The rule is asked at the open of a file that is not on disk and at every read of it
 (`item_download_states::is_whole_download_due`). An open reads nothing, so it downloads only a file
 read whole by then: an empty one, whose reads never ask the mount for a byte. `download_after` 0
-downloads at the first read, not at the open.
+downloads at the first read, not at the open. The download of an empty file asks OneDrive nothing:
+its 0 bytes are whole as they are, so it lands offline and signed out too, through the same landing
+and announcements as any other.
 
 ### 5.3 The whole download
 

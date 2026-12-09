@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::os::unix::fs::MetadataExt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
@@ -1156,6 +1156,58 @@ fn the_end_of_a_download_is_announced_once_its_states_say_it_runs_no_more() {
         end_download(states, &run, &end, Some(announcement), |_| read_at_announcement = Some((states.is_downloading(item), heard.try_recv().is_ok())));
         assert_eq!(read_at_announcement, Some((false, false)), "{end:?}: no more downloading, and the waiter not told yet");
         assert_eq!(heard.try_recv(), Ok(decide_waiters_answer(&end)), "{end:?}: the waiter hears last");
+    }
+}
+
+/// What a source refuses every fetch with; `None` for one that answers.
+type Refusal = Option<fn() -> SourceError>;
+
+/// A source that counts what it is asked: it answers through the fixture's, or refuses as
+/// an account offline or signed out is refused.
+struct CountedSource {
+    inner: Arc<dyn ContentSource>,
+    refusal: Refusal,
+    fetches: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl ContentSource for CountedSource {
+    async fn fetch(&self, item_id: &str, from: u64, end: Option<u64>) -> Result<Fetched, SourceError> {
+        self.fetches.fetch_add(1, Ordering::SeqCst);
+        match self.refusal {
+            Some(refusal) => Err(refusal()),
+            None => self.inner.fetch(item_id, from, end).await,
+        }
+    }
+}
+
+/// The whole download of an empty file asks OneDrive nothing: its content is 0 bytes,
+/// whole as it is. It lands as any download does, offline and signed out too: told as
+/// downloaded and never as failed, announced at its start and at its end, with no slot of
+/// the pool and no entry of `Transfers`.
+#[test]
+fn an_empty_file_lands_with_nothing_asked_of_onedrive_offline_and_signed_out_too() {
+    let cases: [(&str, Refusal); 3] = [
+        ("OneDrive answers", None),
+        ("offline", Some(|| SourceError::Transient("connection refused".into()))),
+        ("signed out", Some(|| SourceError::SignedOut("401".into()))),
+    ];
+    for (case, refusal) in cases {
+        let fixture = ItemFixture::new();
+        let empty = fixture.show_onedrive_file("empty.txt", b"");
+        let source = Arc::new(CountedSource { inner: fixture.content_source(), refusal, fetches: AtomicUsize::new(0) });
+        let report = make_report(&fixture);
+        let (downloader, _) = make_downloader_reporting_to(&fixture, Arc::clone(&source) as Arc<dyn ContentSource>, report.clone());
+        let count_events = |kind: EventKind| report.activity.recent(100).expect("the activity kept in memory").iter().filter(|event| event.kind == kind).count();
+        let count_announcements = || fixture.inotify_bridge.list_queued().iter().flatten().filter(|announcement| matches!(announcement, ItemAnnouncement::ContentChanged { item, .. } if *item == empty.local_item_id)).count();
+
+        assert_eq!(hear(ask(&downloader, &empty, DownloadAsker::Read)), Ok(()), "{case}");
+        assert_eq!(source.fetches.load(Ordering::SeqCst), 0, "{case}: nothing is asked of OneDrive");
+        assert_eq!(presence_of(&fixture, &empty), ContentPresence::OnDisk, "{case}");
+        assert_eq!(fixture.read_disk_file("empty.txt").as_deref(), Some(&b""[..]), "{case}");
+        assert_eq!((count_events(EventKind::Downloaded), count_events(EventKind::Failed), count_announcements()), (1, 0, 2), "{case}");
+        assert_eq!((fixture.pool.held(Class::Open), report.transfers.list()), (0, vec![]), "{case}");
+        fixture.assert_rows_and_disk_agree();
     }
 }
 

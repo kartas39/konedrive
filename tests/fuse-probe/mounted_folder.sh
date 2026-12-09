@@ -45,8 +45,9 @@ file_that_is_not_on_disk_is_read_in_ranges_and_then_downloaded_whole() {
     check "the folder itself holds the copy, the daemon stopped" "$($U cmp -s "$F/big.bin" "$SRC/seed-X" && echo equal)" equal
 }
 
-# No read of an empty file asks the mount for a byte, so its open downloads it; a file
-# manager that watches the folder reads it as on this computer then (#358).
+# No read of an empty file asks the mount for a byte, so its open downloads it, asking OneDrive
+# nothing: its 0 bytes are whole as they are. A file manager that watches the folder reads it as
+# on this computer then (#358).
 empty_file_that_is_not_on_disk_is_downloaded_by_its_open() {
     begin_folder
     seed_file A R empty.txt ''
@@ -63,7 +64,7 @@ empty_file_that_is_not_on_disk_is_downloaded_by_its_open() {
     wait $watch 2> /dev/null
     check "a watch of the folder read it as on this computer at its last event" \
         "$(grep ' empty\.txt ' "$LOGS/watch.out" | tail -1 | sed 's/^inotify: [A-Z|]* empty\.txt //')" "state=hydrated sync=none pin=none"
-    check "it was downloaded once" "$(onedrive count GET dl/A)" 1
+    check "nothing of it was asked of OneDrive" "$(onedrive count GET dl/A)" 0
 }
 
 changes_made_in_onedrive_arrive_in_the_folder() {

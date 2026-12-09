@@ -175,6 +175,7 @@ use crate::sync_parts::running_steps::{RunningSteps, WithdrawalCause};
 use crate::status::activity::{self, Kind as EventKind};
 use crate::status::report::Report;
 use crate::status::throttle_wait::{decide_content_request, ContentAsker, ContentRequest};
+use crate::status::transfers::TransferEntry;
 
 mod download_source;
 
@@ -211,6 +212,14 @@ pub(crate) enum DownloadRefusal {
 
 /// How one download ended: what its landing answered, or what the source refused.
 pub(super) type DownloadEnd = Result<ItemLandingOutcome, DownloadRefusal>;
+
+/// The slot of the pool a download fetched in, and its entry of `Transfers`: held from the
+/// slot to the landing, however the download ends. The entry goes first, as the slot is
+/// let go: a transfer is never shown without its slot.
+struct FetchedIn {
+    _shown: TransferEntry,
+    slot: Slot,
+}
 
 /// The pool's class a download of `asker` runs in: `Open` for a read, an open for writing
 /// and `Files.Hydrate`, `Download` for the plan's pin. Pure.
@@ -558,60 +567,25 @@ impl ItemDownloader {
         }
     }
 
-    /// Fetches the content of `file` into a file that has no name — the unfinished file
-    /// of an earlier try, gone on from its checkpoint, or a new one —, in the pool's slot
-    /// ([`acquire_slot`](Self::acquire_slot)), through a source that lets through no
-    /// answer of another content (`download_source`) and, over it, the one that says how
-    /// far the bytes are to the download's entry of `Transfers`, which is held here with
-    /// the slot, from the slot to the landing; checks it is the content asked
-    /// for; gives it the content's time and the marks of a whole copy; syncs it, with no
-    /// lock held; and lands it as one job of the write-operation thread.
+    /// Fetches the content of `file` ([`fetch`](Self::fetch)), checks it is the content
+    /// asked for, gives it the content's time and the marks of a whole copy, syncs it,
+    /// with no lock held, and lands it as one job of the write-operation thread.
+    ///
+    /// An empty content is whole as it is: nothing is asked of OneDrive for it, so its
+    /// download lands offline and signed out too, and it holds no slot of the pool and
+    /// shows as no transfer. It lands as any other does, against the row's content.
     async fn fetch_and_land(self: &Arc<Self>, file: &ItemToDownload, asker: &DownloadAsker, run: &Arc<DownloadRun>, unfinished_file: Option<Arc<File>>, shown_path: &str) -> DownloadEnd {
         let fail = |error: std::io::Error| ItemLandingOutcome::Failed { errno: error.raw_os_error().unwrap_or(libc::EIO) };
-        let size = file.content.size();
-        // Given up the moment OneDrive asks the account to wait while a program waits for
-        // this download: the pool hands out no slot until the wait is over.
-        let mut slot = tokio::select! {
-            biased;
-            left = wait_for_throttle_refusal(&self.download_states, run, &self.report.throttle_wait) => return Err(DownloadRefusal::Throttled { retry_after: Some(left) }),
-            slot = self.acquire_slot(asker, run, Size::of(size)) => slot,
-        };
-        let class = slot.class();
-        // Shown as a transfer for as long as the slot is held: this is dropped where the
-        // slot is, whatever ends the download. The size is the row's until the source
-        // says one.
-        let shown = self.report.transfers.start_as(shown_path.to_owned(), size, class == Class::Open);
-        // The file a download is built in has no name: it is in the backing directory's
-        // filesystem and in no directory, so nothing lists a file that is not whole, and
-        // one the daemon leaves behind goes by itself.
-        let staged = match unfinished_file {
-            Some(staged) => staged,
-            None => match self.backing_directory.make_unnamed_file() {
-                Ok(staged) => Arc::new(staged),
+        let (staged, mut held) = match file.content.size() {
+            0 => match unfinished_file.map_or_else(|| self.backing_directory.make_unnamed_file().map(Arc::new), Ok) {
+                Ok(staged) => (staged, None),
                 Err(error) => return Ok(fail(error)),
             },
+            _ => match self.fetch(file, asker, run, unfinished_file, shown_path).await {
+                Ok((staged, held)) => (staged, Some(held)),
+                Err(end) => return end,
+            },
         };
-        // What of the download is on disk in order, for the reads that come meanwhile:
-        // raised by the source alone, and only for answers of the asked content. The
-        // source also tells the states of the first such answer.
-        let written_up_to = self.download_states.begin_writing(run, Arc::clone(&staged));
-        let source = DownloadSource::new(self.source.as_ref(), file.content.clone(), written_up_to, &self.download_states, run, self.report.throttle_wait.clone());
-        let tracked = Tracked::new(&source, shown.handle());
-        // A large file that nothing waits to open (a pinned one) goes in parallel parts,
-        // the slot held here being its first stream's.
-        let split = (class != Class::Open && Size::of(size) == Size::Large).then(|| Split::new(Arc::clone(&self.pool), Arc::clone(&self.split_download_share)));
-        let downloaded = download_staged(&staged, file.onedrive_item.item_id.as_str(), size, &tracked, split.as_ref()).await;
-        let refusal = source.find_refusal();
-        let downloaded = match downloaded {
-            Ok(downloaded) => downloaded,
-            Err(errno) => return decide_download_failure(errno, refusal),
-        };
-        // Every answer was held against the asked content already; asked once more of
-        // what the download says it checked the whole file as.
-        if !decide_is_asked_content(&file.content, Some(downloaded.size), downloaded.version.as_ref()) {
-            tracing::info!("{shown_path}: OneDrive has another content than the one that was asked for; nothing lands");
-            return Err(DownloadRefusal::AnotherContent);
-        }
         // Whole from here on: it may be given a name, and is never gone on from.
         self.download_states.end_writing(run);
         // The time, the marks and the data synced here, by the downloader, with no lock
@@ -629,10 +603,66 @@ impl ItemDownloader {
             Err(_) => return Ok(ItemLandingOutcome::Failed { errno: libc::EIO }),
         }
         let outcome = self.land(&staged, run).await;
-        if matches!(outcome, ItemLandingOutcome::Landed { .. }) {
+        if let (ItemLandingOutcome::Landed { .. }, Some(FetchedIn { slot, .. })) = (&outcome, &mut held) {
             slot.succeeded();
         }
         Ok(outcome)
+    }
+
+    /// Fetches the content of `file` into a file that has no name — the unfinished file
+    /// of an earlier try, gone on from its checkpoint, or a new one —, in the pool's slot
+    /// ([`acquire_slot`](Self::acquire_slot)), through a source that lets through no
+    /// answer of another content (`download_source`) and, over it, the one that says how
+    /// far the bytes are to the download's entry of `Transfers`; checks that the whole is
+    /// the content asked for. Answers the file, and the slot with the entry, which the
+    /// caller holds to the landing; how the download ended where it ends here.
+    async fn fetch(self: &Arc<Self>, file: &ItemToDownload, asker: &DownloadAsker, run: &Arc<DownloadRun>, unfinished_file: Option<Arc<File>>, shown_path: &str) -> Result<(Arc<File>, FetchedIn), DownloadEnd> {
+        let fail = |error: std::io::Error| Ok(ItemLandingOutcome::Failed { errno: error.raw_os_error().unwrap_or(libc::EIO) });
+        let size = file.content.size();
+        // Given up the moment OneDrive asks the account to wait while a program waits for
+        // this download: the pool hands out no slot until the wait is over.
+        let slot = tokio::select! {
+            biased;
+            left = wait_for_throttle_refusal(&self.download_states, run, &self.report.throttle_wait) => return Err(Err(DownloadRefusal::Throttled { retry_after: Some(left) })),
+            slot = self.acquire_slot(asker, run, Size::of(size)) => slot,
+        };
+        let class = slot.class();
+        // Shown as a transfer for as long as the slot is held: this is dropped where the
+        // slot is, whatever ends the download. The size is the row's until the source
+        // says one.
+        let shown = self.report.transfers.start_as(shown_path.to_owned(), size, class == Class::Open);
+        // The file a download is built in has no name: it is in the backing directory's
+        // filesystem and in no directory, so nothing lists a file that is not whole, and
+        // one the daemon leaves behind goes by itself.
+        let staged = match unfinished_file {
+            Some(staged) => staged,
+            None => match self.backing_directory.make_unnamed_file() {
+                Ok(staged) => Arc::new(staged),
+                Err(error) => return Err(fail(error)),
+            },
+        };
+        // What of the download is on disk in order, for the reads that come meanwhile:
+        // raised by the source alone, and only for answers of the asked content. The
+        // source also tells the states of the first such answer.
+        let written_up_to = self.download_states.begin_writing(run, Arc::clone(&staged));
+        let source = DownloadSource::new(self.source.as_ref(), file.content.clone(), written_up_to, &self.download_states, run, self.report.throttle_wait.clone());
+        let tracked = Tracked::new(&source, shown.handle());
+        // A large file that nothing waits to open (a pinned one) goes in parallel parts,
+        // the slot held here being its first stream's.
+        let split = (class != Class::Open && Size::of(size) == Size::Large).then(|| Split::new(Arc::clone(&self.pool), Arc::clone(&self.split_download_share)));
+        let downloaded = download_staged(&staged, file.onedrive_item.item_id.as_str(), size, &tracked, split.as_ref()).await;
+        let refusal = source.find_refusal();
+        let downloaded = match downloaded {
+            Ok(downloaded) => downloaded,
+            Err(errno) => return Err(decide_download_failure(errno, refusal)),
+        };
+        // Every answer was held against the asked content already; asked once more of
+        // what the download says it checked the whole file as.
+        if !decide_is_asked_content(&file.content, Some(downloaded.size), downloaded.version.as_ref()) {
+            tracing::info!("{shown_path}: OneDrive has another content than the one that was asked for; nothing lands");
+            return Err(Err(DownloadRefusal::AnotherContent));
+        }
+        Ok((staged, FetchedIn { _shown: shown, slot }))
     }
 
     /// The landing of `staged`, the whole file of the download `run`, as one job of the
