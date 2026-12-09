@@ -215,11 +215,14 @@ jobs:
             scripts/build-rpm.sh --prebuilt target/deb/prebuilt
           fi
 
+      # The architecture's directory by name: a wildcard in the path would keep
+      # the directory in the artifact, and the RPMs would not lie beside the
+      # .deb files.
       - name: Keep the RPMs
         uses: actions/upload-artifact@v7
         with:
           name: packages-rpm
-          path: target/rpm/RPMS/*/*.rpm
+          path: target/rpm/RPMS/x86_64/*.rpm
           if-no-files-found: error
 
   # The packages a person would download, installed where nothing was built, on
