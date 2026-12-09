@@ -72,6 +72,9 @@ pub(crate) struct ItemInotifyBridge {
     is_stopping: std::sync::atomic::AtomicBool,
     /// The bridge's thread, kept by its start for the stop to wait for.
     thread: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// Told each change as it is queued ([`watch_queue`](Self::watch_queue)).
+    #[cfg(test)]
+    queue_watcher: std::sync::OnceLock<Box<dyn Fn(&[ItemAnnouncement]) + Send + Sync>>,
 }
 
 impl ItemInotifyBridge {
@@ -80,7 +83,7 @@ impl ItemInotifyBridge {
     /// daemon's leaves, since every runner of steps and the downloader announce through
     /// it; the thread (`start`, and the performing by path) with the reading requests.
     pub(super) fn new(folder: PathBuf) -> Self {
-        ItemInotifyBridge { folder, read_connections: std::sync::OnceLock::new(), page_cache: std::sync::OnceLock::new(), queued: std::sync::Mutex::default(), in_progress: std::sync::Mutex::new(None), is_queued: std::sync::Condvar::new(), thread_id: std::sync::OnceLock::new(), is_stopping: std::sync::atomic::AtomicBool::new(false), thread: std::sync::Mutex::new(None) }
+        ItemInotifyBridge { folder, read_connections: std::sync::OnceLock::new(), page_cache: std::sync::OnceLock::new(), queued: std::sync::Mutex::default(), in_progress: std::sync::Mutex::new(None), is_queued: std::sync::Condvar::new(), thread_id: std::sync::OnceLock::new(), is_stopping: std::sync::atomic::AtomicBool::new(false), thread: std::sync::Mutex::new(None), #[cfg(test)] queue_watcher: std::sync::OnceLock::new() }
     }
 
     /// Starts the bridge's thread, which reads the paths of what it announces through a
@@ -192,10 +195,16 @@ impl ItemInotifyBridge {
 
     /// Queues the announcements of one change of the folder, to be performed together and
     /// in order. Called after the change's row was committed, never before: the bridge's
-    /// requests are answered from the rows.
+    /// requests are answered from the rows. And after whatever else the attributes are
+    /// answered from says the change — a download that ended runs no more in its states:
+    /// a file manager reads the attributes again on the event, once.
     pub(crate) fn announce(&self, announcements: Vec<ItemAnnouncement>) {
         if announcements.is_empty() {
             return;
+        }
+        #[cfg(test)]
+        if let Some(watcher) = self.queue_watcher.get() {
+            watcher(&announcements);
         }
         let mut queued = crate::panic::lock(&self.queued);
         // Asked under the queue's lock, which the stop empties the queue under: nothing
@@ -213,6 +222,14 @@ impl ItemInotifyBridge {
     #[cfg(test)]
     pub(crate) fn list_queued(&self) -> Vec<Vec<ItemAnnouncement>> {
         crate::panic::lock(&self.queued).iter().cloned().collect()
+    }
+
+    /// `watcher` is told each change as it is queued, from now on: for the tests that
+    /// read what holds at the moment of an announcement — what a file manager reads on
+    /// it. One watcher a bridge.
+    #[cfg(test)]
+    pub(crate) fn watch_queue(&self, watcher: impl Fn(&[ItemAnnouncement]) + Send + Sync + 'static) {
+        assert!(self.queue_watcher.set(Box::new(watcher)).is_ok(), "one watcher a bridge");
     }
 
     /// Whether the kernel's thread id `thread_id` is the bridge's own: its requests are

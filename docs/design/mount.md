@@ -269,7 +269,7 @@ for the same content joins the running download.
    matches. A file without one lands with a warning ([F34](../limitations/F34.md)).
 4. **Checkpoint** now and then: sync and write `user.konedrive.progress`.
 5. **Sync** the data, time and marks, with no lock held.
-6. **Land** (§5.4), announce (§9), answer the waiters.
+6. **Land** (§5.4), end the download in its states, announce (§9), answer the waiters.
 
 A pinned file of 100 MiB or more, which nothing waits to open, downloads in parallel parts
 (`content_source/source/parts.rs`). Extra streams take only large slots nothing else waits for.
@@ -463,6 +463,10 @@ kernel's cached pages are dropped first (`FUSE_NOTIFY_INVAL_INODE`).
 changes the sync mark, and on a directory when its counts below turn to or from zero, a download
 below it starts or ends, or an item below it becomes blocked. A program's own requests are never
 announced.
+
+A change is announced only once everything its attributes are answered from says it: the row is
+committed, and a download that ended runs no more in its states. A file manager reads the
+attributes again on the event, once; it must read the change's end, never `hydrating`.
 
 Why: file managers watch with inotify, and a row written by `konedrived` raises nothing. Cost: each
 announcement is extra requests through the mount.

@@ -593,22 +593,25 @@ impl ItemDownloadStates {
         }
     }
 
-    /// The download `run` ended: its waiters are answered `outcome` (the errno of a
-    /// failure); a failure keeps the unfinished file, unless it is whole
-    /// ([`end_writing`](Self::end_writing)) — or, where the download accepted no answer
-    /// of OneDrive, what was remembered of the key before it
-    /// ([`is_another_content`](Self::is_another_content)), with this failure's errno as
-    /// the failure that stands for the key
+    /// The download `run` ended: from here on it runs no more
+    /// ([`is_downloading`](Self::is_downloading) says so), and its waiters are to hear
+    /// `outcome` (the errno of a failure) — answered by the caller once it told the end
+    /// to whoever watches the folder ([`WaitersToAnswer::answer`]). A failure keeps the
+    /// unfinished file, unless it is whole ([`end_writing`](Self::end_writing)) — or,
+    /// where the download accepted no answer of OneDrive, what was remembered of the key
+    /// before it ([`is_another_content`](Self::is_another_content)), with this failure's
+    /// errno as the failure that stands for the key
     /// ([`find_another_content`](Self::find_another_content)). Nothing for a download
-    /// that runs no more — it was aborted, or this is said twice.
-    pub(super) fn finish(&self, run: &DownloadRun, outcome: Result<(), i32>) {
+    /// that runs no more — it was aborted, or this is said twice: no waiter to answer.
+    pub(super) fn finish(&self, run: &DownloadRun, outcome: Result<(), i32>) -> WaitersToAnswer {
         let key = &run.key;
+        let nobody = WaitersToAnswer { waiters: Vec::new(), outcome };
         let waiters = {
             let mut states = crate::panic::lock(&self.states);
             if !is_running(&states.by_key, run) {
-                return;
+                return nobody;
             }
-            let Some(taken) = take_running(&mut states.by_key, key) else { return };
+            let Some(taken) = take_running(&mut states.by_key, key) else { return nobody };
             if let Err(errno) = outcome {
                 keep_left_by_download(&mut states.by_key, key, &taken, Some(errno));
             }
@@ -618,31 +621,26 @@ impl ItemDownloadStates {
             // Downloaded: what was read of it as ranges counts no more.
             crate::panic::lock(&self.bytes_read_as_ranges).remove(&key.item);
         }
-        for waiter in waiters {
-            let _ = waiter.send(outcome);
-        }
+        WaitersToAnswer { waiters, outcome }
     }
 
     /// The download `run` ended because OneDrive stated another content of the item than
-    /// the key's in an answer to it: its waiters are answered `ESTALE`, nothing of its
-    /// file is kept, and the key is remembered as such
+    /// the key's in an answer to it: from here on it runs no more, its waiters are to
+    /// hear `ESTALE` ([`WaitersToAnswer::answer`], as for [`finish`](Self::finish)),
+    /// nothing of its file is kept, and the key is remembered as such
     /// ([`is_another_content`](Self::is_another_content)), among the latest
     /// [`ANOTHER_CONTENTS_REMEMBERED`]. Nothing for a download that runs no more. A
     /// download OneDrive answered with no such file, or with nothing to tell the content
     /// by, did not end so: it failed ([`finish`](Self::finish)).
-    pub(super) fn finish_as_another_content(&self, run: &DownloadRun) {
-        let waiters = {
-            let mut states = crate::panic::lock(&self.states);
-            if !is_running(&states.by_key, run) {
-                return;
-            }
-            let Some(taken) = take_running(&mut states.by_key, &run.key) else { return };
-            remember_another_content(&mut states.by_key, &run.key, AnotherContentFact { number: run.number, failed_asking: None });
-            taken.waiters
-        };
-        for waiter in waiters {
-            let _ = waiter.send(Err(libc::ESTALE));
+    pub(super) fn finish_as_another_content(&self, run: &DownloadRun) -> WaitersToAnswer {
+        let nobody = WaitersToAnswer { waiters: Vec::new(), outcome: Err(libc::ESTALE) };
+        let mut states = crate::panic::lock(&self.states);
+        if !is_running(&states.by_key, run) {
+            return nobody;
         }
+        let Some(taken) = take_running(&mut states.by_key, &run.key) else { return nobody };
+        remember_another_content(&mut states.by_key, &run.key, AnotherContentFact { number: run.number, failed_asking: None });
+        WaitersToAnswer { waiters: taken.waiters, ..nobody }
     }
 
     /// Whether OneDrive stated another content than the key's in the last answer it
@@ -805,6 +803,26 @@ impl ItemDownloadStates {
 /// A caller in the daemon that waits for a download to end: told that it ended well, or the
 /// errno it failed with.
 pub(super) type Waiter = oneshot::Sender<Result<(), i32>>;
+
+/// The waiters of a download that ended, with what they hear: answered by
+/// [`answer`](Self::answer), which the downloader calls once it told the end to whoever
+/// watches the folder — a waiter hears the end after everything else was told of it.
+/// Made by [`ItemDownloadStates::finish`] and
+/// [`ItemDownloadStates::finish_as_another_content`].
+#[must_use = "the waiters hear nothing until `answer` is called"]
+pub(super) struct WaitersToAnswer {
+    waiters: Vec<Waiter>,
+    outcome: Result<(), i32>,
+}
+
+impl WaitersToAnswer {
+    /// Each waiter hears the download's end.
+    pub(super) fn answer(self) {
+        for waiter in self.waiters {
+            let _ = waiter.send(self.outcome);
+        }
+    }
+}
 
 /// The file a running download writes into, and how far it is written in order.
 #[derive(Debug, Clone)]

@@ -971,7 +971,7 @@ fn what_was_remembered_of_a_key_is_void_at_the_first_answer_its_next_download_ac
         ItemDownloadStart::Started { run, .. } => run,
         ItemDownloadStart::Joined | ItemDownloadStart::Stopped => panic!("no download of it runs"),
     };
-    download_states.finish_as_another_content(&first);
+    download_states.finish_as_another_content(&first).answer();
 
     // The one stream: neither a refusal nor an answer of another content voids it.
     let (run_again, inner) = (start(), QueuedSource::default());
@@ -987,7 +987,7 @@ fn what_was_remembered_of_a_key_is_void_at_the_first_answer_its_next_download_ac
     let fetched = run(source.fetch("id", 0, None)).ok().expect("the asked content");
     assert!(!download_states.is_another_content(&key), "void at the answer, before a byte of it is read");
     drop(fetched);
-    download_states.finish_as_another_content(&run_again);
+    download_states.finish_as_another_content(&run_again).answer();
 
     // A part of a download in parts is an answer as well.
     let (run_again, inner) = (start(), QueuedSource::default());
@@ -1003,10 +1003,10 @@ fn what_was_remembered_of_a_key_is_void_at_the_first_answer_its_next_download_ac
 fn remember_after(failures: &[i32]) -> Option<AnotherContentFact> {
     let (download_states, first) = start_download_alone(&ItemFixture::onedrive_content_of(b"the content"));
     let key = first.key().clone();
-    download_states.finish_as_another_content(&first);
+    download_states.finish_as_another_content(&first).answer();
     for errno in failures {
         match download_states.start_or_join(&key, &DownloadAsker::Read, None) {
-            ItemDownloadStart::Started { run, .. } => download_states.finish(&run, Err(*errno)),
+            ItemDownloadStart::Started { run, .. } => download_states.finish(&run, Err(*errno)).answer(),
             ItemDownloadStart::Joined | ItemDownloadStart::Stopped => panic!("no download of it runs"),
         }
     }
@@ -1133,6 +1133,35 @@ fn a_content_onedrive_keeps_stating_another_one_for_is_told_once() {
     assert_eq!(hear(ask(&downloader, &shown, DownloadAsker::Read)), Ok(()));
     assert_eq!((count_events(EventKind::Failed), count_events(EventKind::Downloaded), count_announcements() - announced_before), (1, 1, 3));
     assert_eq!(report.transfers.list(), [], "landed: shown no more");
+}
+
+/// Whoever reads the state of a file on the announcement of its download's end reads the
+/// end, landed or failed: the download states say by then that it runs no more. Its waiter
+/// hears after the announcement (#358).
+#[test]
+fn the_end_of_a_download_is_announced_once_its_states_say_it_runs_no_more() {
+    let fixture = ItemFixture::new();
+    let (landed, failed) = (fixture.show_onedrive_file("landed.txt", b"landed"), fixture.show_onedrive_file("failed.txt", b"failed"));
+    // Each announcement of a file's change, with whether its download ran then.
+    let read_at_announcements: Arc<Mutex<Vec<(LocalItemId, bool)>>> = Arc::default();
+    let (download_states, read) = (Arc::clone(&fixture.download_states), Arc::clone(&read_at_announcements));
+    fixture.inotify_bridge.watch_queue(move |announcements| {
+        for announcement in announcements {
+            if let ItemAnnouncement::ContentChanged { item, .. } = announcement {
+                read.lock().unwrap().push((*item, download_states.is_downloading(*item)));
+            }
+        }
+    });
+    let source = HeldSource::open(&fixture);
+    let downloader = make_downloader(&fixture, &source);
+
+    assert_eq!(hear(ask(&downloader, &landed, DownloadAsker::Read)), Ok(()));
+    source.refuse(Some(|| SourceError::SignedOut("401".into())));
+    assert_eq!(hear(ask(&downloader, &failed, DownloadAsker::Read)), Err(libc::EIO));
+
+    let (landed_item, failed_item) = (landed.local_item_id, failed.local_item_id);
+    assert_eq!(*read_at_announcements.lock().unwrap(), [(landed_item, true), (landed_item, false), (failed_item, true), (failed_item, false)], "downloading at the start; at the end, no more");
+    assert_eq!((presence_of(&fixture, &landed), presence_of(&fixture, &failed)), (ContentPresence::OnDisk, ContentPresence::NotOnDisk));
 }
 
 /// `Transfers` shows a download for exactly as long as it holds its slot of the pool.

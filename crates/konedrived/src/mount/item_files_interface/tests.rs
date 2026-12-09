@@ -359,7 +359,7 @@ fn the_unfinished_downloads_are_listed_by_path_with_their_size_and_checkpoint() 
     fixture.download_states.begin_writing(&running, running_file);
     let (_, failed) = start("docs/failed.bin", &[2; 100]);
     fixture.download_states.begin_writing(&failed, unfinished_file("failed", &[2; 7]));
-    fixture.download_states.finish(&failed, Err(libc::EIO));
+    fixture.download_states.finish(&failed, Err(libc::EIO)).answer();
     let _no_file_yet = start("docs/no-file-yet.bin", &[3; 100]);
     let (_, whole) = start("docs/whole.bin", &[4; 100]);
     fixture.download_states.begin_writing(&whole, unfinished_file("whole", &[4; 100]));
