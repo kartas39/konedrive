@@ -19,8 +19,8 @@ cargo test --workspace
 ```
 
 `scripts/dev-uninstall.sh` removes the development copy. The Dolphin plugins, the packages, the
-daemon's log and the other test suites are in [docs/developing.md](docs/developing.md). Where the
-code is: [docs/code-map.md](docs/code-map.md). How it works: [docs/design/](docs/design/README.md).
+daemon's log and the other test suites are in [docs/developing.md](docs/developing.md). How it
+works: [docs/design/](docs/design/README.md).
 
 ## Before you push
 
@@ -53,8 +53,8 @@ written the same way: it becomes the squashed commit's first line.
 
 ## The structure of the code
 
-Put a new file in the crate or directory whose area it belongs to, and give it a line in
-[docs/code-map.md](docs/code-map.md) in the same change. These rules hold for every change:
+Put a new file in the crate or directory whose area it belongs to, and open it with a `//!`
+comment that says what it holds. These rules hold for every change:
 
 1. **Size is advice:** a source file of at most 1,000 lines, a test file of 1,500, a Markdown
    file of 1,200. Split a file when it holds two subjects.

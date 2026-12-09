@@ -65,7 +65,7 @@ empty folder. Which file to download, upgrading and removing: see the
 - [SECURITY.md](SECURITY.md): what runs with which rights, your credentials, reporting a
   vulnerability.
 - For contributors: [CONTRIBUTING.md](CONTRIBUTING.md), [Developing](docs/developing.md),
-  [Design](docs/design/README.md), [Code map](docs/code-map.md).
+  [Design](docs/design/README.md).
 
 ## License
 

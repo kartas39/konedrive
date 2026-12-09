@@ -81,8 +81,7 @@ On the OneDrive side two rows may claim one name while a listing is written (§6
 
 The kernel's node id is the local item id, and the root is 1. Ids are never reused, so the
 generation is always 0 and no table of node ids exists. A request for a gone or hidden item gets
-`ESTALE` ([mount.md](mount.md) §4). Why: a node means one item through every rename and restart
-([decisions.md](decisions.md) §2.1).
+`ESTALE` ([mount.md](mount.md) §4). Why: a node means one item through every rename and restart.
 
 ### 2.5 What is derived and never stored
 
@@ -95,7 +94,7 @@ generation is always 0 and no table of node ids exists. A request for a gone or 
 - Whether the folder can show an item (`FolderVisibility`).
 
 Why: the difference from the synced version is the upload record, so no change queue can lose an
-item ([decisions.md](decisions.md) §3.1).
+item.
 
 ### 2.6 The database
 
@@ -176,7 +175,7 @@ otherwise the item is read again.
 A confirmed removal keeps the row's binding until a newer listing ends, so no older page brings the
 item back. Nothing is taken through a row left to re-read: a removal is written whole or not at
 all, and a sweep (§5.4) spares that row and what is below it. Why: otherwise a listing could undo
-an upload ([decisions.md](decisions.md) §3.7).
+an upload.
 
 ### 5.4 A full listing and its sweep
 
@@ -194,8 +193,7 @@ and the delta link only once nothing is left to re-read, so a stop loses nothing
 ## 6. The sync plan
 
 `make_sync_plan` is one pure function: no disk, no network, no clock, no database. Why: every case
-is a plain test, and each plan sees what the last steps did. The cost is a new plan every round
-([decisions.md](decisions.md) §3.3).
+is a plain test, and each plan sees what the last steps did. The cost is a new plan every round.
 
 ### 6.1 What it is given
 
@@ -270,7 +268,7 @@ every relation proves the plan always moves forward (`sync_plan/tests/enumeratio
   and none of it changed since. Otherwise only the local copy goes, and each removed item below is
   decided alone ([F299](../limitations/F299.md)). The plan, the step and the commit ask one
   function, `ItemStore::can_directory_removal_be_sent`. Why: an unguarded removal takes all of
-  OneDrive's directory ([decisions.md](decisions.md) §4.4).
+  OneDrive's directory.
 - **A directory OneDrive removed that holds the user's items**: the clean items go, then the
   directory and the user's items are sent again ([F255](../limitations/F255.md)).
 - **The name of an item the folder cannot show**: the mount refuses that name here
@@ -330,8 +328,7 @@ because a program may rename or edit the item meanwhile. What OneDrive confirmed
 row that has the binding by then. A step towards the folder that finds the row changed undoes its
 disk change ([mount.md](mount.md) §3.3).
 
-Why: a commit that wrote over changes made meanwhile would undo the user's or OneDrive's work
-([decisions.md](decisions.md) §3.4).
+Why: a commit that wrote over changes made meanwhile would undo the user's or OneDrive's work.
 
 ### 7.2 What OneDrive confirms
 

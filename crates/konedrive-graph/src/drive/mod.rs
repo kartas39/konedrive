@@ -58,8 +58,7 @@ pub enum DeltaNext {
     Done(String),
 }
 
-/// A file's bytes, and the offset the first of them belongs at (`served_from`:
-/// `docs/design/decisions.md` §3.14).
+/// A file's bytes, and the offset the first of them belongs at (`served_from`).
 pub struct Download {
     pub served_from: u64,
     pub stream: Box<dyn AsyncRead + Send + Unpin>,

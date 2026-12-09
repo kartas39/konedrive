@@ -266,10 +266,9 @@ registration that fails leaves nothing recorded.
 
 Each account signs in with an app registration in Microsoft Entra, at
 `https://login.microsoftonline.com/<tenant>/oauth2/v2.0/`. konedrive ships its own
-(`DEFAULT_CLIENT_ID`) at `common`, so signing in needs nothing from the user
-([decisions.md](decisions.md) §5.2, §5.13). An account added with a registration of its own keeps
-it as `client_id` and `tenant` (absent: `common`), and every sign-in and refresh uses it. A refresh
-token is bound to the client ID it was made for.
+(`DEFAULT_CLIENT_ID`) at `common`, so signing in needs nothing from the user. An account added with
+a registration of its own keeps it as `client_id` and `tenant` (absent: `common`), and every sign-in
+and refresh uses it. A refresh token is bound to the client ID it was made for.
 
 A client ID is a GUID. A tenant is letters, digits, `.` and `-`: a tenant ID, a domain,
 `organizations` or `consumers`. Two empty strings, or `DEFAULT_CLIENT_ID` at `common`, mean

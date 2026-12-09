@@ -127,7 +127,7 @@ disk answers them `ENOSPC` itself.
 
 **New and changed items.** What OneDrive adds to a pinned directory, or what moves into one, is a
 pinned file not on disk, and the next plan downloads it. A pinned file that changes in OneDrive
-loses its old copy, as any downloaded file does ([decisions.md](decisions.md) §2.8), and is then
+loses its old copy, as any downloaded file does, and is then
 downloaded again.
 
 ## 4. The calls

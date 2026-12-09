@@ -65,7 +65,7 @@ row is written. A stopped thread finishes the job in flight and fails the queued
 taken in one order, written out in `place_changes.rs`.
 
 Why: no step runs beside a program's change, and no two renames interleave. Cost: one slow job
-holds every other change of that folder ([decisions.md](decisions.md) §2.3).
+holds every other change of that folder.
 
 ### 2.4 The access mode switch
 
@@ -88,7 +88,7 @@ leaves nothing behind.
 `konedrived`'s own names begin `.konedrive-` (`folder/disk.rs`): an entry set aside, a temporary
 name of a swap, a new folder's name, and an older konedrive's holding directory. The mount hides
 them and refuses them to programs. A folder that holds an older konedrive's placeholders is not
-mounted ([decisions.md](decisions.md) §1.7).
+mounted.
 
 ### 3.2 A row finds its file by the path of its local version
 
@@ -130,7 +130,7 @@ written. A directory holding entries no row knows is not set aside; it stays, wi
 Steps towards the folder keep the same order (`folder_steps/mod.rs`). Taking OneDrive's new content
 sets the old copy aside before the commit, so a crash cannot leave old bytes under a new row, where
 the check would take them for the user's edit. Why: a crash never loses the user's bytes and never
-leaves a row pointing at nothing ([decisions.md](decisions.md) §2.4).
+leaves a row pointing at nothing.
 
 ### 3.4 A name change is recorded before the disk changes
 
@@ -211,8 +211,7 @@ removed or saved over while open is answered from the handle's own file.
 | a `.konedrive-` name | hidden: lookup `ENOENT`; make or rename `EPERM` |
 | `.Trash…` in the root | mkdir `EPERM` |
 
-The trash is refused so that removals go to OneDrive's recycle bin
-([decisions.md](decisions.md) §2.14).
+The trash is refused so that removals go to OneDrive's recycle bin.
 
 ### 4.3 Errnos
 
@@ -239,9 +238,8 @@ A read through a handle opened not on disk is decided against the row as it is n
 - otherwise fetch the range from OneDrive (`ItemRangeFetcher::fetch_range`). The kernel's
   interrupt aborts it.
 
-An answer that starts elsewhere or ends early fails the read with `EIO`
-([decisions.md](decisions.md) §3.14). A file read as ranges holds a transfer pool slot like an
-open, so what a program reads goes before background downloads.
+An answer that starts elsewhere or ends early fails the read with `EIO`. A file read as ranges holds
+a transfer pool slot like an open, so what a program reads goes before background downloads.
 
 ### 5.2 The threshold
 
@@ -249,7 +247,7 @@ Once the bytes read as ranges reach `[transfers] download_after` (1 MiB by defau
 the first read), or the whole of a smaller file, the file is downloaded whole in the background.
 Reads continue as ranges, then from the download, then from the landed copy. A program that reads
 only a file's start downloads nothing more. Why: a peek costs a range, and a full read gets one
-checked download ([decisions.md](decisions.md) §2.5).
+checked download.
 
 ### 5.3 The whole download
 
@@ -301,8 +299,7 @@ one of three ways:
   waiters get `ESTALE`, and the fact is remembered until a later answer matches.
 - **A range** cannot tell: Graph's range answer names no version ([F297](../limitations/F297.md)).
 
-Why: a file mixed from two versions is corrupt with no error to say so
-([decisions.md](decisions.md) §2.6).
+Why: a file mixed from two versions is corrupt with no error to say so.
 
 ### 5.6 The transfer pool, a throttle, a pause
 
@@ -340,8 +337,7 @@ check reads it as a copy that landed before its row (§7.2). A directory is free
 so a program's change waits for at most one file. An open that finds a clean copy missing marks the
 row not on disk and reads from OneDrive.
 
-Why: a copy changed here is the only one, and the row-first order makes a crash harmless
-([decisions.md](decisions.md) §2.9).
+Why: a copy changed here is the only one, and the row-first order makes a crash harmless.
 
 ## 7. The start-up check
 
@@ -363,7 +359,7 @@ places ([F298](../limitations/F298.md)).
    `disk_finding::decide_finding`, a pure function.
 
 Why: a copy, a restored backup and a power loss look like a move or a removal by hand, and a wrong
-guess would change OneDrive and every other device ([decisions.md](decisions.md) §2.10).
+guess would change OneDrive and every other device.
 
 ### 7.2 The cases
 
@@ -442,7 +438,7 @@ tells the desktop to re-read the folder. The folder is then a plain directory of
 ([F296](../limitations/F296.md)). A Forget gives the write bits back for good.
 
 Why: changes made while nothing serves the folder could be found only by the start-up check, which
-does not see moves or removals ([decisions.md](decisions.md) §2.11).
+does not see moves or removals.
 
 ## 9. Telling others what changed
 
@@ -464,7 +460,7 @@ below it starts or ends, or an item below it becomes blocked. A program's own re
 announced.
 
 Why: file managers watch with inotify, and a row written by `konedrived` raises nothing. Cost: each
-announcement is extra requests through the mount ([decisions.md](decisions.md) §2.12).
+announcement is extra requests through the mount.
 
 ## 10. Known limits
 

@@ -1,7 +1,7 @@
 # Developing KOneDrive
 
 How to build KOneDrive, install a development copy and run the tests. The checklist before you
-push is in [CONTRIBUTING.md](../CONTRIBUTING.md). Where the code is: [code-map.md](code-map.md).
+push is in [CONTRIBUTING.md](../CONTRIBUTING.md). How it works: [design/](design/README.md).
 
 ## Build dependencies
 

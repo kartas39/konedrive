@@ -44,7 +44,7 @@ read-write account cannot write after all: no readable drive in `config.toml`, a
 drive, or a sign-in that granted no writes.
 
 Why: a read-only client cannot damage the copy in OneDrive, and the token enforces it, not only the
-code ([decisions.md](decisions.md) §5.4, §5.5).
+code.
 
 ### 2.2 To read-write
 
@@ -79,8 +79,7 @@ What was unsent stays, shown as `waiting`, and is sent when the folder is read-w
 sign-out or a narrower grant goes the same way. Removing the folder or the account is never refused
 for unsent changes; the window and `konedrivectl` read `UploadQueue.UnsentCount` first and warn.
 
-Why: a switch must not lose a change, nor leave it unsent without the user knowing
-([decisions.md](decisions.md) §4.8).
+Why: a switch must not lose a change, nor leave it unsent without the user knowing.
 
 ## 3. What of a change is sent
 
@@ -100,8 +99,7 @@ holds an unsent item back. The first rule that holds wins:
 An item a program holds open for writing also waits for its last close (`Reason::OpenForWriting`).
 An upload whose file changed between plan and read does not run (`StepObstacle::ContentChanged`):
 `ItemContentFiles` refuses a file whose size or time differ from the planned content. Why the
-quiet time: a program that saves in several writes is not sent half-way
-([decisions.md](decisions.md) §4.1).
+quiet time: a program that saves in several writes is not sent half-way.
 
 **The ignore list** is the account's (`ignore` in `config.toml`, `Folder.SetIgnorePatterns`). Shell
 globs match the name, not the path, case-sensitively. The defaults cover editors' swap, lock and
@@ -160,7 +158,7 @@ A `412` means the item changed in OneDrive. The step checks once whether its own
 went through (§4.5), then ends `ItemChanged`, which asks for a listing.
 
 Why: guards are the only way two writers cannot overwrite each other, and with the request records
-they make every step safe to retry ([decisions.md](decisions.md) §4.3).
+they make every step safe to retry.
 
 ### 4.3 Upload sessions
 
@@ -318,7 +316,7 @@ record in the same transaction, so no copy exists that nothing knows of. `Confli
 Issues, "Kept Both Versions", list the copies.
 
 Why: this is what Windows does, so the result is what users expect, and neither side's work is
-lost ([decisions.md](decisions.md) §4.6).
+lost.
 
 ## 6. What holds sending back
 

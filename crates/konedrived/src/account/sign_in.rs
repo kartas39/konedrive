@@ -25,8 +25,8 @@ pub(crate) fn signed_in_sentence(email: Option<&str>) -> String {
 }
 
 /// What the sign-in of a new account asks Microsoft for, and the mode `config.toml` records
-/// for it, by the mode the person chose as they added it (`docs/design/decisions.md` §5.4,
-/// §5.5). Which mode it then runs in is its token's to say, as for any account
+/// for it, by the mode the person chose as they added it (`docs/design/writes.md`
+/// §2.1). Which mode it then runs in is its token's to say, as for any account
 /// ([`AccountService::recompute_mode`]): a read-write account whose sign-in granted no writes
 /// runs read-only, and `LastError` says why.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

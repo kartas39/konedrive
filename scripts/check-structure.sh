@@ -47,7 +47,7 @@
 #     own and its file in locks_checked below;
 #   - rule 8: only that each name is a test function, not that the test checks the module that
 #     names it, nor that the list is whole;
-#   - rules 4 and 5 of CONTRIBUTING.md, and whether every file has its line in docs/code-map.md.
+#   - rules 4 and 5 of CONTRIBUTING.md.
 set -eu
 
 cd "$(dirname "$0")/.."

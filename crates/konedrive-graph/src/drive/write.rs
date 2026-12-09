@@ -151,8 +151,7 @@ impl DriveClient {
 
     /// Deletes folder `id`, whole, into OneDrive's recycle bin: no
     /// `If-Match`, whatever changed inside it in OneDrive since — as Windows
-    /// deletes a folder ([decisions.md](../../../../docs/design/decisions.md)
-    /// §4.4). The recycle bin
+    /// deletes a folder. The recycle bin
     /// is the safety net. [`WriteError::NotFound`] means it is already gone.
     pub async fn delete_folder(&self, id: &str) -> Result<(), WriteError> {
         let url = self.item_url(id, None)?;

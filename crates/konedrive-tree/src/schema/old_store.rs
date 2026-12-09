@@ -5,7 +5,7 @@
 //! itself; [`TreeStore::open_with_origin`] performs its answer, and `TreeStore::open` is
 //! that call with the origin left out.
 //!
-//! **Answers for:** `docs/design/decisions.md` §3.10: a store of any other version than
+//! **Answers for:** a store of any other version than
 //! this build's is rebuilt, as one that was lost is, but for the versions just before,
 //! which are brought to this build's in place where the change between them only adds or
 //! makes an index anew — a rebuild loses the pins and the activity log, which an added

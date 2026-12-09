@@ -53,10 +53,10 @@ flowchart LR
   entries to the context menu.
 
 The clients share `konedrive-dbus` (the bus names) and `konedrive-text` (the sentences). The
-contract is `dbus/*.xml`. Every crate is in [`../code-map.md`](../code-map.md).
+contract is `dbus/*.xml`. Each source file opens with a `//!` comment that says what it holds.
 
 The mount is put on with `fusermount3`, as any user's FUSE filesystem is: `nosuid`, `nodev`,
-without `allow_other`. There is no privileged helper ([decisions.md](decisions.md) §1.1).
+without `allow_other`. There is no privileged helper.
 
 ## One folder inside the daemon
 
@@ -224,8 +224,6 @@ Triggers keep `unsent_since` and the per-folder counts for emblems, so no writer
 | [accounts.md](accounts.md) | Several accounts, the configuration and files, adding and removing |
 | [desktop.md](desktop.md) | The D-Bus API, window, tray, notifications, thumbnails, Dolphin |
 | [packaging.md](packaging.md) | The deb and rpm packages, upgrades, the developer install |
-| [decisions.md](decisions.md) | The notable decisions, each with its reason and cost |
-| [`../code-map.md`](../code-map.md) | Where each part is in the code |
 | [`../limitations/`](../limitations/README.md) | Limits we cannot simply remove (K1, F296, …) |
 
 ## Glossary
