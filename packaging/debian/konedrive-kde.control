@@ -1,6 +1,6 @@
 Package: konedrive-kde
 Version: @VERSION@
-Architecture: amd64
+Architecture: @ARCH@
 Maintainer: kartas <kartas39@gmail.com>
 Installed-Size: @INSTALLED_SIZE@
 Depends: konedrive (= @VERSION@), @SHLIBS@, dolphin, qt6-svg-plugins

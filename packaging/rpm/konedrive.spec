@@ -59,8 +59,8 @@ Source1:        %{name}-%{version}-vendor.tar.gz
 Source2:        %{name}-%{version}-skia.tar.gz
 %endif
 
-# The one architecture the packages are built for, the Debian ones too.
-ExclusiveArch:  x86_64
+# The architectures the packages are built for, the Debian ones too (amd64, arm64).
+ExclusiveArch:  x86_64 aarch64
 
 # The least KDE Frameworks: KF_MIN_VERSION of dolphin/CMakeLists.txt.
 %global kf6_min 6.13

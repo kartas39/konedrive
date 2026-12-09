@@ -1,6 +1,6 @@
 Package: konedrive
 Version: @VERSION@
-Architecture: amd64
+Architecture: @ARCH@
 Maintainer: kartas <kartas39@gmail.com>
 Installed-Size: @INSTALLED_SIZE@
 Depends: @SHLIBS@, fuse3, ca-certificates, xdg-desktop-portal, xdg-desktop-portal-gtk | xdg-desktop-portal-backend, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libx11-6, libx11-xcb1, libxcursor1, libxi6

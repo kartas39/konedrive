@@ -8,7 +8,9 @@
 #
 # One build of each serves every Debian and Ubuntu release, and the RPMs too
 # (docs/design/packaging.md, "One build for every distribution"): konedrive is built on Debian 12,
-# the oldest glibc of them, and konedrive-kde on Debian 13, the oldest Qt and KDE Frameworks.
+# the oldest glibc of them, and konedrive-kde on Debian 13, the oldest Qt and KDE Frameworks. The
+# package is for the architecture it is built on, dpkg's (amd64, arm64): the release builds each
+# on both.
 # The package lands in target/deb/, and what it holds of the build in target/deb/prebuilt/: bin/
 # (konedrive) and plugins/ (konedrive-kde, under Qt's plugin directory), from which
 # `scripts/build-rpm.sh --prebuilt target/deb/prebuilt` makes the RPMs.
@@ -138,15 +140,16 @@ shlibs=$(cd "$work/shlibs" && dpkg-shlibdeps -O $objects | sed -n 's/^shlibs:Dep
 [ -n "$shlibs" ] || { echo "dpkg-shlibdeps found no library" >&2; exit 1; }
 
 size=$(du -sk "$staging/usr" | cut -f1)
-sed -e "s|@VERSION@|$deb_version|g" -e "s|@SHLIBS@|$shlibs|" -e "s|@INSTALLED_SIZE@|$size|" \
-    "$tree/packaging/debian/$package.control" >"$staging/DEBIAN/control"
+arch=$(dpkg --print-architecture)
+sed -e "s|@VERSION@|$deb_version|g" -e "s|@ARCH@|$arch|" -e "s|@SHLIBS@|$shlibs|" \
+    -e "s|@INSTALLED_SIZE@|$size|" "$tree/packaging/debian/$package.control" >"$staging/DEBIAN/control"
 if grep -q '@[A-Z_]*@' "$staging/DEBIAN/control"; then
     echo "a placeholder is left in $package's control file" >&2
     exit 1
 fi
 
 # xz, which every release's dpkg reads (Debian 12's reads no zstd).
-file="$out/${package}_${deb_version}_amd64.deb"
+file="$out/${package}_${deb_version}_${arch}.deb"
 dpkg-deb --root-owner-group -Zxz --build "$staging" "$file" >/dev/null
 rm -rf "$work"
 
