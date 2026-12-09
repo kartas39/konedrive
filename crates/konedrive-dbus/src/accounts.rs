@@ -38,14 +38,16 @@ use crate::rows::{Change, Conflict, Event, Freed, FreedSpace, KeptBack, KeptBack
 )]
 pub trait Accounts {
     /// Starts a sign-in for a new account with the app registration `client_id` at
-    /// `tenant`, two empty strings for KOneDrive's own: its number and the URL to open in a
-    /// browser. The account is made only once the sign-in has succeeded, and keeps the
-    /// registration. How it ends is said once, by
+    /// `tenant`, two empty strings for KOneDrive's own, in `mode`, `read-only` or
+    /// `read-write`: its number and the URL to open in a browser. The sign-in asks for that
+    /// mode's scope; the account is made only once it has succeeded, and keeps the
+    /// registration and the mode. How it ends is said once, by
     /// [`sign_in_finished`](Self::receive_sign_in_finished);
     /// [`cancel_sign_in`](Self::cancel_sign_in) cancels it. Refused, with nothing started
-    /// and nothing ended: `InvalidArgs` for a client ID or a tenant that cannot be one, and
-    /// `Failed` when `config.toml` cannot be read or the listener cannot be bound.
-    fn sign_in(&self, client_id: &str, tenant: &str) -> zbus::Result<(u32, String)>;
+    /// and nothing ended: `InvalidArgs` for a client ID or a tenant that cannot be one and for
+    /// any other mode, and `Failed` when `config.toml` cannot be read or the listener cannot
+    /// be bound.
+    fn sign_in(&self, client_id: &str, tenant: &str, mode: &str) -> zbus::Result<(u32, String)>;
     /// Cancels the sign-in `sign_in`: `true` when this call ended it, and `cancelled`
     /// follows. `false` for a number that is not under way, which includes a sign-in whose
     /// account is being made at that moment: its own `SignInFinished` says how it ended.

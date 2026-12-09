@@ -45,7 +45,9 @@ pub(crate) async fn account(daemon: &Daemon, option: Option<&str>, command: Acco
                 eprintln!("{}", warning_text(&trouble));
             }
         }
-        AccountCmd::Add { client_id, tenant } => return super::add::add(daemon, client_id.as_deref(), tenant.as_deref()).await,
+        AccountCmd::Add { mode, client_id, tenant } => {
+            return super::add::add(daemon, &mode, client_id.as_deref(), tenant.as_deref()).await;
+        }
         AccountCmd::Rename { named, label } => {
             let accounts = daemon.accounts().await?;
             daemon.check_loaded(&accounts).await?;

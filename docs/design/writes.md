@@ -9,10 +9,11 @@ document does not repeat them.
 
 ## 1. What the user sees
 
-- **A folder is read-only until its account is switched.** "Two-way sync" on OneDrive Settings,
-  or `konedrivectl account mode read-write`, signs in again in the
-  browser to ask for permission to change files. Until then the folder refuses every change
-  (`EROFS`).
+- **A folder is read-only unless its account was added for two-way sync or switched to it.**
+  Adding a OneDrive asks which it is: read-only, or two-way sync, whose sign-in asks for
+  permission to change files (`konedrivectl account add --mode`). Later, "Two-way sync" on
+  OneDrive Settings, or `konedrivectl account mode read-write`, signs in again in the browser to
+  ask for it. A read-only folder refuses every change (`EROFS`).
 - **Anything a program does in a read-write folder counts**: a file saved, a folder made, a
   rename, a move inside the folder, a removal. A file's content goes up once it has not changed
   for 2 seconds and no program holds it open for writing; ten saves of one document while offline
@@ -46,7 +47,8 @@ Every one of these has a command: `account mode`, `sync upload-queue`, `sync not
 
 ### 2.1 Two facts, two owners
 
-The mode is per account: `mode` in its section of `config.toml`, `read-only` for a new account.
+The mode is per account: `mode` in its section of `config.toml`, for a new account the one chosen
+as it was added (`Accounts.SignIn`'s `mode`, [accounts.md](accounts.md) §8.2).
 `Account.Mode` is the mode the account *runs* in: read-write only while `config.toml` says so,
 the token carries `Files.ReadWrite` and the token was last seen to reach the drive `config.toml`
 records ([accounts.md](accounts.md)). A read-only account asks for

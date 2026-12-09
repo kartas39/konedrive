@@ -7,9 +7,9 @@
 #
 # Usage: tests/fuse-probe/try-on-host.sh start | restart | stop | status
 #
-# After `start`: add the account (`konedrivectl account add`, or in the window), then register
-# a NEW EMPTY folder (`konedrivectl sync register ~/OneDrive-fuse`). Never the folder of the
-# installed konedrive: it holds placeholders.
+# After `start`: add the account (`konedrivectl account add --mode read-only`, or in the window),
+# then register a NEW EMPTY folder (`konedrivectl sync register ~/OneDrive-fuse`). Never the folder
+# of the installed konedrive: it holds placeholders.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -72,7 +72,7 @@ case ${1:-} in
             exit 1
         fi
         echo "the trial's daemon runs (pid $(cat "$pidfile")); its log: $log"
-        echo "next: konedrivectl account add, then konedrivectl sync register <a new empty folder>"
+        echo "next: konedrivectl account add --mode read-only, then konedrivectl sync register <a new empty folder>"
         ;;
     stop)
         halt

@@ -10,6 +10,7 @@ use zbus::zvariant::{OwnedObjectPath, Value};
 
 use super::*;
 use crate::account_list::AccountList;
+use crate::account_record::{READ_ONLY, READ_WRITE};
 use crate::app::App;
 use crate::daemon_connection::DaemonEvent;
 use crate::icons::IconCache;
@@ -132,7 +133,7 @@ fn with_no_account_the_page_that_adds_one_signs_in() {
     app.show_page("signIn");
     let (window, recorder) = show(&app);
     click(&window, "Sign In…");
-    assert_eq!(*recorder.actions.borrow(), [Action::SignIn]);
+    assert_eq!(*recorder.actions.borrow(), [Action::AddOneDrive]);
 }
 
 /// The window as the program runs it: an action goes to `App`, whose view is shown again, and
@@ -295,8 +296,93 @@ fn field(window: &MainWindow, label: &str) -> ElementHandle {
 
 const OWN: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
-/// Add OneDrive with Own Application: the dialog checks what is typed, signs in with it, and
-/// keeps it for the next try.
+/// The choice named `label` of the dialog that asks how a OneDrive syncs.
+fn radio(window: &MainWindow, label: &str) -> ElementHandle {
+    labelled(window, label)
+        .into_iter()
+        .find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::RadioButton))
+        .unwrap_or_else(|| panic!("no choice is labelled {label}"))
+}
+
+/// The `SignIn` of the first adding, with KOneDrive's own registration, in `mode`.
+fn sign_in(mode: &str) -> crate::daemon_connection::Call {
+    crate::daemon_connection::Call::Daemon(crate::daemon_connection::DaemonCall::SignIn {
+        attempt: 1,
+        registration: AppRegistration::default(),
+        mode: mode.into(),
+    })
+}
+
+/// Add Another OneDrive asks how it syncs, with neither chosen: Sign In… starts nothing until
+/// one is, then signs in for the one chosen last; Cancel closes it with nothing started.
+#[test]
+fn adding_a_onedrive_asks_how_it_syncs() {
+    let (window, live) = live(one_account());
+    let open = || {
+        click(&window, &window.global::<crate::Store>().get_window().switcher_label);
+        click(&window, "Add Another OneDrive…");
+        assert!(!labelled(&window, "How should this OneDrive sync?").is_empty(), "the question is asked");
+        for choice in ["Read-only", "Two-way sync"] {
+            assert_eq!(radio(&window, choice).accessible_checked(), Some(false), "{choice} is not chosen for the user");
+        }
+    };
+
+    open();
+    click(&window, "Sign In…");
+    assert_eq!(live.calls(), [], "nothing chosen, nothing started");
+    click(&window, "Cancel");
+    assert!(live.app.borrow().dialog.is_none());
+    assert_eq!(live.calls(), []);
+
+    open();
+    radio(&window, "Read-only").invoke_accessible_default_action();
+    assert_eq!(radio(&window, "Read-only").accessible_checked(), Some(true));
+    radio(&window, "Two-way sync").invoke_accessible_default_action();
+    assert_eq!(radio(&window, "Read-only").accessible_checked(), Some(false));
+    assert_eq!(radio(&window, "Two-way sync").accessible_checked(), Some(true));
+    click(&window, "Sign In…");
+    assert_eq!(live.calls(), [sign_in(READ_WRITE)]);
+    assert!(live.app.borrow().dialog.is_none());
+    assert_eq!(live.app.borrow().page, "signIn");
+}
+
+/// The keys in the dialog that asks how a OneDrive syncs: Tab reaches the choices first, Space
+/// chooses, and Sign In… signs in for that choice; Shift+Tab from the first choice goes to
+/// Cancel, and Escape answers no.
+#[test]
+fn how_a_onedrive_syncs_is_chosen_with_the_keys() {
+    use slint::platform::Key;
+    let (window, live) = live(one_account());
+    let open = || {
+        live.act(Action::AddOneDrive);
+        assert!(!labelled(&window, "How should this OneDrive sync?").is_empty(), "the question is asked");
+    };
+
+    open();
+    press(&window, Key::Escape);
+    assert!(live.app.borrow().dialog.is_none(), "Escape answers no");
+
+    open();
+    press(&window, Key::Tab);
+    press(&window, Key::Backtab);
+    press(&window, Key::Space);
+    assert!(live.app.borrow().dialog.is_none(), "Cancel answers");
+    assert_eq!(live.calls(), []);
+
+    // Read-only, Two-way sync, Sign In…
+    open();
+    press(&window, Key::Tab);
+    press(&window, Key::Space);
+    assert_eq!(radio(&window, "Read-only").accessible_checked(), Some(true));
+    for _ in 0..2 {
+        press(&window, Key::Tab);
+    }
+    press(&window, Key::Space);
+    assert_eq!(live.calls(), [sign_in(READ_ONLY)]);
+}
+
+/// Add OneDrive with Own Application: the dialog checks what is typed, then Next asks how the
+/// OneDrive syncs, and Sign In… signs in with what was typed; it is kept for the next try.
 #[test]
 fn a_onedrive_is_added_with_an_app_registration_typed_in_its_dialog() {
     let (window, live) = live(one_account());
@@ -304,15 +390,22 @@ fn a_onedrive_is_added_with_an_app_registration_typed_in_its_dialog() {
     click(&window, "Add OneDrive with Own Application…");
     field(&window, "Application (client) ID").set_accessible_value("0f8fad5b");
     assert!(!labelled(&window, "An Application (client) ID looks like 00000000-0000-0000-0000-000000000000.").is_empty());
-    click(&window, "Sign In…");
-    assert_eq!(live.calls(), [], "a client ID that is none signs in with nothing");
+    click(&window, "Next");
+    assert!(labelled(&window, "How should this OneDrive sync?").is_empty(), "a client ID that is none goes no further");
     field(&window, "Application (client) ID").set_accessible_value(OWN);
     field(&window, "Directory (tenant) ID").set_accessible_value("consumers");
+    click(&window, "Next");
+    assert_eq!(live.calls(), [], "nothing starts before the mode is chosen");
+    radio(&window, "Two-way sync").invoke_accessible_default_action();
     click(&window, "Sign In…");
     let registration = AppRegistration { client_id: OWN.into(), tenant: "consumers".into() };
     assert_eq!(
         live.calls(),
-        [crate::daemon_connection::Call::Daemon(crate::daemon_connection::DaemonCall::SignIn { attempt: 1, registration })]
+        [crate::daemon_connection::Call::Daemon(crate::daemon_connection::DaemonCall::SignIn {
+            attempt: 1,
+            registration,
+            mode: READ_WRITE.into()
+        })]
     );
     assert_eq!(live.app.borrow().page, "signIn");
 
@@ -648,14 +741,17 @@ fn type_the_path_instead_is_pressed_from_the_keyboard() {
 fn a_dialogs_buttons_stay_in_the_least_window() {
     let (window, live) = live(one_account());
     window.window().set_size(slint::LogicalSize::new(320.0, 320.0));
-    live.act(Action::AddWithOwnApplication);
-    live.show();
-    for label in ["Sign In…", "Cancel"] {
-        let button = labelled(&window, label)
-            .into_iter()
-            .find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button))
-            .unwrap_or_else(|| panic!("no {label} button"));
-        let (top, bottom) = (button.absolute_position().y, button.absolute_position().y + button.size().height);
-        assert!(top >= 0.0 && bottom <= 320.0, "{label} is at {top}..{bottom}");
+    for (opening, accept) in [(Action::AddWithOwnApplication, "Next"), (Action::AddOneDrive, "Sign In…")] {
+        live.act(Action::CloseDialog);
+        live.act(opening);
+        live.show();
+        for label in [accept, "Cancel"] {
+            let button = labelled(&window, label)
+                .into_iter()
+                .find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button))
+                .unwrap_or_else(|| panic!("no {label} button"));
+            let (top, bottom) = (button.absolute_position().y, button.absolute_position().y + button.size().height);
+            assert!(top >= 0.0 && bottom <= 320.0, "{label} is at {top}..{bottom}");
+        }
     }
 }

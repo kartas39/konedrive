@@ -71,6 +71,10 @@ pub(crate) enum AccountCmd {
     List,
     /// Add an account by signing in to OneDrive in the browser; it is named by its email
     ///
+    /// --mode says how the account syncs: read-only, or read-write, which uploads what is
+    /// changed in its folder. The sign-in asks Microsoft for that permission alone; `account
+    /// mode` changes it later.
+    ///
     /// The sign-in page's address is printed; it is also opened in the browser with xdg-open,
     /// but only when stdout is a terminal and KONEDRIVE_NO_BROWSER is not set (set it for a
     /// sign-in over SSH). Nothing is added unless the sign-in succeeds, and a OneDrive
@@ -81,6 +85,9 @@ pub(crate) enum AccountCmd {
     /// app-registration` changes it; making one: docs/user-guide.md, "Your own app
     /// registration".
     Add {
+        /// How the account syncs: read-only, or read-write
+        #[arg(long, value_parser = ["read-only", "read-write"])]
+        mode: String,
         /// Add the account with your own app registration in Microsoft Entra: its Application
         /// (client) ID. The account keeps it until `account app-registration` changes it;
         /// without it, KOneDrive's own

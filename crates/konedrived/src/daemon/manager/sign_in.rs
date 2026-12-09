@@ -16,7 +16,7 @@ use zbus::Connection;
 use super::{follow_mode, remove_account_dir, Account, AccountManager, ManagerError};
 use crate::account::account_trouble::SignInFailure;
 use crate::account::attempt::{self, Attempt, SignedIn};
-use crate::account::{claim_new, signed_in_sentence, Refused};
+use crate::account::{claim_new, new_account_access, signed_in_sentence, NewAccountAccess, Refused};
 use crate::config::{AccountId, AppRegistration, Mode};
 
 /// The sign-ins `Accounts.SignIn` answered: the number of the last one, which is never
@@ -52,7 +52,8 @@ impl End {
 
 impl AccountManager {
     /// `Accounts.SignIn`: starts a sign-in for a new account with `registration`, the app
-    /// registration the account keeps; its number and the URL to open. Refused, with nothing
+    /// registration the account keeps, asking for the scope of `mode`, the mode chosen for it
+    /// ([`new_account_access`]); its number and the URL to open. Refused, with nothing
     /// started, when `config.toml` cannot be read or the listener cannot be bound. One under
     /// way is ended as `cancelled` only once nothing can refuse the new one any more: a
     /// refused call ends nothing.
@@ -60,16 +61,23 @@ impl AccountManager {
     /// The sign-in ends once: when its browser sign-in ends
     /// ([`finish_sign_in`](Self::finish_sign_in)), at a [`cancel_sign_in`](Self::cancel_sign_in),
     /// or at the next `SignIn`.
-    pub(crate) async fn sign_in(self: &Arc<Self>, connection: &Connection, registration: AppRegistration) -> Result<(u32, String), ManagerError> {
+    pub(crate) async fn sign_in(
+        self: &Arc<Self>,
+        connection: &Connection,
+        registration: AppRegistration,
+        mode: Mode,
+    ) -> Result<(u32, String), ManagerError> {
         let _changing = self.changing.lock().await;
         // The account could not be written at the end: said before the browser is opened.
         self.config.check_writable().map_err(|e| ManagerError::Failed(e.to_string()))?;
         let http = attempt::http_client().map_err(|e| ManagerError::Failed(e.to_string()))?;
         let graph = attempt::graph(&self.options.endpoints).map_err(|e| ManagerError::Failed(e.to_string()))?;
-        // Read-only, with Microsoft's account picker: a new account is any account.
-        let oauth = attempt::oauth_client(http, &self.options.endpoints, &registration, Mode::ReadOnly);
+        // The scope of the mode chosen, with Microsoft's account picker: a new account is any
+        // account.
+        let access = new_account_access(mode);
+        let oauth = attempt::oauth_client(http, &self.options.endpoints, &registration, access.scope);
         let browser = Attempt::bind(oauth).await.map_err(|failure| ManagerError::Failed(failure.to_string()))?;
-        let (url, asked) = (browser.picker_url(), browser.scope());
+        let url = browser.picker_url();
         // Nothing refuses this one from here on: the one under way gives way to it.
         self.end_sign_in(None).await;
         let (cancel, cancelled) = oneshot::channel();
@@ -90,9 +98,9 @@ impl AccountManager {
                 Err(why) => (Err(why), None),
             };
             let Some(manager) = manager.upgrade() else { return };
-            manager.finish_sign_in(number, asked, &registration, signed_in, browser).await;
+            manager.finish_sign_in(number, access, &registration, signed_in, browser).await;
         });
-        tracing::info!("signing a new account in (sign-in {number})");
+        tracing::info!("signing a new account in, {} (sign-in {number})", mode.as_str());
         Ok((number, url))
     }
 
@@ -125,11 +133,12 @@ impl AccountManager {
         true
     }
 
-    /// The browser sign-in of `number` ended: `signed_in`, or why there is none. Nothing
-    /// follows when the sign-in was ended meanwhile. Otherwise it is under way no longer,
-    /// the account is made ([`make_signed_in`](Self::make_signed_in)) with `changing` held,
-    /// and the outcome said: to `browser`, when its request still waits for an answer, and
-    /// then on the bus. A sign-in that was ended meanwhile leaves the browser untold.
+    /// The browser sign-in of `number`, which asked for `access`, ended: `signed_in`, or why
+    /// there is none. Nothing follows when the sign-in was ended meanwhile. Otherwise it is
+    /// under way no longer, the account is made ([`make_signed_in`](Self::make_signed_in))
+    /// with `changing` held, and the outcome said: to `browser`, when its request still waits
+    /// for an answer, and then on the bus. A sign-in that was ended meanwhile leaves the
+    /// browser untold.
     ///
     /// The other accounts' drives are settled first, before `changing` is taken: that asks
     /// Graph, and no other change of the accounts waits for it. What it finds may be old
@@ -138,7 +147,7 @@ impl AccountManager {
     async fn finish_sign_in(
         &self,
         number: u32,
-        asked: &'static str,
+        access: NewAccountAccess,
         registration: &AppRegistration,
         signed_in: Result<SignedIn, SignInFailure>,
         browser: Option<Answer>,
@@ -154,7 +163,7 @@ impl AccountManager {
             // Not reached: a wait that was cancelled is under way no longer.
             Err(SignInFailure::Cancelled) => (End { outcome: CANCELLED, message: String::new(), account: None }, String::new()),
             Err(why) => (End::failed(why.to_string()), why.to_string()),
-            Ok(signed_in) => match self.make_signed_in(&connection, &signed_in, asked, registration, &unsettled).await {
+            Ok(signed_in) => match self.make_signed_in(&connection, &signed_in, access, registration, &unsettled).await {
                 Ok(account) => {
                     let label = account.account.state().get().label;
                     tracing::info!("added the account {label:?} ({})", account.id);
@@ -185,8 +194,8 @@ impl AccountManager {
     ///
     /// 1. The identity guard, as an account's own sign-in asks it, with `unsettled`, the
     ///    other accounts whose drive could not be learnt: in one write of `config.toml`,
-    ///    the check, and the entry it allows, with its label, drive, `login_hint` and app
-    ///    registration.
+    ///    the check, and the entry it allows, with its label, drive, `login_hint`, app
+    ///    registration and the mode of `access`.
     ///    Refused, nothing was made.
     /// 2. The account built, its token stored and its session signed in. The wallet is
     ///    asked with `changing` held (limitations log A31).
@@ -200,13 +209,14 @@ impl AccountManager {
         &self,
         connection: &Connection,
         signed_in: &SignedIn,
-        asked: &'static str,
+        access: NewAccountAccess,
         registration: &AppRegistration,
         unsettled: &[AccountId],
     ) -> Result<Arc<Account>, Refused> {
         let identity = &signed_in.identity;
-        let entry =
-            self.config.update(|config| claim_new(config, &identity.drive, identity.email.as_deref(), registration, unsettled))?;
+        let entry = self
+            .config
+            .update(|config| claim_new(config, &identity.drive, identity.email.as_deref(), registration, access.mode, unsettled))?;
         let account = match self.build(&entry) {
             Ok(account) => account,
             Err(e) => {
@@ -222,7 +232,7 @@ impl AccountManager {
                 return Err(Refused::NotMade { detail: e.to_string() });
             }
         };
-        if let Err(e) = account.account.start_signed_in(signed_in, asked).await {
+        if let Err(e) = account.account.start_signed_in(signed_in, access.scope).await {
             self.unmake(&account, connection, false).await;
             return Err(e);
         }

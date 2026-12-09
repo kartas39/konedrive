@@ -39,10 +39,11 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
         move |label| h.rename_ready(&label)
     });
     store.on_add_own_application({ let h = handler.clone(); move || h.act(Action::AddWithOwnApplication) });
-    store.on_sign_in_with({
+    store.on_registration_accepted({
         let h = handler.clone();
-        move |client_id, tenant| h.act(Action::SignInWith(AppRegistration { client_id: client_id.into(), tenant: tenant.into() }))
+        move |client_id, tenant| h.act(Action::RegistrationAccepted(AppRegistration { client_id: client_id.into(), tenant: tenant.into() }))
     });
+    store.on_add_in_mode({ let h = handler.clone(); move |mode| h.act(Action::AddInMode(mode.into())) });
     store.on_registration_check({
         let h = handler.clone();
         move |client_id, tenant| {
@@ -100,7 +101,6 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
     store.on_set_on_battery({ let h = handler.clone(); move |index| h.act(Action::SetOnBattery(usize::try_from(index).unwrap_or_default())) });
     store.on_quit({ let h = handler.clone(); move || h.act(Action::Quit) });
 
-    store.on_start_sign_in({ let h = handler.clone(); move || h.act(Action::SignIn) });
     store.on_cancel_add({ let h = handler.clone(); move || h.act(Action::CancelAdd) });
     store.on_copy_add_link({ let h = handler.clone(); move || h.act(Action::CopyAddLink) });
 }

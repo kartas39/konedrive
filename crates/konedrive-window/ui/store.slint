@@ -41,9 +41,9 @@ export struct WindowData {
     release-url: string,
     service-version-line: string,
     // The dialog open: freeUp, unpinAll, rename, anotherFolder, disconnect, serviceLog,
-    // ownApplication (adding a OneDrive with the user's own app registration), appRegistration
-    // (changing it); or chooseFolder, the desktop's dialog that picks a folder, over the window;
-    // or none.
+    // modeChoice (how a OneDrive being added syncs), ownApplication (adding a OneDrive with the
+    // user's own app registration), appRegistration (changing it); or chooseFolder, the
+    // desktop's dialog that picks a folder, over the window; or none.
     dialog: string,
     dialog-title: string,
     dialog-text: string,
@@ -304,8 +304,12 @@ export global Store {
     pure callback rename-problem(string) -> string;
     pure callback rename-ready(string) -> bool;
     callback add-own-application();
-    // Sign In… of the dialog of an app registration, with its client ID and its tenant.
-    callback sign-in-with(string, string);
+    // The dialog of an app registration accepted, with its client ID and its tenant: Next of an
+    // adding, Sign In… of a change.
+    callback registration-accepted(string, string);
+    // Sign In… of the dialog that asks how a OneDrive being added syncs: read-only or
+    // read-write.
+    callback add-in-mode(string);
     pure callback registration-check(string, string) -> RegistrationCheck;
     // What is typed in the dialog that adds a OneDrive with an app registration of the user's
     // own: it stays for the next try while the window runs.
@@ -364,7 +368,6 @@ export global Store {
     callback quit();
 
     // Adding a OneDrive.
-    callback start-sign-in();
     callback cancel-add();
     callback copy-add-link();
 }

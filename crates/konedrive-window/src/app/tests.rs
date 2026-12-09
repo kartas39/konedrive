@@ -70,8 +70,13 @@ fn with_no_service_status_shows_and_with_no_account_adding_one() {
 #[test]
 fn an_account_added_is_shown_with_the_dialog_that_picks_its_folder() {
     let mut app = app(&[FIRST]);
-    let commands = app.action(Action::AddOneDrive, Instant::now());
-    assert!(commands.contains(&Command::Call(Call::Daemon(DaemonCall::SignIn { attempt: 1, registration: AppRegistration::default() }))));
+    assert!(app.action(Action::AddOneDrive, Instant::now()).is_empty());
+    let commands = app.action(Action::AddInMode(READ_WRITE.into()), Instant::now());
+    assert!(commands.contains(&Command::Call(Call::Daemon(DaemonCall::SignIn {
+        attempt: 1,
+        registration: AppRegistration::default(),
+        mode: READ_WRITE.into()
+    }))));
     assert_eq!(app.page, SIGN_IN);
     app.message(Message::Bus(Event::Daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Ok((3, "https://login".into())) })), Instant::now());
     app.message(
@@ -90,23 +95,74 @@ fn own(tenant: &str) -> AppRegistration {
     AppRegistration { client_id: OWN.into(), tenant: tenant.into() }
 }
 
-/// Add OneDrive with Own Application asks for the registration, and its Sign In… adds the
-/// OneDrive with it; while an adding waits for its browser, it shows that adding's page.
+/// Adding a OneDrive asks how it syncs before its sign-in: Sign In… starts the sign-in in the mode
+/// chosen, and with none chosen, or something that is no mode, nothing starts; Cancel closes the
+/// dialog with nothing started. While an adding waits for its browser, its page instead.
+#[test]
+fn a_onedrive_is_added_in_the_mode_chosen() {
+    let fresh = || app(&[FIRST]);
+    let sign_in = |mode: &str| vec![Command::Call(Call::Daemon(DaemonCall::SignIn { attempt: 1, registration: AppRegistration::default(), mode: mode.into() }))];
+    let asked = Dialog { kind: MODE_CHOICE.into(), account: None, registration: Some(AppRegistration::default()) };
+    // Sign In… of no open question starts nothing.
+    let mut app = fresh();
+    assert!(app.action(Action::AddInMode(READ_ONLY.into()), Instant::now()).is_empty());
+    assert!(app.list.adding.is_none());
+
+    // Cancel.
+    assert!(app.action(Action::AddOneDrive, Instant::now()).is_empty());
+    assert_eq!(app.dialog, Some(asked.clone()));
+    assert_eq!(app.page, STATUS);
+    assert!(app.action(Action::CloseDialog, Instant::now()).is_empty());
+    assert_eq!((app.dialog.as_ref(), app.list.adding.is_some()), (None, false));
+
+    // Nothing chosen, or what is no mode: the dialog stays and nothing starts.
+    app.action(Action::AddOneDrive, Instant::now());
+    for nothing in ["", "two-way"] {
+        assert!(app.action(Action::AddInMode(nothing.into()), Instant::now()).is_empty());
+        assert_eq!(app.dialog, Some(asked.clone()));
+    }
+
+    // Read-only: its sign-in, and the page that waits for it.
+    assert_eq!(app.action(Action::AddInMode(READ_ONLY.into()), Instant::now()), sign_in(READ_ONLY));
+    assert_eq!((app.dialog.as_ref(), app.page), (None, SIGN_IN));
+
+    // While it waits: its page, and no question.
+    app.action(Action::ShowPage(STATUS.into()), Instant::now());
+    assert!(app.action(Action::AddOneDrive, Instant::now()).is_empty());
+    assert_eq!((app.dialog.as_ref(), app.page), (None, SIGN_IN));
+
+    // Two-way sync.
+    let mut app = fresh();
+    app.action(Action::AddOneDrive, Instant::now());
+    assert_eq!(app.action(Action::AddInMode(READ_WRITE.into()), Instant::now()), sign_in(READ_WRITE));
+    assert_eq!((app.dialog.as_ref(), app.page), (None, SIGN_IN));
+}
+
+/// Add OneDrive with Own Application asks for the registration, and its Next asks how the
+/// OneDrive syncs, whose Sign In… adds it with that registration in that mode; while an adding
+/// waits for its browser, it shows that adding's page.
 #[test]
 fn a_onedrive_is_added_with_an_app_registration_of_the_users_own() {
     let mut app = app(&[FIRST]);
     app.action(Action::AddWithOwnApplication, Instant::now());
-    assert_eq!(app.dialog, Some(Dialog { kind: OWN_APPLICATION.into(), account: None }));
+    assert_eq!(app.dialog, Some(Dialog { kind: OWN_APPLICATION.into(), account: None, registration: None }));
     assert_eq!(app.page, STATUS);
     // Nothing typed, or a client ID that is none: no sign-in.
     assert!(!app.registration_check(&AppRegistration::default()).ready);
-    assert!(app.action(Action::SignInWith(own("contoso/x")), Instant::now()).is_empty());
+    assert!(app.action(Action::RegistrationAccepted(own("contoso/x")), Instant::now()).is_empty());
     assert!(app.dialog.is_some());
 
-    let commands = app.action(Action::SignInWith(own(" contoso.onmicrosoft.com")), Instant::now());
+    assert!(app.action(Action::RegistrationAccepted(own(" contoso.onmicrosoft.com")), Instant::now()).is_empty());
+    let asked = Dialog { kind: MODE_CHOICE.into(), account: None, registration: Some(own(" contoso.onmicrosoft.com")) };
+    assert_eq!(app.dialog, Some(asked));
+    let commands = app.action(Action::AddInMode(READ_WRITE.into()), Instant::now());
     assert_eq!(
         commands,
-        vec![Command::Call(Call::Daemon(DaemonCall::SignIn { attempt: 1, registration: own("contoso.onmicrosoft.com") }))]
+        vec![Command::Call(Call::Daemon(DaemonCall::SignIn {
+            attempt: 1,
+            registration: own("contoso.onmicrosoft.com"),
+            mode: READ_WRITE.into()
+        }))]
     );
     assert_eq!(app.dialog, None);
     assert_eq!(app.page, SIGN_IN);
@@ -127,12 +183,12 @@ fn the_app_registration_of_the_account_shown_is_changed_to_another() {
     app.action(Action::OpenDialog(APP_REGISTRATION.into()), Instant::now());
     assert!(!app.registration_check(&own("common")).ready);
     assert!(app.registration_check(&AppRegistration::default()).ready);
-    let commands = app.action(Action::SignInWith(own("organizations")), Instant::now());
+    let commands = app.action(Action::RegistrationAccepted(own("organizations")), Instant::now());
     assert_eq!(calls(&commands), vec![AccountCall::SetAppRegistration { client_id: OWN.into(), tenant: "organizations".into(), call: 1 }]);
     assert_eq!(app.dialog, None);
     // No dialog open: nothing is ready, and nothing is asked.
     assert!(!app.registration_check(&AppRegistration::default()).ready);
-    assert!(app.action(Action::SignInWith(AppRegistration::default()), Instant::now()).is_empty());
+    assert!(app.action(Action::RegistrationAccepted(AppRegistration::default()), Instant::now()).is_empty());
 }
 
 #[test]

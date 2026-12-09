@@ -360,9 +360,9 @@ impl AccountList {
         }
     }
 
-    /// Adding a OneDrive with `registration`, KOneDrive's own when its client ID is empty:
-    /// Microsoft's sign-in in the browser, and a wait for it.
-    pub fn add_account(&mut self, registration: &AppRegistration) -> ListEffects {
+    /// Adding a OneDrive with `registration`, KOneDrive's own when its client ID is empty, in
+    /// `mode`, read-only or read-write: Microsoft's sign-in in the browser, and a wait for it.
+    pub fn add_account(&mut self, registration: &AppRegistration, mode: &str) -> ListEffects {
         if self.adding.is_some() {
             return ListEffects::default();
         }
@@ -373,7 +373,7 @@ impl AccountList {
         wait.own_application = !registration.client_id.is_empty();
         self.adding = Some(wait);
         self.add_error.clear();
-        ListEffects::call(DaemonCall::SignIn { attempt: self.attempt, registration })
+        ListEffects::call(DaemonCall::SignIn { attempt: self.attempt, registration, mode: mode.to_owned() })
     }
 
     /// Cancel of the adding.

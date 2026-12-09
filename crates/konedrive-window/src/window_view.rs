@@ -15,6 +15,8 @@ pub const ISSUES: &str = "issues";
 pub const ONEDRIVE_SETTINGS: &str = "oneDriveSettings";
 pub const SETTINGS: &str = "settings";
 
+/// The dialog that asks how a OneDrive being added syncs, before its sign-in.
+pub const MODE_CHOICE: &str = "modeChoice";
 /// The dialog that adds a OneDrive with an app registration of the user's own.
 pub const OWN_APPLICATION: &str = "ownApplication";
 /// The dialog that changes the app registration of the account shown.
@@ -169,6 +171,7 @@ pub fn dialog_texts(kind: &str, record: Option<&AccountRecord>, journal: &str) -
                 .to_owned(),
         ),
         ("unpinAll", Some(record)) => ("Unpin All?".to_owned(), unpin_question(record)),
+        (MODE_CHOICE, _) => ("Add OneDrive".to_owned(), "How should this OneDrive sync?".to_owned()),
         (OWN_APPLICATION, _) => (
             "Add OneDrive with Own Application".to_owned(),
             "Sign in with an app registration of your own in Microsoft Entra, for example one your organization made. This OneDrive \

@@ -338,6 +338,65 @@ export component FormButtonRow inherits Rectangle {
     }
 }
 
+// One choice of a few, as Fluent's radio button: a ring, filled with the accent when it is the
+// one chosen, its name, and the line that says what it means under it. The whole row takes the
+// click; Tab reaches it, and Return or Space chooses it.
+export component RadioRow inherits Rectangle {
+    in property <string> text;
+    in property <string> description;
+    in property <bool> checked;
+    out property <bool> has-focus: keys.has-focus;
+    callback clicked();
+    forward-focus: keys;
+    accessible-role: radio-button;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-label: root.text;
+    accessible-description: root.description;
+    accessible-action-default => {
+        root.clicked();
+    }
+    HorizontalLayout {
+        padding-top: 4px;
+        padding-bottom: 4px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 1px;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: self.width / 2;
+                border-width: root.checked ? 6px : 1px;
+                border-color: root.checked ? K.highlight : K.dim-text;
+                background: root.checked ? K.highlighted-text : area.has-hover ? K.hover : transparent;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Label {
+                text: root.text;
+                wrap: word-wrap;
+            }
+            DimLabel {
+                text: root.description;
+                wrap: word-wrap;
+            }
+        }
+    }
+    keys := KeyActivation {
+        activated => {
+            root.clicked();
+        }
+    }
+    area := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
 // A row with a text and the line under it, and the Fluent style's Switch at its end. The
 // switch shows `checked`, the setting as it is: a toggle asks for the other (`toggled`), and
 // the switch shows the setting again until it changes.
