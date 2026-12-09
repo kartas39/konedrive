@@ -21,7 +21,6 @@ icons! {
     "arrow_undo" => "arrow_undo_20_regular",
     "arrow_up" => "arrow_up_20_regular",
     "arrow_upload" => "arrow_upload_20_regular",
-    "arrows_bidirectional" => "arrows_bidirectional_20_regular",
     "broom" => "broom_20_regular",
     "checkmark" => "checkmark_20_regular",
     "chevron_down" => "chevron_down_20_regular",

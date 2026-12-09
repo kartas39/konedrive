@@ -95,14 +95,6 @@ export struct CardData {
     files-peak: string,
 }
 
-export struct TransferRow {
-    name: string,
-    progress-text: string,
-    fraction: float,
-    // Its size is not known.
-    indeterminate: bool,
-}
-
 export struct HistoryRow {
     name: string,
     path: string,
@@ -168,10 +160,6 @@ export struct StatusData {
     up: CardData,
     thumbnails-line: string,
     pool-line: string,
-    transfers-shown: bool,
-    moving-line: string,
-    downloads-more: string,
-    uploads-more: string,
 
     // What happened.
     history-shown: bool,
@@ -298,8 +286,6 @@ export global Store {
 
     in property <StatusData> status;
     in property <[string]> waiting-lines;
-    in property <[TransferRow]> downloads;
-    in property <[TransferRow]> uploads;
     in property <[HistoryRow]> history;
 
     in property <IssuesData> issues;
@@ -353,7 +339,6 @@ export global Store {
     callback copy-sign-in-link();
     callback start-service();
     callback show-service-log();
-    callback toggle-transfers();
     callback toggle-history();
     callback search(string);
     callback show-in-folder(string);

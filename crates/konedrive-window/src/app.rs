@@ -85,7 +85,6 @@ pub enum Action {
     CopySignInLink,
     StartService,
     ShowServiceLog,
-    ToggleTransfers,
     ToggleHistory,
     Search(String),
     ShowInFolder(String),
@@ -193,7 +192,6 @@ pub struct App {
     pub list: AccountList,
     pub page: &'static str,
     pub dialog: Option<Dialog>,
-    pub transfers_shown: bool,
     pub history_shown: bool,
     pub search: String,
     /// A part of the page to bring to the top once it has rows, and how many times one was.
@@ -224,7 +222,6 @@ impl App {
             list,
             page: STATUS,
             dialog: None,
-            transfers_shown: false,
             history_shown: false,
             search: String::new(),
             wanted_section: None,
@@ -690,7 +687,6 @@ impl App {
                 self.dialog = Some(Dialog { kind: "serviceLog".to_owned(), account: None, registration: None });
                 commands.push(Command::ReadJournal);
             }
-            Action::ToggleTransfers => self.transfers_shown = !self.transfers_shown,
             Action::ToggleHistory => self.history_shown = !self.history_shown,
             Action::Search(text) => self.search = text,
             Action::ShowInFolder(path) => commands.push(Command::ShowItems(vec![path])),

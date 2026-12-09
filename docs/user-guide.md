@@ -200,9 +200,10 @@ never uploaded cannot be restored.
 `konedrivectl sync pin <folder>`. Status shows how much is left to download. Kept files are not
 downloaded past the free space to keep, set on Account Settings: 10 GiB at first.
 
-**See why something is downloading?** Open **Files moving now** on Status to see the files. A file
-in a kept folder downloads for that. Any other file downloads because a program reads it: Dolphin
-(see [Known problems](#known-problems)), a search tool, an indexer or a backup tool.
+**See why something is downloading?** Run `konedrivectl sync transfers` to see the files; in Plasma,
+the long ones also show in the progress in the tray. A file in a kept folder downloads for that. Any
+other file downloads because a program reads it: Dolphin (see [Known problems](#known-problems)), a
+search tool, an indexer or a backup tool.
 
 **See why something does not upload?** Open **Issues**: **Can't Upload** says why, and what to do.
 Also check that two-way sync is on, and that syncing is not paused. A file a program still has

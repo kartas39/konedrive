@@ -12,7 +12,7 @@ use crate::status_view::{self, StatusInput};
 use crate::window_view::{self, Presence};
 use crate::{
     issues_view, AccountSettingsData, AccountSummary, AppSettingsData, ConflictRow, FileRow, HistoryRow, IssuesData, MainWindow,
-    PerFileRow, ReasonRow, ServiceData, SignInData, StatusData, Store, TransferRow, WindowData,
+    PerFileRow, ReasonRow, ServiceData, SignInData, StatusData, Store, WindowData,
 };
 
 /// KOneDrive's releases.
@@ -26,8 +26,6 @@ pub struct View {
     pub service: ServiceData,
     pub status: StatusData,
     pub waiting_lines: Vec<SharedString>,
-    pub downloads: Vec<TransferRow>,
-    pub uploads: Vec<TransferRow>,
     pub history: Vec<HistoryRow>,
     pub issues: IssuesData,
     pub one_action: Vec<ReasonRow>,
@@ -89,12 +87,10 @@ impl View {
             now,
             home: &app.home,
             folder_refusal: app.refusal(),
-            transfers_shown: app.transfers_shown,
             history_shown: app.history_shown,
             search: &app.search,
         };
         let working = status_view::working(list, record);
-        let transfers = record.map(|record| &record.transfers);
         let has_folder = status_view::has_folder(list, record);
         Self {
             window,
@@ -107,8 +103,6 @@ impl View {
             },
             status: status_view::data(&status_input),
             waiting_lines: status_view::waiting_lines(record),
-            downloads: transfers.map(|transfers| status_view::transfer_rows(&transfers.downloads)).unwrap_or_default(),
-            uploads: transfers.map(|transfers| status_view::transfer_rows(&transfers.uploads)).unwrap_or_default(),
             history: status_view::history_rows(record, app.history_shown && working, &app.search, now),
             issues: issues_view::data(record),
             one_action: issues_view::one_action(record),
@@ -147,8 +141,6 @@ pub fn sync_rows<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<
 pub struct Shown {
     accounts: Rc<VecModel<AccountSummary>>,
     waiting_lines: Rc<VecModel<SharedString>>,
-    downloads: Rc<VecModel<TransferRow>>,
-    uploads: Rc<VecModel<TransferRow>>,
     history: Rc<VecModel<HistoryRow>>,
     one_action: Rc<VecModel<ReasonRow>>,
     per_file: Rc<VecModel<PerFileRow>>,
@@ -165,8 +157,6 @@ impl Shown {
         let shown = Self {
             accounts: Rc::default(),
             waiting_lines: Rc::default(),
-            downloads: Rc::default(),
-            uploads: Rc::default(),
             history: Rc::default(),
             one_action: Rc::default(),
             per_file: Rc::default(),
@@ -178,8 +168,6 @@ impl Shown {
         let store = window.global::<Store>();
         store.set_accounts(ModelRc::from(shown.accounts.clone()));
         store.set_waiting_lines(ModelRc::from(shown.waiting_lines.clone()));
-        store.set_downloads(ModelRc::from(shown.downloads.clone()));
-        store.set_uploads(ModelRc::from(shown.uploads.clone()));
         store.set_history(ModelRc::from(shown.history.clone()));
         store.set_one_action(ModelRc::from(shown.one_action.clone()));
         store.set_per_file(ModelRc::from(shown.per_file.clone()));
@@ -215,8 +203,6 @@ impl Shown {
         }
         sync_rows(&self.accounts, view.accounts);
         sync_rows(&self.waiting_lines, view.waiting_lines);
-        sync_rows(&self.downloads, view.downloads);
-        sync_rows(&self.uploads, view.uploads);
         sync_rows(&self.history, view.history);
         sync_rows(&self.one_action, view.one_action);
         sync_rows(&self.conflicts, view.conflicts);

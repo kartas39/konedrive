@@ -69,7 +69,6 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
     store.on_copy_sign_in_link({ let h = handler.clone(); move || h.act(Action::CopySignInLink) });
     store.on_start_service({ let h = handler.clone(); move || h.act(Action::StartService) });
     store.on_show_service_log({ let h = handler.clone(); move || h.act(Action::ShowServiceLog) });
-    store.on_toggle_transfers({ let h = handler.clone(); move || h.act(Action::ToggleTransfers) });
     store.on_toggle_history({ let h = handler.clone(); move || h.act(Action::ToggleHistory) });
     store.on_search({ let h = handler.clone(); move |text| h.act(Action::Search(text.into())) });
     store.on_show_in_folder({ let h = handler.clone(); move |path| h.act(Action::ShowInFolder(path.into())) });

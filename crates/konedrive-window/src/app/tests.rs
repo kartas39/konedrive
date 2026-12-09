@@ -356,7 +356,7 @@ fn status_reads_what_waits_and_a_stopped_folder_what_stays_in_it() {
     let commands = app.action(Action::ShowPage("status".into()), Instant::now() + Duration::from_secs(2));
     assert_eq!(calls(&commands), vec![AccountCall::NotUploadedSummary]);
     app.list.record_mut(FIRST).unwrap().folder.overall_reason = "stopped".into();
-    let commands = app.action(Action::ToggleTransfers, Instant::now() + Duration::from_secs(4));
+    let commands = app.action(Action::Search(String::new()), Instant::now() + Duration::from_secs(4));
     assert_eq!(calls(&commands), vec![AccountCall::UnsentCount(UnsentPurpose::StoppedFolder)]);
 }
 

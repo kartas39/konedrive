@@ -1,7 +1,7 @@
 //! What Status shows of the account chosen: [`data`] and its lists, from the account's record,
 //! the clock and what is open on the page.
 
-use konedrive_dbus::rows::{Event, Transfer};
+use konedrive_dbus::rows::Event;
 use konedrive_text::Client;
 use slint::SharedString;
 
@@ -10,10 +10,7 @@ use crate::account_list::AccountList;
 use crate::account_record::AccountRecord;
 use crate::account_status::{icon, plural, AccountStatus, Action};
 use crate::speed_history::{Series, SpeedHistory};
-use crate::{data_size, folder_text, skip_reason, time_text, CardData, HistoryRow, StatusData, TransferRow};
-
-/// How many of the files moving one way have a row; the rest are counted on one line.
-pub const TRANSFER_ROWS: usize = 3;
+use crate::{data_size, folder_text, skip_reason, time_text, CardData, HistoryRow, StatusData};
 
 /// What Status is drawn from.
 pub struct StatusInput<'a> {
@@ -24,7 +21,6 @@ pub struct StatusInput<'a> {
     pub home: &'a str,
     /// Why the folder picked cannot be the account's.
     pub folder_refusal: &'a str,
-    pub transfers_shown: bool,
     pub history_shown: bool,
     pub search: &'a str,
 }
@@ -248,16 +244,6 @@ pub fn data(input: &StatusInput<'_>) -> StatusData {
         pool
     }
     .into();
-    data.transfers_shown = input.transfers_shown;
-    let (downloads, uploads) = (transfers.downloads.len(), transfers.uploads.len());
-    data.moving_line = if downloads + uploads == 0 {
-        "Nothing moving".to_owned()
-    } else {
-        format!("{downloads} downloading · {uploads} uploading")
-    }
-    .into();
-    data.downloads_more = more(downloads).into();
-    data.uploads_more = more(uploads).into();
 
     data.history_shown = input.history_shown && working;
     data.history_any = !record.activity.is_empty();
@@ -276,15 +262,6 @@ pub fn data(input: &StatusInput<'_>) -> StatusData {
     data
 }
 
-/// "and 2 more": the files moving one way that have no row.
-fn more(count: usize) -> String {
-    if count > TRANSFER_ROWS {
-        format!("and {} more", count - TRANSFER_ROWS)
-    } else {
-        String::new()
-    }
-}
-
 /// Why changes wait and go up by themselves, one line a reason; what can't upload is on Issues.
 pub fn waiting_lines(record: Option<&AccountRecord>) -> Vec<SharedString> {
     let Some(record) = record else { return Vec::new() };
@@ -296,19 +273,6 @@ pub fn waiting_lines(record: Option<&AccountRecord>) -> Vec<SharedString> {
         .map(|row| {
             let why = upload_reason_text(&row.reason);
             if row.count == 1 { format!("1 waits: {why}") } else { format!("{} wait: {why}", row.count) }.into()
-        })
-        .collect()
-}
-
-/// The rows of the first files moving one way.
-pub fn transfer_rows(rows: &[Transfer]) -> Vec<TransferRow> {
-    rows.iter()
-        .take(TRANSFER_ROWS)
-        .map(|row| TransferRow {
-            name: folder_text::name(&row.path).into(),
-            progress_text: format!("{} of {}", data_size::text(row.done), data_size::text(row.total)).into(),
-            fraction: if row.total > 0 { (row.done as f64 / row.total as f64).min(1.0) as f32 } else { 0.0 },
-            indeterminate: row.total == 0,
         })
         .collect()
 }
