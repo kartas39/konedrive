@@ -1,7 +1,8 @@
-//! Which refresh tokens in the wallet no account owns any more (`docs/design/accounts.md`
-//! §4.4): what an adding that failed after storing its token left there, and the token of an
-//! account taken out of `config.toml` by hand. Nothing here asks the wallet or the disk; the
-//! daemon's start deletes what this finds (`daemon::manager::unowned_tokens`).
+//! Which refresh tokens in the wallet no account owns any more, and what is done with each
+//! (`docs/design/accounts.md` §4.4): what an adding that failed after storing its token left
+//! there, and the token of an account taken out of `config.toml` by hand, each with the
+//! account's directory. Nothing here asks the wallet or the disk; the daemon's start does what
+//! this decides (`daemon::manager::unowned_tokens`).
 //!
 //! The wallet is the user's, and another configuration's daemon may keep its accounts' tokens
 //! in it too (the trial of `tests/fuse-probe/try-on-host.sh` beside the installed one), so a
@@ -36,6 +37,40 @@ pub(crate) fn unowned_slots(directories: &[AccountId], accounts: &BTreeSet<Accou
         unowned.push(Slot::V1);
     }
     unowned
+}
+
+/// What the wallet says of an item no account owns, asked without unlocking it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ItemPresence {
+    Present,
+    Absent,
+    /// The wallet gave no answer, or an error.
+    Unknown,
+}
+
+/// What the start does with an item no account owns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Cleanup {
+    /// The token is deleted while the wallet is open, then an account's directory. A token the
+    /// wallet keeps keeps the directory too: it is the record by which the next start finds
+    /// the token.
+    DeleteToken,
+    /// No token is left of the account: its directory goes.
+    RemoveDirectory,
+    /// No token is left of version 1, which has no directory.
+    Nothing,
+    /// The wallet did not say: everything stays for the next start.
+    Wait,
+}
+
+/// What is done with `slot`'s item, which no account owns, when the wallet says `item` of it.
+pub(crate) fn decide(slot: &Slot, item: ItemPresence) -> Cleanup {
+    match (item, slot) {
+        (ItemPresence::Present, _) => Cleanup::DeleteToken,
+        (ItemPresence::Absent, Slot::Account(_)) => Cleanup::RemoveDirectory,
+        (ItemPresence::Absent, Slot::V1) => Cleanup::Nothing,
+        (ItemPresence::Unknown, _) => Cleanup::Wait,
+    }
 }
 
 #[cfg(test)]

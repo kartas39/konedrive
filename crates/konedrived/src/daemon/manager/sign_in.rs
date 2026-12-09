@@ -266,8 +266,8 @@ impl AccountManager {
     /// says how far the making got.
     ///
     /// A stored token the wallet does not let go of stays, and so does the account's
-    /// directory: it is the record by which the next start finds the token and deletes it
-    /// (`AccountManager::remove_unowned_tokens`).
+    /// directory: it is the record by which the next start finds the token and deletes it,
+    /// and the directory after it (`AccountManager::remove_unowned_tokens`).
     async fn unmake(&self, account: &Account, connection: &Connection, unfinished: Unfinished) {
         self.unexport(connection, account, true).await;
         let token_left = match unfinished {

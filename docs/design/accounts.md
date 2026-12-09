@@ -85,7 +85,7 @@ Every object a client may call is on the bus before the bus name is claimed
 6. Every account's folder is brought up, one after another in account order: mounted, and its sync
    started. A panic in one account's bring-up leaves that folder down, saying so, and the next is
    brought up all the same. Beside it, the refresh tokens no account owns any more are deleted
-   from the wallet (§4.4).
+   from the wallet, with their accounts' directories (§4.4).
 7. `main` starts the watchers of the network and of power and metering. When one of the tasks the
    daemon needs ends, it stops as on a signal and exits with a failure, and systemd starts it again
    (`Restart=on-failure`, five seconds later).
@@ -214,27 +214,29 @@ token stays in the daemon's memory, one per account.
 
 A token can outlive its account: an adding that fails after storing it, with a wallet that then
 refuses the delete (§8.2), or an account taken out of `config.toml` by hand. At every start, once
-the bus name is claimed, the daemon deletes the tokens no account owns
-(`daemon/manager/unowned_tokens.rs`; which they are is `account/unowned_token.rs`). Another
-configuration's daemon may keep its accounts' tokens in the same wallet (the host trial of
-`tests/fuse-probe/try-on-host.sh` does), so the wallet is not searched: only the tokens this
-configuration records having made are looked for.
+the bus name is claimed, the daemon deletes the tokens no account owns, then their accounts'
+directories, as `Remove` deletes them (§8.3) (`daemon/manager/unowned_tokens.rs`; which they are,
+and what is done with each, is `account/unowned_token.rs`). Another configuration's daemon may keep
+its accounts' tokens in the same wallet (the host trial of `tests/fuse-probe/try-on-host.sh` does),
+so the wallet is not searched: only the tokens this configuration records having made are looked
+for.
 
 - Account `<id>`'s, where `accounts/<id>/` is in the state directory and the account is neither in
-  `config.toml` as it is read then nor one the daemon runs. The directory stays: it may hold the
-  store of an account taken out of `config.toml` by mistake.
+  `config.toml` as it is read then nor one the daemon runs. Once its token is deleted, or found
+  gone already, the directory goes with what is left in it: an account taken out by hand loses its
+  store, its pins, conflicts and unsent changes with it, and the files in its folder stay.
 - Version 1's, where `config.toml.v1` is there (this file was migrated, §9) and no account's
   `legacy_token` is set.
 
-Nothing is deleted while `config.toml` is missing, cannot be read or is poisoned. Whether an item
-is there is asked without an unlock, and it is deleted only while the wallet is open and asks
-nothing: a locked wallet keeps it, with no prompt, until a start finds the wallet open, and so does
-one that answers the delete with a prompt, which is dismissed unseen. This runs under the
-manager's `changing` lock, so no account is added or removed meanwhile, and each answer of the
-wallet is waited for 10 s at most. The journal says what was deleted, and what waits; nothing
-else shows it. A token whose account was taken out of `config.toml` while the daemon runs stays
-until the next start, and one orphaned by a version before this one, whose directory went
-already, is not found ([decisions.md](decisions.md) §5.14).
+Nothing is deleted while `config.toml` is missing, cannot be read or is poisoned. Whether an item is
+there is asked without an unlock, and it is deleted only while the wallet is open and asks nothing:
+a locked wallet keeps it, with no prompt, until a start finds the wallet open, and so does one that
+answers the delete with a prompt, which is dismissed unseen. The directory stays as long as its
+token does: it is the token's record. This runs under the manager's `changing` lock, so no account
+is added or removed meanwhile, and each answer of the wallet is waited for 10 s at most. The journal
+says what was deleted, and what waits; nothing else shows it. A token whose account was taken out of
+`config.toml` while the daemon runs stays until the next start, and one orphaned by a version before
+this one, whose directory went already, is not found ([decisions.md](decisions.md) §5.14).
 
 ## 5. On the bus
 
@@ -454,8 +456,8 @@ is written before the token is stored, so that a daemon that stops in between le
 account anybody can see, sign in or remove — never a token in the wallet that no account owns.
 A token the wallet refused is not deleted again, which could only show the unlock prompt once
 more. A stored token the wallet refuses to delete stays, and so does `accounts/<id>/`, the record
-by which the next start that finds the wallet open deletes it (§4.4); so does a refused one the
-wallet says, asked with no unlock, that it has all the same.
+by which the next start that finds the wallet open deletes it, and the directory after it
+(§4.4); so does a refused one the wallet says, asked with no unlock, that it has all the same.
 
 **The label** is the account's email, or the first free one of `<email> 2`, `<email> 3`, … when
 another account has it as its label. With no email, or one the rules refuse (longer than 40

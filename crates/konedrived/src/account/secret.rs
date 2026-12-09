@@ -34,9 +34,10 @@ pub trait Wallet: Send + Sync {
     async fn load(&self, slot: &Slot) -> Result<Option<String>, SecretError>;
     async fn store(&self, slot: &Slot, label: &str, secret: &str) -> Result<(), SecretError>;
     async fn delete(&self, slot: &Slot) -> Result<(), SecretError>;
-    /// [`delete`](Self::delete), only while the wallet is open and asks the user nothing: a
-    /// locked wallet, or one that would show a prompt for the delete, is refused
-    /// [`SecretError::Locked`], and no prompt is shown.
+    /// [`delete`](Self::delete), only while the wallet is open and asks the user nothing, and
+    /// with no prompt shown: a locked wallet is refused [`SecretError::Locked`], and an item
+    /// whose delete the wallet would ask the user for is refused [`SecretError::Other`] and
+    /// stays.
     async fn delete_while_open(&self, slot: &Slot) -> Result<(), SecretError>;
 }
 
@@ -267,8 +268,9 @@ impl Wallet for SecretServiceWallet {
     async fn delete_while_open(&self, slot: &Slot) -> Result<(), SecretError> {
         // Through the Secret Service's own calls, not `oo7::dbus::Item::delete`, which shows
         // whatever prompt the wallet answers `Delete` with. A prompt is shown only once its
-        // `Prompt` is called: one the wallet asks for is dismissed instead, unseen. The default
-        // collection is found as `exists` finds it.
+        // `Prompt` is called: one the wallet asks for is dismissed instead, unseen, and only
+        // that item is refused — the wallet is open. The default collection is found as
+        // `exists` finds it.
         let connection = zbus::Connection::session()
             .await
             .map_err(|e| SecretError::Unavailable(e.to_string()))?;
@@ -286,7 +288,7 @@ impl Wallet for SecretServiceWallet {
                 if let Err(e) = prompt.dismiss().await {
                     tracing::debug!("cannot dismiss the wallet's prompt to delete an item: {e}");
                 }
-                return Err(SecretError::Locked);
+                return Err(SecretError::Other("the wallet would ask before deleting it".into()));
             }
         }
         Ok(())

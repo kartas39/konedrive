@@ -2,6 +2,8 @@ use std::collections::BTreeSet;
 
 use super::*;
 
+const GONE: &str = "ba9876543210";
+
 fn id(text: &str) -> AccountId {
     AccountId::new(text)
 }
@@ -47,4 +49,30 @@ fn version_1s_token_no_account_waits_for_is_unowned() {
         unowned_slots(&directories, &accounts(&[]), Version1Owner::Nobody),
         [Slot::Account(id("ba9876543210")), Slot::V1]
     );
+}
+
+/// A token the wallet has is deleted, an account's or version 1's.
+#[test]
+fn a_token_the_wallet_has_is_deleted() {
+    assert_eq!(decide(&Slot::Account(id(GONE)), ItemPresence::Present), Cleanup::DeleteToken);
+    assert_eq!(decide(&Slot::V1, ItemPresence::Present), Cleanup::DeleteToken);
+}
+
+/// An account whose token is gone already: only its directory is left, and it goes.
+#[test]
+fn an_account_with_no_token_left_loses_its_directory() {
+    assert_eq!(decide(&Slot::Account(id(GONE)), ItemPresence::Absent), Cleanup::RemoveDirectory);
+}
+
+/// Version 1's item that is not there leaves nothing to do.
+#[test]
+fn version_1_with_no_token_left_needs_nothing() {
+    assert_eq!(decide(&Slot::V1, ItemPresence::Absent), Cleanup::Nothing);
+}
+
+/// A wallet that does not say: the token and the directory stay for the next start.
+#[test]
+fn a_wallet_that_does_not_say_keeps_everything() {
+    assert_eq!(decide(&Slot::Account(id(GONE)), ItemPresence::Unknown), Cleanup::Wait);
+    assert_eq!(decide(&Slot::V1, ItemPresence::Unknown), Cleanup::Wait);
 }

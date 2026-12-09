@@ -1,6 +1,7 @@
-//! The refresh tokens no account owns any more, deleted from the wallet at the daemon's start
-//! (`docs/design/accounts.md` §4.4): only those this configuration records having made, and
-//! only while the wallet is open. The wallet is in memory; Microsoft is wiremock.
+//! The refresh tokens no account owns any more, deleted from the wallet at the daemon's start,
+//! then their accounts' directories (`docs/design/accounts.md` §4.4): only those this
+//! configuration records having made, and only while the wallet is open. The wallet is in
+//! memory; Microsoft is wiremock.
 
 mod common;
 
@@ -20,6 +21,8 @@ use wiremock::MockServer;
 
 const KEPT: &str = "0123456789ab";
 const GONE: &str = "ba9876543210";
+/// An account gone from `config.toml` whose token is gone already.
+const EMPTIED: &str = "aaaaaaaaaaaa";
 /// An account of another configuration's, which keeps its token in the same wallet.
 const ELSEWHERE: &str = "c0ffee000000";
 
@@ -58,13 +61,14 @@ async fn start(dir: &Path, wallet: &Arc<MemoryWallet>) -> Started {
 }
 
 /// The start deletes the token of an account whose directory is here and which `config.toml`
-/// no longer has, and keeps the directory. The token of an account `config.toml` has, and
-/// one this configuration has no record of, are not touched.
+/// no longer has, then the directory, and the directory of one whose token is gone already.
+/// The token of an account `config.toml` has, and one this configuration has no record of,
+/// are not touched.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_start_deletes_the_token_of_an_account_gone_from_config() {
     let dir = tempfile::tempdir().unwrap();
     write_config(dir.path(), &[(KEPT, "")]);
-    for id in [KEPT, GONE] {
+    for id in [KEPT, GONE, EMPTIED] {
         std::fs::create_dir_all(account_dir(dir.path(), id)).unwrap();
     }
     let wallet = Arc::new(MemoryWallet::default());
@@ -73,8 +77,8 @@ async fn the_start_deletes_the_token_of_an_account_gone_from_config() {
     }
 
     let started = start(dir.path(), &wallet).await;
-    eventually("the token of the account gone from config.toml to be deleted", || {
-        let gone = wallet.current(&slot(GONE)).is_none();
+    eventually("the token and the directory of the account gone from config.toml to be deleted", || {
+        let gone = wallet.current(&slot(GONE)).is_none() && !account_dir(dir.path(), GONE).exists();
         async move { gone }
     })
     .await;
@@ -83,11 +87,12 @@ async fn the_start_deletes_the_token_of_an_account_gone_from_config() {
 
     assert!(wallet.current(&slot(KEPT)).is_some(), "the token of an account config.toml has");
     assert_eq!(wallet.current(&slot(ELSEWHERE)).as_deref(), Some("RT-c0ffee000000"), "another configuration's");
-    assert!(account_dir(dir.path(), GONE).is_dir(), "the directory stays, with the store it may hold");
+    assert!(!account_dir(dir.path(), EMPTIED).exists(), "the directory of an account whose token is gone already");
+    assert!(account_dir(dir.path(), KEPT).is_dir(), "the directory of an account config.toml has");
 }
 
 /// A locked wallet is not unlocked for the clean-up: the token stays until a start finds the
-/// wallet open.
+/// wallet open, and the directory with it, as the record of the token.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_locked_wallet_keeps_the_token_until_a_start_finds_it_open() {
     let dir = tempfile::tempdir().unwrap();
@@ -100,10 +105,12 @@ async fn a_locked_wallet_keeps_the_token_until_a_start_finds_it_open() {
     let started = start(dir.path(), &wallet).await;
     started.daemon.manager.remove_unowned_tokens().await;
     assert_eq!(wallet.current(&slot(GONE)).as_deref(), Some("RT-GONE"));
+    assert!(account_dir(dir.path(), GONE).is_dir());
 
     wallet.set_locked(false);
     started.daemon.manager.remove_unowned_tokens().await;
     assert_eq!(wallet.current(&slot(GONE)), None);
+    assert!(!account_dir(dir.path(), GONE).exists());
 }
 
 /// Nothing is touched while `config.toml` is missing or cannot be read: a configuration that
@@ -122,6 +129,7 @@ async fn nothing_is_touched_without_a_config_that_can_be_read() {
         let started = start(dir.path(), &wallet).await;
         started.daemon.manager.remove_unowned_tokens().await;
         assert_eq!(wallet.current(&slot(GONE)).as_deref(), Some("RT-GONE"), "unreadable: {unreadable}");
+        assert!(account_dir(dir.path(), GONE).is_dir(), "unreadable: {unreadable}");
     }
 }
 
@@ -191,7 +199,7 @@ impl konedrived::daemon::manager::Bus for LockingExports {
 
 /// An adding that fails after its token was stored, with a wallet that refuses the delete:
 /// the account leaves `config.toml`, its directory stays as the record of the token, and the
-/// next start that finds the wallet open deletes the token.
+/// next start that finds the wallet open deletes the token, then the directory.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_adding_whose_token_stays_leaves_it_for_the_next_start() {
     let dir = tempfile::tempdir().unwrap();
@@ -220,10 +228,12 @@ async fn an_adding_whose_token_stays_leaves_it_for_the_next_start() {
 
     assert!(daemon.manager.config().snapshot().accounts.is_empty(), "the account is not in config.toml");
     assert_eq!(wallet.count(), 1, "its token stays: the wallet refused the delete");
-    let directories: Vec<_> = std::fs::read_dir(Paths::in_dir(dir.path()).state_dir.join("accounts")).unwrap().flatten().collect();
-    assert_eq!(directories.len(), 1, "its directory stays as the record of the token");
+    let accounts = Paths::in_dir(dir.path()).state_dir.join("accounts");
+    let directories = || std::fs::read_dir(&accounts).unwrap().flatten().count();
+    assert_eq!(directories(), 1, "its directory stays as the record of the token");
 
     wallet.set_locked(false);
     daemon.manager.remove_unowned_tokens().await;
     assert_eq!(wallet.count(), 0, "a start that finds the wallet open deletes it");
+    assert_eq!(directories(), 0, "and the directory after it");
 }

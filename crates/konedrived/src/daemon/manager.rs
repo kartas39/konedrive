@@ -597,11 +597,15 @@ impl HalfRemoved {
     }
 }
 
-/// Removes an account's own directory, with everything the daemon kept in it.
-fn remove_account_dir(dir: &Path) {
-    if let Err(e) = std::fs::remove_dir_all(dir) {
-        if e.kind() != std::io::ErrorKind::NotFound {
+/// Removes an account's own directory, with everything the daemon kept in it. Whether it is
+/// gone.
+fn remove_account_dir(dir: &Path) -> bool {
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => {
             tracing::warn!("cannot remove {}: {e}", dir.display());
+            false
         }
     }
 }

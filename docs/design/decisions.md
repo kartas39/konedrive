@@ -675,20 +675,21 @@ answer a user already knows, it is followed.
 ### 5.14 A refresh token no account owns is deleted at the start, by this configuration's own record
 
 - **Decision.** At every start the daemon deletes from the wallet the refresh tokens no account
-  owns any more: account `<id>`'s where `accounts/<id>/` is in its state directory and
-  `config.toml` has no such account, and version 1's where `config.toml.v1` is there and no
-  account's `legacy_token` is set. The wallet is not searched, and it is never unlocked for this:
-  a locked wallet keeps the token until a start finds it open. Nothing is deleted while
-  `config.toml` is missing or cannot be read, and the directory stays ([accounts.md](accounts.md)
-  §4.4).
+  owns any more, and then their accounts' directories, as a removal would: account `<id>`'s where
+  `accounts/<id>/` is in its state directory and `config.toml` has no such account, and version
+  1's where `config.toml.v1` is there and no account's `legacy_token` is set. The wallet is not
+  searched, and it is never unlocked for this: a locked wallet keeps the token, and the directory
+  stays with it as its record, until a start finds the wallet open. Nothing is touched while
+  `config.toml` is missing or cannot be read ([accounts.md](accounts.md) §4.4).
 - **Why.** An adding that fails after storing the token, with a wallet that then refuses the
   delete, and an account taken out of `config.toml` by hand, would leave a live credential that
-  nothing shows. The wallet is the user's, and another configuration's daemon may keep its
-  accounts' tokens in it, so only what this configuration made is looked for. The directory may
-  hold the store of an account taken out by mistake.
-- **Trade-off.** A token orphaned by a version before this one, whose directory went already, is
-  not found. A token whose account was taken out of `config.toml` while the daemon runs stays
-  until the next start.
+  nothing shows, and a directory nothing reads. The wallet is the user's, and another
+  configuration's daemon may keep its accounts' tokens in it, so only what this configuration made
+  is looked for.
+- **Trade-off.** An account taken out of `config.toml` by hand loses its store, as a removal does:
+  its pins, conflicts and unsent changes; the files in its folder stay. A token orphaned by a
+  version before this one, whose directory went already, is not found. A token whose account was
+  taken out of `config.toml` while the daemon runs stays until the next start.
 
 ## 6. The desktop
 
