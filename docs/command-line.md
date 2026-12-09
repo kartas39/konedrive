@@ -19,8 +19,9 @@ not read `KONEDRIVE_ACCOUNT`.
 ## Accounts
 
 ```
-konedrivectl account add                        # sign in, in the browser; named by its email
-konedrivectl account add --client-id <id> [--tenant <tenant>]   # with your own app registration
+konedrivectl account add --mode read-only      # sign in, in the browser; named by its email
+konedrivectl account add --mode read-write      # the same, for two-way sync
+konedrivectl account add --mode <mode> --client-id <id> [--tenant <tenant>]   # with your own app registration
 konedrivectl account list                       # id, label, email, sign-in state, mode, app registration, folder
 konedrivectl account app-registration --client-id <id> [--tenant <tenant>]   # change it; --konedrive: back to KOneDrive's own
 konedrivectl account rename bob@outlook.com Family
@@ -29,6 +30,10 @@ konedrivectl status                             # the sign-in state
 konedrivectl logout                             # sign out and delete the stored token
 konedrivectl login                              # sign in again
 ```
+
+- `account add` takes the mode, required, as the window asks for it: `read-only`, or `read-write`
+  for two-way sync, whose sign-in asks Microsoft for permission to change files. `account mode`
+  changes it later; `login` signs in again in the mode the account has.
 
 - `status` prints, for an account: its label, the sign-in state, the state of the account as a
   whole, for an account added with its own app registration its client ID and tenant, the mode,
@@ -40,10 +45,11 @@ konedrivectl login                              # sign in again
   folder stays, with the files that were downloaded and your own. When changes were not sent to
   OneDrive it says how many and asks whether to go on: they stay only on this computer. `--yes`
   skips the question; without a terminal to ask on, the command fails and names `--yes`.
-- Over SSH or without a desktop: `KONEDRIVE_NO_BROWSER=1 konedrivectl account add` (or `login`)
-  opens no browser and prints the address to open elsewhere.
+- Over SSH or without a desktop: `KONEDRIVE_NO_BROWSER=1 konedrivectl account add --mode <mode>`
+  (or `login`) opens no browser and prints the address to open elsewhere.
 - A OneDrive signs in with KOneDrive's own app registration. To add one with your own Microsoft
-  Entra registration: `konedrivectl account add --client-id <id> [--tenant <tenant>]`; it keeps it
+  Entra registration: `konedrivectl account add --mode <mode> --client-id <id> [--tenant
+  <tenant>]`; it keeps it
   until `konedrivectl account app-registration` changes it (user-guide.md, "Your own app
   registration").
 

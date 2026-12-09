@@ -4,7 +4,7 @@ use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 use zbus::{interface, Connection};
 
-use crate::config::AppRegistration;
+use crate::config::{AppRegistration, Mode};
 use crate::dbus::fault::Fault;
 use konedrive_dbus::Refusal;
 use crate::daemon::manager::AccountManager;
@@ -17,12 +17,21 @@ pub struct Accounts {
 #[interface(name = "org.konedrive.Accounts")]
 impl Accounts {
     /// A new account by signing in with the app registration `client_id` at `tenant`, two
-    /// empty strings for konedrive's own: the sign-in's number and the URL to open. How it
-    /// ends: [`sign_in_finished`](Self::sign_in_finished).
+    /// empty strings for konedrive's own, in `mode`, `read-only` or `read-write`: the
+    /// sign-in's number and the URL to open. How it ends:
+    /// [`sign_in_finished`](Self::sign_in_finished).
     #[zbus(out_args("sign_in", "url"))]
-    async fn sign_in(&self, client_id: &str, tenant: &str, #[zbus(connection)] connection: &Connection) -> Result<(u32, String), Fault> {
+    async fn sign_in(
+        &self,
+        client_id: &str,
+        tenant: &str,
+        mode: &str,
+        #[zbus(connection)] connection: &Connection,
+    ) -> Result<(u32, String), Fault> {
         let registration = AppRegistration::parse(client_id, tenant).map_err(|why| Fault::refused(Refusal::InvalidArgs, why))?;
-        Ok(self.manager.sign_in(connection, registration).await?)
+        let mode = Mode::parse(mode)
+            .ok_or_else(|| Fault::refused(Refusal::InvalidArgs, format!("{mode:?} is not a mode: read-only or read-write")))?;
+        Ok(self.manager.sign_in(connection, registration, mode).await?)
     }
 
     /// Cancels the sign-in `sign_in`: whether this call ended it. `false` for a number

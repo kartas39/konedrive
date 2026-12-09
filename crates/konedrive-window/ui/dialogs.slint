@@ -4,7 +4,7 @@
 import { Button, LineEdit, ScrollView, TextEdit } from "std-widgets.slint";
 import { K, Icons } from "theme.slint";
 import { Store, RegistrationCheck } from "store.slint";
-import { KIcon, Label, DimLabel, SmallLabel } from "controls.slint";
+import { KIcon, Label, DimLabel, SmallLabel, RadioRow } from "controls.slint";
 
 // A content dialog: its title, what it asks, what else it holds (its children), and the
 // button that does it, the accent one, beside Cancel. It keeps the keys while it is open:
@@ -21,6 +21,9 @@ export component PromptDialog inherits Rectangle {
     // The dialog's child, a field, comes first among its controls and takes the focus itself as
     // the dialog opens; `focus-child` gives it the focus again.
     in property <bool> child-first;
+    // A child that comes first but leaves the focus to the dialog as it opens: choices of which
+    // none may look chosen, not even by the focus ring. Tab reaches it first.
+    in property <bool> child-takes-focus: true;
     // A child after the first has the focus: Shift+Tab goes back to the one before it.
     in property <bool> later-child-focused;
     callback focus-child();
@@ -35,7 +38,7 @@ export component PromptDialog inherits Rectangle {
         focus-on-click: false;
         focus-on-tab-navigation: false;
         init => {
-            if !root.child-first {
+            if !root.child-first || !root.child-takes-focus {
                 self.focus();
             }
         }
@@ -201,11 +204,56 @@ export component TypedFolderDialog inherits PromptDialog {
     }
 }
 
+// How a OneDrive being added syncs, asked before its sign-in: read-only or two-way sync, nothing
+// chosen until the user chooses, and Sign In… only then, which starts the sign-in in the
+// browser for that mode.
+export component ModeChoiceDialog inherits PromptDialog {
+    // read-only or read-write; empty until one is chosen.
+    property <string> mode;
+    title: Store.window.dialog-title;
+    text: Store.window.dialog-text;
+    accept-text: "Sign In…";
+    accept-enabled: root.mode != "";
+    child-first: true;
+    child-takes-focus: false;
+    later-child-focused: two-way.has-focus;
+    focus-child => {
+        read-only.focus();
+    }
+    accepted => {
+        Store.add-in-mode(root.mode);
+    }
+    VerticalLayout {
+        spacing: 8px;
+        read-only := RadioRow {
+            text: "Read-only";
+            description: "Files from OneDrive arrive and open as usual, but can't be changed here, and nothing is uploaded.";
+            checked: root.mode == "read-only";
+            clicked => {
+                root.mode = "read-only";
+            }
+        }
+        two-way := RadioRow {
+            text: "Two-way sync";
+            description: "What you add, change, rename, move or delete in the folder is uploaded to OneDrive and shows on your other devices.";
+            checked: root.mode == "read-write";
+            clicked => {
+                root.mode = "read-write";
+            }
+        }
+    }
+    DimLabel {
+        text: "You can change this later with Two-way sync on the OneDrive Settings page. Sign In… opens Microsoft's sign-in in your browser.";
+        wrap: word-wrap;
+    }
+}
+
 // An app registration of the user's own in Microsoft Entra: its Application (client) ID and its
 // Directory (tenant) ID, checked by the daemon's rules as they are typed. For adding a OneDrive
-// with it, or for changing the registration of the OneDrive shown (`change`), which opens with
-// what it has, or with what its last change asked for until a change goes through. Sign In…
-// closes it, and the sign-in starts in the browser.
+// with it, whose Next asks how the OneDrive syncs before its sign-in, or for changing the
+// registration of the OneDrive shown (`change`), which opens with what it has, or with what its
+// last change asked for until a change goes through, and whose Sign In… starts the sign-in in
+// the browser.
 export component AppRegistrationDialog inherits PromptDialog {
     in property <bool> change;
     in-out property <string> client-id;
@@ -213,7 +261,7 @@ export component AppRegistrationDialog inherits PromptDialog {
     property <RegistrationCheck> check: Store.registration-check(root.client-id, root.tenant);
     title: Store.window.dialog-title;
     text: Store.window.dialog-text;
-    accept-text: "Sign In…";
+    accept-text: root.change ? "Sign In…" : "Next";
     accept-enabled: root.check.ready;
     child-first: true;
     later-child-focused: tenant-field.has-focus;
@@ -221,7 +269,7 @@ export component AppRegistrationDialog inherits PromptDialog {
         client-id-field.focus();
     }
     accepted => {
-        Store.sign-in-with(root.client-id, root.tenant);
+        Store.registration-accepted(root.client-id, root.tenant);
     }
     Label {
         text: "Application (client) ID";
@@ -234,7 +282,7 @@ export component AppRegistrationDialog inherits PromptDialog {
             self.focus();
         }
         accepted => {
-            Store.sign-in-with(root.client-id, root.tenant);
+            Store.registration-accepted(root.client-id, root.tenant);
         }
     }
     if root.check.client-id-problem != "": SmallLabel {
@@ -250,7 +298,7 @@ export component AppRegistrationDialog inherits PromptDialog {
         text <=> root.tenant;
         placeholder-text: "Empty: any organization and personal accounts";
         accepted => {
-            Store.sign-in-with(root.client-id, root.tenant);
+            Store.registration-accepted(root.client-id, root.tenant);
         }
     }
     if root.check.tenant-problem != "": SmallLabel {

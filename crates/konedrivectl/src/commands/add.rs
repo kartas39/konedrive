@@ -20,11 +20,11 @@ const LAST_WORD: Duration = Duration::from_secs(5);
 /// How a sign-in ended: the outcome and the message of its `SignInFinished`.
 type End = (String, String);
 
-/// `account add`: a new account, added by signing in (`Accounts.SignIn`) with the app
-/// registration `client_id` at `tenant`, KOneDrive's own without them. The daemon makes the
-/// account only once the sign-in has succeeded, names it by its email, and says how the
+/// `account add`: a new account in `mode`, added by signing in (`Accounts.SignIn`) with the
+/// app registration `client_id` at `tenant`, KOneDrive's own without them. The daemon makes
+/// the account only once the sign-in has succeeded, names it by its email, and says how the
 /// sign-in ended in `SignInFinished`; a sign-in that did not succeed made nothing.
-pub(crate) async fn add(daemon: &Daemon, client_id: Option<&str>, tenant: Option<&str>) -> anyhow::Result<()> {
+pub(crate) async fn add(daemon: &Daemon, mode: &str, client_id: Option<&str>, tenant: Option<&str>) -> anyhow::Result<()> {
     // An unreadable configuration first: a sign-in would be refused for it too.
     let accounts = daemon.accounts().await?;
     daemon.check_loaded(&accounts).await?;
@@ -33,7 +33,7 @@ pub(crate) async fn add(daemon: &Daemon, client_id: Option<&str>, tenant: Option
     let mut finished = daemon.manager.receive_sign_in_finished().await?;
     let bus = zbus::fdo::DBusProxy::new(&daemon.connection).await?;
     let mut owners = bus.receive_name_owner_changed_with_args(&[(0, SERVICE_NAME)]).await?;
-    let result = daemon.manager.sign_in(client_id.unwrap_or_default(), tenant.unwrap_or_default()).await;
+    let result = daemon.manager.sign_in(client_id.unwrap_or_default(), tenant.unwrap_or_default(), mode).await;
     let (sign_in, url) = result.map_err(|e| anyhow!(explain_account_error(AccountAction::Add, &e)))?;
     if open_browser() {
         println!("Opening the Microsoft sign-in page in your browser. If it does not open, visit:\n\n  {url}\n");

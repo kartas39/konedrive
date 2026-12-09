@@ -482,12 +482,12 @@ export component SettingsPage inherits Rectangle {
     }
 }
 
-// Adding a OneDrive. With no account yet, what adding one means, and Sign In, which opens
-// Microsoft's sign-in in the browser, or Sign In with Own Application, which asks for the user's
-// own app registration first; one more is added from the switcher, which opens it at once. While
-// it waits, its link can be copied and the sign-in given up; a sign-in that adds nothing says
-// why, with both to try again. Once the account is added, the window shows its Status and the
-// dialog that picks its folder.
+// Adding a OneDrive. With no account yet, what adding one means, and Sign In, which asks how the
+// OneDrive syncs and then opens Microsoft's sign-in in the browser, or Sign In with Own
+// Application, which asks for the user's own app registration first; one more is added from the
+// switcher, whose entries ask the same. While it waits, its link can be copied and the sign-in
+// given up; a sign-in that adds nothing says why, with both to try again. Once the account is
+// added, the window shows its Status and the dialog that picks its folder.
 export component SignInPage inherits Rectangle {
     background: K.page;
     ScrollView {
@@ -510,7 +510,7 @@ export component SignInPage inherits Rectangle {
                     text: "Sign In…";
                     icon: "arrow_right";
                     clicked => {
-                        Store.start-sign-in();
+                        Store.add-onedrive();
                     }
                 }
                 if !Store.sign-in.adding: FormButtonRow {
