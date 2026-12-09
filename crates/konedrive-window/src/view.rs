@@ -72,7 +72,7 @@ impl View {
             service_version_line: list.daemon_build_mismatch().into(),
             dialog: match &app.dialog {
                 Some(dialog) => dialog.kind.as_str(),
-                None if app.folder_dialog_over_window() => "chooseFolder",
+                None if app.folder_dialog_open() => "chooseFolder",
                 None => "",
             }
             .into(),

@@ -634,6 +634,34 @@ fn the_drawer_does_not_open_again_by_itself() {
     assert!(labelled(&window, "Add Account").is_empty(), "the drawer opened again by itself");
 }
 
+/// The desktop's dialog that picks a folder stands on its own, with the window shown: the window
+/// waits under its smoke, which says why, and an account chosen in the sidebar is not taken until
+/// that dialog closes.
+#[test]
+fn the_window_waits_for_a_folder_dialog_on_its_own() {
+    let (window, live) = live(two_accounts());
+    let shown = || live.app.borrow().current().map(|record| record.account.label.clone());
+    let work = || {
+        labelled(&window, "Work")
+            .into_iter()
+            .find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Tab))
+            .expect("Work in the sidebar")
+    };
+    live.act(Action::ChooseFolder);
+    live.app.borrow_mut().message(crate::app::Message::FolderDialogOpened { over_window: false }, std::time::Instant::now());
+    live.show();
+    assert_eq!(window.global::<crate::Store>().get_window().dialog, "chooseFolder");
+    assert_eq!(labelled(&window, "Choose the Folder in the Open Dialog").len(), 1);
+    work().invoke_accessible_default_action();
+    assert_eq!(shown().as_deref(), Some("Personal"));
+
+    live.app.borrow_mut().message(crate::app::Message::FolderPicked(None), std::time::Instant::now());
+    live.show();
+    assert_eq!(window.global::<crate::Store>().get_window().dialog, "");
+    work().invoke_accessible_default_action();
+    assert_eq!(shown().as_deref(), Some("Work"));
+}
+
 /// While the desktop's dialog that picks a folder stands over the window, the window is under a
 /// smoke that says so and takes the keys: Tab reaches only its Type the Path Instead, and
 /// nothing on the page is pressed.
@@ -645,7 +673,7 @@ fn the_window_under_the_folder_dialog_takes_no_keys() {
     live.app.borrow_mut().message(crate::app::Message::FolderDialogOpened { over_window: true }, std::time::Instant::now());
     live.show();
     assert_eq!(window.global::<crate::Store>().get_window().dialog, "chooseFolder");
-    assert_eq!(labelled(&window, "Choose a Folder").len(), 1);
+    assert_eq!(labelled(&window, "Choose the Folder in the Open Dialog").len(), 1);
     live.commands.borrow_mut().clear();
     for _ in 0..5 {
         press(&window, Key::Tab);
@@ -847,7 +875,7 @@ fn a_folder_refused_is_said_in_a_message_that_offers_another() {
         assert_eq!(labelled(&window, &said.reason).len(), 1, "{check:?}: {}", said.reason);
         click(&window, "Choose Another Folder…");
         assert_eq!(*live.commands.borrow(), [Command::ChooseFolder], "{check:?}");
-        assert_eq!(dialog(), "", "{check:?}");
+        assert_eq!(dialog(), "chooseFolder", "{check:?}");
         live.app.borrow_mut().message(Message::FolderPicked(None), std::time::Instant::now());
         live.commands.borrow_mut().clear();
 

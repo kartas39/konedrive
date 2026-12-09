@@ -357,7 +357,7 @@ impl App {
                 let dialog = self.folder_dialog.take();
                 if let (Some(dialog), Some(folder)) = (dialog, folder) {
                     if let Err(refusal) = self.folder_picked(&dialog.account, dialog.replace, folder, &mut commands) {
-                        self.refuse_folder(dialog.account, dialog.replace, refusal, now, &mut commands);
+                        self.refuse_folder(dialog.account, dialog.replace, refusal, &mut commands);
                     }
                 }
             }
@@ -485,19 +485,11 @@ impl App {
         }
     }
 
-    /// The window's own message that the folder picked for `account` cannot be its folder: what
-    /// to choose instead, what is wrong with this one, and Choose Another Folder…, which asks
-    /// again; nothing opens by itself. The account is shown, and the window brought forward: the
-    /// dialog that picked it may have stood on its own, with the window hidden or showing another
-    /// account.
-    fn refuse_folder(&mut self, account: OwnedObjectPath, replace: bool, refusal: FolderRefusal, now: Instant, commands: &mut Vec<Command>) {
-        if self.current_path().as_ref() != Some(&account) {
-            let effects = self.list.select(account.as_str());
-            self.list_effects(effects, commands);
-            // A page the account has nothing on gives way now: one that changes later closes the
-            // message.
-            self.settle(now, commands);
-        }
+    /// The window's own message that the folder picked for `account`, the account shown, cannot be
+    /// its folder: what to choose instead, what is wrong with this one, and Choose Another
+    /// Folder…, which asks again; nothing opens by itself. The window is brought forward: the
+    /// dialog that picked the folder may have stood on its own, with the window hidden.
+    fn refuse_folder(&mut self, account: OwnedObjectPath, replace: bool, refusal: FolderRefusal, commands: &mut Vec<Command>) {
         let kind = if replace { REFUSED_ANOTHER_FOLDER } else { REFUSED_FOLDER };
         self.dialog = Some(Dialog { kind: kind.to_owned(), account: Some(account), refusal: Some(refusal), ..Dialog::default() });
         commands.push(Command::ShowWindow);
@@ -536,15 +528,21 @@ impl App {
         }
     }
 
-    /// The desktop's dialog that picks a folder stands over the window.
+    /// The desktop's dialog that picks a folder stands over the window, as its parent.
     pub fn folder_dialog_over_window(&self) -> bool {
         self.folder_dialog.as_ref().is_some_and(|dialog| dialog.over_window)
+    }
+
+    /// The desktop's dialog that picks a folder is open, over the window or on its own: the
+    /// window is modal until it closes, and takes no action but Type the Path Instead.
+    pub fn folder_dialog_open(&self) -> bool {
+        self.folder_dialog.is_some()
     }
 
     /// A dialog stands over the window, its own or the desktop's: nothing under it can be
     /// pressed, and a click in the tray or on a notification only brings the window forward.
     pub fn dialog_over_window(&self) -> bool {
-        self.dialog.is_some() || self.folder_dialog_over_window()
+        self.dialog.is_some() || self.folder_dialog_open()
     }
 
     fn effects(&mut self, path: &OwnedObjectPath, effects: Effects, commands: &mut Vec<Command>) {
@@ -603,6 +601,12 @@ impl App {
     /// Takes what the user did.
     pub fn action(&mut self, action: Action, now: Instant) -> Vec<Command> {
         let mut commands = Vec::new();
+        // The desktop's dialog that picks a folder is answered first: under the window's smoke,
+        // Type the Path Instead is all there is to press, and no other account, page or adding
+        // takes the place of the one it picks for.
+        if self.folder_dialog_open() && action != Action::TypeFolderInstead {
+            return commands;
+        }
         match action {
             Action::ShowPage(name) => self.show_page(&name),
             Action::SelectAccount(index) => {

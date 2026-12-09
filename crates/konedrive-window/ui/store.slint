@@ -61,8 +61,8 @@ export struct WindowData {
     // modeChoice (how an account being added syncs), ownApplication (adding an account with the
     // user's own app registration), appRegistration (changing it), typedFolder or
     // typedAnotherFolder (a folder typed, with no dialog of the desktop), refusedFolder or
-    // refusedAnotherFolder (a folder picked that cannot be the account's); or chooseFolder, the
-    // desktop's dialog that picks a folder, over the window; or none.
+    // refusedAnotherFolder (a folder picked that cannot be the account's); or chooseFolder, while
+    // the desktop's dialog that picks a folder is open, over the window or on its own; or none.
     dialog: string,
     // The account the dialog is about, at its place in the accounts; or -1.
     dialog-account: int,

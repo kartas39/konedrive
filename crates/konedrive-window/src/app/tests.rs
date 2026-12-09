@@ -256,22 +256,94 @@ fn a_folder_refused_is_said_in_the_window_and_asked_again_only_on_request() {
     assert_eq!(dialog(&app), None);
 }
 
-/// The dialog that picks a folder stood on its own, and meanwhile the window showed another
-/// account, on a page the refused one has nothing on: the message shows the refused account, on
-/// the page it has.
+/// While the desktop's dialog that picks a folder is open, on its own as over the window, the
+/// window is modal: it takes no action, and the tray and a notification show no other account.
+/// Once the dialog closes, each works again.
 #[test]
-fn a_folder_refused_for_an_account_not_shown_shows_it_with_the_message() {
+fn the_window_waits_for_the_open_folder_dialog() {
     let mut app = app(&[FIRST, SECOND]);
-    app.list.record_mut(FIRST).unwrap().folder.path.clear();
-    app.action(Action::ChooseFolder, Instant::now());
-    app.message(Message::FolderDialogOpened { over_window: false }, Instant::now());
-    app.action(Action::SelectAccount(1), Instant::now());
-    app.action(Action::ShowPage(ISSUES.into()), Instant::now());
-    let taken = app.list.record(SECOND).unwrap().folder.path.clone();
-    let commands = app.message(Message::FolderPicked(Some(taken)), Instant::now());
-    assert!(commands.contains(&Command::ShowWindow));
+    let now = Instant::now();
+    app.action(Action::ChooseFolder, now);
+    app.message(Message::FolderDialogOpened { over_window: false }, now);
+    // Every action of the window but Type the Path Instead, the one button of its smoke.
+    let text = || "x".to_owned();
+    let every = [
+        Action::ShowPage(ISSUES.into()),
+        Action::SelectAccount(1),
+        Action::AddAccount,
+        Action::AddWithOwnApplication,
+        Action::AddInMode(READ_WRITE.into()),
+        Action::RetrySignIn,
+        Action::OpenUrl(text()),
+        Action::OpenDialog("rename".into()),
+        Action::CloseDialog,
+        Action::AcceptDialog,
+        Action::Rename(text()),
+        Action::RegistrationAccepted(AppRegistration::default()),
+        Action::SyncNow,
+        Action::Pause(60),
+        Action::Resume,
+        Action::OpenFolder,
+        Action::SyncAnyway,
+        Action::ChooseFolder,
+        Action::FolderTyped(text()),
+        Action::SignInAgain,
+        Action::CancelSignIn,
+        Action::CopySignInLink,
+        Action::StartService,
+        Action::ShowServiceLog,
+        Action::ToggleHistory,
+        Action::Search(text()),
+        Action::ShowInFolder(text()),
+        Action::CloseFreeUpResult,
+        Action::ToggleReason(text()),
+        Action::OpenOnWeb,
+        Action::ShowBoth(text(), text()),
+        Action::DismissConflict(text()),
+        Action::RefreshAccountInfo,
+        Action::SetTwoWay(false),
+        Action::CancelModeSwitch,
+        Action::CancelRegistrationChange,
+        Action::SwitchToReadOnlyNow,
+        Action::KeepTwoWay,
+        Action::SetThumbnails(false),
+        Action::SaveFreeSpaceReserve("1".into()),
+        Action::AddIgnorePattern(text()),
+        Action::RemoveIgnorePattern(text()),
+        Action::SignOut,
+        Action::SetStartAtLogin(true),
+        Action::SetShowProgress(false),
+        Action::SetShowInPlaces(true),
+        Action::SetTrayPerAccount(true),
+        Action::SetCheckVersions(false),
+        Action::SetPauseOnMetered(true),
+        Action::SetOnBattery(1),
+        Action::Quit,
+        Action::CancelAdd,
+        Action::CopyAddLink,
+    ];
+    let desktop = app.desktop.clone();
+    for action in every {
+        assert!(app.action(action.clone(), now).is_empty(), "{action:?}");
+    }
+    assert!(app.show_account(Some(&path(SECOND)), "history", now).is_empty());
+    assert_eq!((app.page, app.current_path(), dialog(&app)), (STATUS, Some(path(FIRST)), None));
+    assert!(!app.history_shown && app.search.is_empty() && app.desktop == desktop);
+
+    app.message(Message::FolderPicked(None), now);
+    app.action(Action::ShowPage(ISSUES.into()), now);
+    assert_eq!(app.page, ISSUES);
+    app.action(Action::SelectAccount(1), now);
+    assert_eq!(app.current_path(), Some(path(SECOND)));
+    app.show_account(Some(&path(FIRST)), "history", now);
     assert_eq!((app.page, app.current_path()), (STATUS, Some(path(FIRST))));
-    assert_eq!(dialog(&app).map(|(kind, _)| kind), Some(REFUSED_FOLDER));
+    app.action(Action::AddWithOwnApplication, now);
+    assert_eq!(dialog(&app), Some((OWN_APPLICATION, "")));
+    app.action(Action::CloseDialog, now);
+    app.action(Action::AddAccount, now);
+    assert_eq!(dialog(&app), Some((MODE_CHOICE, "")));
+    app.action(Action::CloseDialog, now);
+    assert_eq!(app.action(Action::ChooseFolder, now), vec![Command::ChooseFolder]);
 }
 
 /// A folder that stopped is forgotten before the new one, and cannot be the new one itself: its
@@ -383,16 +455,21 @@ fn the_folder_is_typed_instead_of_a_dialog_that_never_shows() {
     assert_eq!(app.dialog.as_ref().map(|dialog| dialog.kind.as_str()), Some(TYPED_FOLDER));
 }
 
-/// Choose Folder pressed again while the dialog is open, by then for another account: the one
-/// dialog picks the folder of the account asked for last.
+/// An account whose sign-in started before the dialog opened is added while it is open: the one
+/// dialog picks the folder of the account asked for last, the one added, now shown.
 #[test]
 fn one_dialog_picks_a_folder_for_the_account_asked_last() {
-    let mut app = app(&[FIRST, SECOND]);
-    let commands = app.action(Action::ChooseFolder, Instant::now());
-    assert_eq!(commands, vec![Command::ChooseFolder]);
-    assert!(app.action(Action::ChooseFolder, Instant::now()).is_empty());
-    app.action(Action::SelectAccount(1), Instant::now());
-    assert!(app.action(Action::ChooseFolder, Instant::now()).is_empty());
+    let mut app = app(&[FIRST]);
+    app.action(Action::AddAccount, Instant::now());
+    app.action(Action::AddInMode(READ_WRITE.into()), Instant::now());
+    app.message(Message::Bus(Event::Daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Ok((3, "https://login".into())) })), Instant::now());
+    assert_eq!(app.action(Action::ChooseFolder, Instant::now()), vec![Command::ChooseFolder]);
+    app.message(
+        Message::Bus(Event::Daemon(DaemonEvent::SignInFinished { number: 3, outcome: "signed-in".into(), message: String::new(), account: SECOND.into() })),
+        Instant::now(),
+    );
+    assert!(!app.message(listed(&[FIRST, SECOND]), Instant::now()).contains(&Command::ChooseFolder));
+    assert_eq!(app.current_path(), Some(path(SECOND)));
     let (_new, new) = empty_folder();
     let commands = app.message(Message::FolderPicked(Some(new.clone())), Instant::now());
     assert!(commands.contains(&Command::Call(Call::Account(path(SECOND), AccountCall::Register(new)))));
@@ -465,12 +542,6 @@ fn a_dialog_keeps_its_account_and_page_against_the_tray_and_notices() {
     app.message(Message::FolderDialogOpened { over_window: true }, Instant::now());
     app.show_account(Some(&path(SECOND)), "history", Instant::now());
     assert_eq!((app.page, app.current_path()), ("accountSettings", Some(path(FIRST))));
-    app.message(Message::FolderPicked(None), Instant::now());
-    // On its own, with the window hidden as it opened: the window is free.
-    app.action(Action::ChooseFolder, Instant::now());
-    app.message(Message::FolderDialogOpened { over_window: false }, Instant::now());
-    app.show_account(Some(&path(SECOND)), "history", Instant::now());
-    assert_eq!((app.page, app.current_path()), (STATUS, Some(path(SECOND))));
 }
 
 /// A dialog closes by itself only when what it asks about is gone: the service stopped, and

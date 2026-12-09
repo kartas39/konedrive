@@ -349,11 +349,12 @@ export component ServiceLogDialog inherits PromptDialog {
     }
 }
 
-// The window under the desktop's dialog that picks a folder, which stands over it: a smoke that
-// takes the clicks and the keys until that dialog closes, and a card in its middle that says
-// what the window waits for. That dialog is the desktop's, in a process of its own: the window
-// cannot bring it forward, so the card says where to find it, and offers to type the folder's
-// path instead, for a dialog that never shows.
+// The window while the desktop's dialog that picks a folder is open, over it or on its own: a
+// smoke that takes the clicks and the keys until that dialog closes, so that no other account or
+// page takes the place of the one it picks for, and a card in its middle that says what the
+// window waits for. That dialog is the desktop's, in a process of its own: the window cannot
+// bring it forward, so the card says where to find it, and offers to type the folder's path
+// instead, for a dialog that never shows.
 export component FolderDialogSmoke inherits Rectangle {
     background: K.dim-overlay;
     FocusScope {
@@ -395,7 +396,7 @@ export component FolderDialogSmoke inherits Rectangle {
                         size: K.icon-medium;
                     }
                     Text {
-                        text: "Choose a Folder";
+                        text: "Choose the Folder in the Open Dialog";
                         color: K.text;
                         font-size: K.subtitle-font;
                         font-weight: 600;
@@ -404,7 +405,7 @@ export component FolderDialogSmoke inherits Rectangle {
                     }
                 }
                 Label {
-                    text: "The dialog that picks the folder of your OneDrive is open: choose a folder there, or cancel it to leave everything as it is.";
+                    text: "The window waits until you choose a folder there, or cancel it to leave everything as it is.";
                     wrap: word-wrap;
                 }
                 DimLabel {
