@@ -284,7 +284,7 @@ impl ItemStore<'_> {
     /// Runs `work` in a transaction of its own and commits what it did; an error leaves
     /// the rows as they were.
     pub(crate) fn write<T>(&mut self, work: impl FnOnce(&Transaction<'_>) -> Result<T, TreeError>) -> Result<T, TreeError> {
-        let tx = self.store.conn.transaction()?;
+        let tx = self.store.begin_write()?;
         let done = work(&tx)?;
         tx.commit()?;
         Ok(done)

@@ -12,7 +12,9 @@
 //! `TreeStore::open_file` sets and the file keeps: a connection opened for reading alone
 //! has it too. In that mode a read transaction reads one snapshot, the last commit at its
 //! first read, whatever other connections commit meanwhile, and no reader waits for the
-//! writer or holds it up. The moment is that of the closure's first read, not of its call.
+//! writer. A reader holds the writer up only a moment, which the writer waits out
+//! (`TreeStore::begin_write`). The moment is that of the closure's first read, not of its
+//! call.
 //! A store in memory has one connection: it is read on its writer's thread, between two
 //! jobs.
 //!

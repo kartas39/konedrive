@@ -83,6 +83,29 @@ fn path(store: &mut TreeStore, id: LocalItemId) -> Option<PathBuf> {
     store.item_store().find_path(id).unwrap()
 }
 
+/// A change that meets the write lock held a moment by another connection waits for it,
+/// as long as the busy timeout lets it, and is not refused `SQLITE_BUSY` (#364). A reader
+/// of a store in a file holds that lock a moment when it read the log's header while the
+/// writer was changing it. A change reads its rows before it writes: begun as a read, its
+/// transaction would be refused at the first write, with no wait.
+#[test]
+fn a_change_waits_for_the_write_lock_another_connection_holds_a_moment() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tree.sqlite");
+    let mut store = TreeStore::open(&path).unwrap();
+    let file = make_file(&mut store, ROOT, "a");
+    let other = rusqlite::Connection::open(&path).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let released = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        other.execute_batch("COMMIT").unwrap();
+    });
+    let moved = store.item_store().apply(&LocalVersionChange::Moved { item: file, place: place(ROOT, "b"), is_name_ignored: false });
+    released.join().unwrap();
+    assert_eq!(moved.unwrap(), file);
+    assert_eq!(names(&mut store, ROOT), ["b"]);
+}
+
 /// The root of the folder is item 1 in a new store: a directory the folder shows, with no
 /// place, no binding and the empty path.
 #[test]
