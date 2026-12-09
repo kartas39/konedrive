@@ -43,6 +43,9 @@ KOneDrive is in beta. Packages are built for Debian 12 and 13, Ubuntu 26.04 and 
 Tumbleweed and Leap 16, and Fedora 44 and 45, on x86_64 and arm64.
 
 Add KOneDrive's package repository and install. The system's updates then bring every release.
+The first time, dnf and zypper show KOneDrive's key and ask whether to trust it: answer yes only
+if its fingerprint is `145E 4B52 8FDC 2ED9 8ADF 58EE C379 20A8 9213 8E88` (zypper: `a`, trust
+always).
 
 ```
 # Fedora
@@ -74,7 +77,7 @@ sudo apt install konedrive konedrive-kde
 Without Dolphin, and on Debian 12, install `konedrive` alone.
 
 Open **KOneDrive** from the launcher, choose read-only or two-way sync, sign in, and choose an
-empty folder. The key's fingerprint, the packages on the
+empty folder. The packages on the
 [release page](https://github.com/kartas39/konedrive/releases/latest), upgrading and removing:
 see the [user guide](docs/user-guide.md#install).
 

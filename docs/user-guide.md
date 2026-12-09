@@ -27,6 +27,11 @@ Add KOneDrive's package repository once, then install both packages. After that 
 updates bring every new release. The repository serves Fedora 44 and 45, openSUSE Tumbleweed,
 Leap 16.0 and 16.1, Debian 12 and 13, and Ubuntu 26.04 LTS and 26.10, on x86_64 and arm64.
 
+The packages and the repository are signed with KOneDrive's key, and the package manager checks
+them with it. Its fingerprint is `145E 4B52 8FDC 2ED9 8ADF 58EE C379 20A8 9213 8E88`. The first
+time, dnf and zypper show the key and ask whether to trust it: answer yes only if it has this
+fingerprint (zypper: `a`, trust always).
+
 Fedora:
 
 ```
@@ -58,10 +63,7 @@ sudo apt update
 sudo apt install konedrive konedrive-kde
 ```
 
-Without Dolphin, and on Debian 12, install `konedrive` alone. The first time, dnf and zypper ask
-whether to trust KOneDrive's key and show its fingerprint: answer yes if it is
-`145E 4B52 8FDC 2ED9 8ADF 58EE C379 20A8 9213 8E88` (zypper: `a`, trust always). The packages and
-the repository are signed with it, and the package manager checks them.
+Without Dolphin, and on Debian 12, install `konedrive` alone.
 
 **Without the repository**, download the packages for your system from the
 [latest release](https://github.com/kartas39/konedrive/releases/latest). `uname -m` prints your
