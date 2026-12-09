@@ -31,6 +31,26 @@ impl AccountService {
     /// `SetAppRegistration`, a `SetMode` that starts a sign-in or makes a signed-in account
     /// read-only, or `CancelSignIn` gives it up: then it ends saying nothing.
     pub async fn set_app_registration(self: &Arc<Self>, client_id: &str, tenant: &str) -> Result<String, AccountError> {
+        let started = self.change_app_registration(client_id, tenant, async |oauth| self.start_in_browser(oauth).await).await?;
+        Ok(started.unwrap_or_default())
+    }
+
+    /// [`set_app_registration`](Self::set_app_registration), whose sign-in is with a device
+    /// code: the code, where to enter it and how long it works; `None` for the registration
+    /// the account has already. Refused `Failed` when Microsoft gives no code for the new
+    /// registration, which then needs "Allow public client flows".
+    pub async fn set_app_registration_with_device_code(self: &Arc<Self>, client_id: &str, tenant: &str) -> Result<Option<UserCode>, AccountError> {
+        self.change_app_registration(client_id, tenant, async |oauth| Self::start_with_device_code(oauth).await).await
+    }
+
+    /// [`set_app_registration`](Self::set_app_registration), whose sign-in `start` starts: what
+    /// it gave to tell the user, `None` for the registration the account has already.
+    async fn change_app_registration<A>(
+        self: &Arc<Self>,
+        client_id: &str,
+        tenant: &str,
+        start: impl AsyncFnOnce(OAuthClient) -> Result<(Attempt, A), SignInFailure>,
+    ) -> Result<Option<A>, AccountError> {
         let registration =
             AppRegistration::parse(client_id, tenant).map_err(|why| AccountError::InvalidAppRegistration(why.into()))?;
         if self.is_retired() {
@@ -42,7 +62,7 @@ impl AccountService {
             // first, so the registration is asked again: then this is a change like any other.
             self.cancel_sign_in().await;
             if self.state.get().registration == registration {
-                return Ok(String::new());
+                return Ok(None);
             }
         }
         // The sign-in is taken only for the account's recorded drive: with none recorded it
@@ -52,17 +72,16 @@ impl AccountService {
                 return Err(AccountError::Failed(format!("{DRIVE_NOT_KNOWN_FOR_CHANGE} ({e})")));
             }
         }
-        let browser = Attempt::bind(self.oauth_client(&registration, self.sign_in_mode()))
+        let (attempt, told) = start(self.oauth_client(&registration, self.sign_in_mode()))
             .await
             .map_err(|failure| AccountError::Failed(failure.to_string()))?;
-        let url = self.authorize_url(&browser);
         let (cancel_tx, cancel_rx) = oneshot::channel();
         let generation = {
             let mut session = self.session.lock().await;
             if self.is_retired() {
                 return Err(AccountError::Failed(RETIRED.into()));
             }
-            // One sign-in at a time: the one waiting for its browser gives way to this one,
+            // One sign-in at a time: the one waiting for its tokens gives way to this one,
             // and a sign-in of a signed-out account leaves it signed out, as a cancel does.
             session.generation += 1;
             if let Some(previous) = session.cancel.replace(cancel_tx) {
@@ -76,14 +95,14 @@ impl AccountService {
             });
             session.generation
         };
-        let oauth = browser.oauth.clone();
-        let attempt = SignInAttempt { browser, cancel: cancel_rx, generation };
+        let oauth = attempt.oauth().clone();
+        let attempt = SignInAttempt { attempt, cancel: cancel_rx, generation };
         let this = Arc::clone(self);
         tokio::spawn(async move { this.finish_app_registration_change(attempt, registration, oauth).await });
-        Ok(url)
+        Ok(Some(told))
     }
 
-    /// The browser's answer to a change of registration, and what it leads to. `oauth` is the
+    /// The tokens of a change of registration, and what they lead to. `oauth` is the
     /// client the sign-in was made with: the one every refresh uses once the change is made.
     async fn finish_app_registration_change(&self, attempt: SignInAttempt, registration: AppRegistration, oauth: OAuthClient) {
         let generation = attempt.generation;
@@ -101,20 +120,21 @@ impl AccountService {
     /// stored, or `config.toml` written back when the wallet does not take it; the new client
     /// and token in use. Then the account takes the registration, is signed in, and what the
     /// sign-in granted decides its mode. Anything else changes nothing but `LastError`.
-    /// `browser` is told which it was; a change that is dropped says nothing.
+    /// `browser`, a sign-in in the browser's, is told which it was; a change that is dropped
+    /// says nothing.
     async fn commit_app_registration(
         &self,
         generation: u64,
         registration: AppRegistration,
         oauth: OAuthClient,
         tokens: TokenResponse,
-        browser: Answer,
+        browser: Option<Answer>,
     ) {
         let asked = oauth.scope();
         let SignedIn { tokens, refresh_token, identity } = match attempt::confirm(tokens, self.graph()).await {
             Ok(signed_in) => signed_in,
             Err(failure) => {
-                return self.abort_app_registration_change(generation, AppRegistrationFailure::Failed(failure), Some(browser)).await
+                return self.abort_app_registration_change(generation, AppRegistrationFailure::Failed(failure), browser).await
             }
         };
         let session = self.session.lock().await;
@@ -128,7 +148,7 @@ impl AccountService {
         };
         if let Some(why) = refusal {
             drop(session);
-            return self.abort_app_registration_change(generation, why, Some(browser)).await;
+            return self.abort_app_registration_change(generation, why, browser).await;
         }
         if let Some(email) = &identity.email {
             self.secrets.describe(email);
@@ -166,7 +186,7 @@ impl AccountService {
         };
         if let Err(why) = self.tokens.replace_client(oauth, &refresh_token, &tokens, write, undo).await {
             drop(session);
-            return self.abort_app_registration_change(generation, why, Some(browser)).await;
+            return self.abort_app_registration_change(generation, why, browser).await;
         }
         self.state.update(|s| {
             s.registration = registration;
@@ -177,7 +197,9 @@ impl AccountService {
         self.record_live_drive(identity.drive.as_str());
         self.note_granted(asked, &tokens.granted(asked));
         drop(session);
-        browser.say(CHANGED);
+        if let Some(browser) = browser {
+            browser.say(CHANGED);
+        }
         tracing::info!("the account {:?} signs in with another app registration now", self.id);
         self.refresh_account_info().await;
     }

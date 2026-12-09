@@ -48,6 +48,11 @@ pub trait Accounts {
     /// any other mode, and `Failed` when `config.toml` cannot be read or the listener cannot
     /// be bound.
     fn sign_in(&self, client_id: &str, tenant: &str, mode: &str) -> zbus::Result<(u32, String)>;
+    /// [`sign_in`](Self::sign_in) with a device code, entered on any device: its number, the
+    /// code, the address to enter it at, and how many seconds it works for. It ends and is
+    /// cancelled as `sign_in`'s is. Refused as `sign_in` is, and `Failed` when Microsoft gives
+    /// no code.
+    fn sign_in_with_device_code(&self, client_id: &str, tenant: &str, mode: &str) -> zbus::Result<(u32, String, String, u32)>;
     /// Cancels the sign-in `sign_in`: `true` when this call ended it, and `cancelled`
     /// follows. `false` for a number that is not under way, which includes a sign-in whose
     /// account is being made at that moment: its own `SignInFinished` says how it ended.
@@ -133,6 +138,9 @@ pub trait Files {
 )]
 pub trait Account {
     fn begin_sign_in(&self) -> zbus::Result<String>;
+    /// [`begin_sign_in`](Self::begin_sign_in) with a device code: the code, the address to
+    /// enter it at on any device, and how many seconds it works for.
+    fn begin_sign_in_with_device_code(&self) -> zbus::Result<(String, String, u32)>;
     fn cancel_sign_in(&self) -> zbus::Result<()>;
     fn sign_out(&self) -> zbus::Result<()>;
     fn refresh_info(&self) -> zbus::Result<()>;
@@ -144,6 +152,9 @@ pub trait Account {
     /// `NotSignedIn`, or `Failed` for an account whose drive is not known and cannot be
     /// asked for now (`dbus/org.konedrive.Account.xml`).
     fn set_mode(&self, mode: &str, force: bool) -> zbus::Result<String>;
+    /// [`set_mode`](Self::set_mode), whose sign-in is with a device code: the code, the
+    /// address and how many seconds it works for, all empty and 0 when none is needed.
+    fn set_mode_with_device_code(&self, mode: &str, force: bool) -> zbus::Result<(String, String, u32)>;
     /// Changes the account's app registration to `client_id` at `tenant`, two empty strings
     /// for KOneDrive's own: the URL of the sign-in with it, empty for the registration the
     /// account has already. Nothing changes until that sign-in reaches the account's own
@@ -151,6 +162,10 @@ pub trait Account {
     /// one, and otherwise [`last_error`](Self::last_error) says why not
     /// (`dbus/org.konedrive.Account.xml`).
     fn set_app_registration(&self, client_id: &str, tenant: &str) -> zbus::Result<String>;
+    /// [`set_app_registration`](Self::set_app_registration), whose sign-in is with a device
+    /// code: the code, the address and how many seconds it works for, all empty and 0 for
+    /// the registration the account has already.
+    fn set_app_registration_with_device_code(&self, client_id: &str, tenant: &str) -> zbus::Result<(String, String, u32)>;
 
     /// The last element of the object path.
     #[zbus(property)]
