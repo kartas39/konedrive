@@ -1,6 +1,7 @@
 # The tests of every pull request (they go into main, the one branch): the
 # daemon's unit tests and the window's (on the runner itself), and the Dolphin
-# plugins' (in a Fedora container, where Qt and KDE Frameworks are new enough).
+# plugins' (in a Debian 13 container, with the oldest Qt and KDE Frameworks the
+# packages serve).
 # The catalogue of sentences has its own job in structure.yml.
 #
 # A release itself runs no test of the code (release.yml, docs/releasing.md).
@@ -19,8 +20,7 @@ concurrency:
 
 env:
   # The Rust the tests run with, fixed so that a new compiler does not fail a
-  # pull request by itself; structure.yml uses the same. The packages are built
-  # with each Fedora's own (release.yml).
+  # pull request by itself; structure.yml and release.yml use the same.
   RUST_VERSION: "1.98.1"
   CARGO_INCREMENTAL: "0"
 
@@ -115,21 +115,25 @@ jobs:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --locked -p konedrive-window --no-deps --document-private-items
 
-  # The Dolphin plugins, with the libraries the packages are built with. Their
-  # tests use private buses and an offscreen display.
+  # The Dolphin plugins, with the libraries the packages are built with: Debian
+  # 13's, the oldest Qt and KDE Frameworks of the releases (release.yml). Their
+  # tests use private buses and an offscreen display, and draw the emblems with
+  # Qt's SVG icon engine and the Breeze icons.
   dolphin:
     runs-on: ubuntu-latest
-    container: fedora:45
+    container: debian:13
     timeout-minutes: 60
     steps:
-      - name: Install the tools
-        run: dnf -y install git dbus-daemon util-linux shadow-utils 'dnf-command(builddep)'
+      - name: Install the tools and the build dependencies
+        run: |
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            git ca-certificates dbus-daemon build-essential cmake extra-cmake-modules gettext \
+            qt6-base-dev libkf6kio-dev libkf6coreaddons-dev libkf6i18n-dev \
+            qt6-svg-plugins breeze-icon-theme
 
       - name: Check out
         uses: actions/checkout@v7
-
-      - name: Install the build dependencies
-        run: dnf -y builddep packaging/rpm/konedrive.spec
 
       # Not as root, which the container's steps run as: a test of a file that
       # cannot be written means nothing to root.
