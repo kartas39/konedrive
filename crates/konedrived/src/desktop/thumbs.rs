@@ -1,7 +1,7 @@
 //! Thumbnails from OneDrive: Graph's own thumbnail of every file of a type a thumbnail is
 //! made for — images, videos and documents (the store's `HAS_THUMBNAIL_TYPE`) — written
 //! into the freedesktop thumbnail cache under the name KIO looks for
-//! (`docs/kio-behavior.md`), so that Dolphin draws it without opening — and so
+//! (`docs/design/desktop.md` §8), so that Dolphin draws it without opening — and so
 //! downloading — the file. In the background, a few requests at once and none while
 //! anything else has work for OneDrive ([`request_start`]): a thumbnail is a request to the
 //! Graph API, and takes no slot of the account's transfer pool.
@@ -50,7 +50,7 @@ use konedrive_tree::{LocalItemId, Store, ThumbnailCandidate as Wanted};
 const TIMER_PERIOD: Duration = Duration::from_secs(600);
 
 /// The cache directories KIO consults, and the longest edge of each
-/// (`docs/kio-behavior.md` §A). `xx-large` is deliberately absent: it would be a second
+/// (`docs/design/desktop.md` §8). `xx-large` is deliberately absent: it would be a second
 /// request per file (`docs/design/desktop.md` §8).
 pub(crate) const SIZES: &[(&str, u32)] = &[("normal", 128), ("large", 256), ("x-large", 512)];
 /// The one size asked of Graph; the smaller ones are scaled from it.
@@ -497,7 +497,7 @@ fn find_cached_sizes(cache: &Path, file: &Path) -> std::io::Result<Vec<&'static 
 }
 
 /// The name of the file at `file`'s thumbnail in the directory of each size: the MD5 of
-/// its URI ([`file_uri`]), as KIO names it (`docs/kio-behavior.md` §A).
+/// its URI ([`file_uri`]), as KIO names it (`docs/design/desktop.md` §8).
 fn thumbnail_name(file: &Path) -> String {
     format!("{:x}.png", md5::Md5::digest(file_uri(file).as_bytes()))
 }
