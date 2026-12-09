@@ -1,94 +1,71 @@
 # Code map
 
-Where everything is: every crate, directory and file with one line each, where its tests are, and
-how each suite is run. The rules this structure is kept by are in
-[`CONTRIBUTING.md`](../CONTRIBUTING.md), "The structure of the code".
-
-A change that adds, moves or removes a file changes its line here.
+Where everything is: each crate and directory, and each file with a line of its own. When you add,
+move or remove a file, change its line here in the same change. The rules the code is kept by are
+in [CONTRIBUTING.md](../CONTRIBUTING.md#the-structure-of-the-code). The words used here are in the
+[glossary](design/README.md#glossary). How to run each test suite: [developing.md](developing.md#tests).
 
 ## How to read it
 
-- A heading names a directory; the files under it are named from that directory.
-- `[tests]` after a Rust file `x.rs` means its unit tests are in `x/tests.rs`, or in `x/tests/`
-  by topic. After `mod.rs`, `lib.rs` or `main.rs` it means `tests.rs` or `tests/` in the same
-  directory. A `tests.rs` has no line of its own; the files of a `tests/` directory have.
-- What a layer is, what state it owns and what of it is tested without the rest is said in the
-  module doc at the top of its `mod.rs` (for the store: `item_store.rs`, `step_memory.rs`,
-  `sync_plan.rs`). [`docs/design/`](design/README.md) says what the parts are, what holds
-  between them, and why.
-
-## The words
-
-| Word | What it is |
-|---|---|
-| sync folder | the folder an account's OneDrive is shown in: a FUSE mount the daemon serves |
-| backing directory | the directory on disk the mount lies over: the downloaded copies and what the user made here |
-| item | one file or directory the folder shows or OneDrive has |
-| local item id | the number the store gives an item, never reused; it is the kernel's node id too |
-| binding | which item a OneDrive item (a drive id and an item id) belongs to |
-| version | what an item is on one side: its place and, for a file, its content |
-| local, OneDrive, synced version | what the folder shows; what OneDrive had when last asked; what the two sides last agreed on |
-| sync plan | the steps that make the local and the OneDrive versions agree again; a pure function of rows |
-| step | one thing the plan does: towards OneDrive (a request to Graph), towards the folder, or of the rows alone |
-| listing | OneDrive's delta listing, written into the rows page by page |
-| step memory | what a step keeps of an item between tries and across a stop: no source of truth |
+- A heading names a directory. The files under it are named from that directory.
+- `[tests]` after `x.rs` means its unit tests are in `x/tests.rs`, or in `x/tests/` by topic.
+  After `mod.rs`, `lib.rs` or `main.rs`, it means `tests.rs` or `tests/` in the same directory. A
+  `tests.rs` has no line of its own; each file of a `tests/` directory has one.
+- The module doc at the top of a layer's `mod.rs` says what the layer does, what state it owns
+  and which tests check it alone. For the store, read `item_store.rs`, `step_memory.rs` and
+  `sync_plan.rs`. What the parts are and why: [design/](design/README.md).
 
 ## The parts
 
 | Part | What it is |
 |---|---|
-| `crates/konedrived` | The user's daemon: sign-in, the sync folder as a FUSE mount, the sync by the plan, the D-Bus API |
-| `crates/konedrivectl` | The command line: everything the window can do |
-| `crates/konedrive-graph` | Sign-in with Microsoft and everything that talks to Microsoft Graph |
-| `crates/konedrive-tree` | The store (SQLite): a row per item with its three versions, the step memory, and the sync plan |
-| `crates/konedrive-fs` | A folder's files on the local filesystem: konedrive's extended attributes and modes, the feature probe |
-| `crates/konedrive-reason` | Why a change is kept back: the reasons, their spellings and groups |
-| `crates/konedrive-dbus` | D-Bus names and client proxies of the daemon, for `konedrivectl` and tests |
-| `crates/konedrive-text` | What the codes mean, in words: the one catalogue of sentences, and the Dolphin plugins' C++ generated from it |
-| `crates/konedrive-window` | The window and its tray icons (Slint) |
+| `crates/konedrived` | The daemon: sign-in, the sync folder as a FUSE mount, the sync, the D-Bus API |
+| `crates/konedrivectl` | The command line |
+| `crates/konedrive-window` | The window and its tray icons, in Slint |
+| `crates/konedrive-graph` | Sign-in with Microsoft, and every request to Microsoft Graph |
+| `crates/konedrive-tree` | The store, in SQLite: a row per item, the step memory, the sync plan |
+| `crates/konedrive-fs` | A folder's files on disk: extended attributes, modes, the filesystem probe |
+| `crates/konedrive-reason` | Why a change is kept back: the reasons and how they are spelled |
+| `crates/konedrive-dbus` | The D-Bus names and client proxies, for the clients and the tests |
+| `crates/konedrive-text` | The sentences for the codes, and the Dolphin plugin's C++ made from them |
 | `dbus/` | The D-Bus interfaces as XML: the contract between the daemon and its clients |
-| `dolphin/` | The Dolphin plugins: overlay emblems and the context menu |
-| `vendor/fuser` | The `fuser` crate with one change (`vendor/fuser/README.konedrive.md`); not mapped here |
-| `tests/fuse-probe` | The VM suite: a sync folder mounted for real, in a virtme-ng VM |
-| `tests/write-account` | The guarded harness for the test account |
-| `tests/stress`, `tests/kio` | Tools run by hand, and the probes of KIO |
-| `scripts/`, `packaging/`, `.github/` | Building, installing, the RPM packages, the workflows |
+| `dolphin/` | The Dolphin plugins: emblems and the context menu |
+| `vendor/fuser` | The `fuser` crate with one change (`vendor/fuser/README.konedrive.md`); not mapped |
+| `tests/fuse-probe` | The VM suite: a sync folder mounted for real, in a VM |
+| `tests/write-account` | The guarded upload harness, for a test account |
+| `tests/stress`, `tests/kio` | Tools run by hand |
+| `scripts/`, `packaging/`, `.github/` | Building, installing, the RPM and Debian packages, CI |
 
-Which crate uses which, lowest first: `konedrive-fs` and `konedrive-reason` (which use nothing);
-`konedrive-graph`; `konedrive-tree` (uses `konedrive-fs` and `konedrive-reason`; it does not
-know `konedrive-graph`); `konedrive-dbus`; `konedrive-text` (uses `konedrive-reason` and
-`konedrive-dbus`); then `konedrived` (which uses `konedrive-text` in its tests only),
-`konedrivectl` and `konedrive-window` (which uses `konedrive-tree` in its tests only).
+Which crate uses which:
+
+- `konedrive-fs`, `konedrive-reason`, `konedrive-graph` and `konedrive-dbus` use no crate of
+  ours.
+- `konedrive-tree` uses `konedrive-fs` and `konedrive-reason`. It does not know
+  `konedrive-graph`.
+- `konedrive-text` uses `konedrive-reason` and `konedrive-dbus`.
+- `konedrived` uses `konedrive-dbus`, `konedrive-fs`, `konedrive-graph` and `konedrive-tree`.
+- `konedrivectl` uses `konedrive-dbus`, `konedrive-reason` and `konedrive-text`. Its tests also
+  use `konedrived`, `konedrive-graph` and `konedrive-tree`.
+- `konedrive-window` uses `konedrive-dbus` and `konedrive-text`. Its tests also use
+  `konedrive-tree`.
 
 ## How a change travels
 
-- **A program changes the sync folder**: `mount/kernel_requests.rs` takes the kernel's request;
+- **A program changes the folder.** `mount/kernel_requests.rs` takes the kernel's request.
   `mount/item_write_operations/` changes the backing directory and writes the item's local
-  version (`konedrive-tree`, `item_store.rs`); the plan's task is woken.
-- **OneDrive changes**: `listing/` writes each page of the delta listing into the OneDrive
-  versions of the rows, and wakes the plan's task.
-- **The plan's task** (`sync_plan_task/`) reads the rows that differ, calls `make_sync_plan`
-  (`konedrive-tree`, `sync_plan.rs`) and hands each step to its runner: `onedrive_steps/`,
-  `folder_steps/`, or `sync_plan_task/row_steps.rs`. A step's commit
-  (`item_store/step_commit.rs`) writes the rows only if they are still what it was planned from.
-- **A program reads a file that is not on disk**: `mount/item_read_origin.rs` decides;
-  `mount/item_range_fetcher.rs` fetches a range, `mount/item_downloader.rs` the whole file,
-  through `content_source/`.
-- **What the bus shows** of all this: `upload_queue/` and `status/`, answered by
-  `account_folder/` through the wrappers in `dbus/`.
-
-## How each suite is run
-
-| Suite | Command | What it covers |
-|---|---|---|
-| The Rust workspace | `cargo test --workspace` | The unit tests of every crate and the integration tests in `crates/*/tests/`, on private buses, temporary directories and wiremock; nothing is mounted |
-| One crate, or one test binary | `cargo test -p konedrived --lib`, `cargo test -p konedrivectl --test sync_cli` | The same, narrowed while working on one part |
-| The development build's tests | `cargo test -p konedrived -p konedrivectl --features konedrived/dev-tools,konedrivectl/dev-tools` | The token export and the signed-out account (`dbus/token_export.rs`, `dbus/dev_tools.rs`, `konedrivectl dev`) |
-| The window | `cargo test -p konedrive-window` | Its decisions, its connections against fakes on private buses, and its pages on Slint's testing backend, with no display |
-| The Dolphin plugins | `cmake -S dolphin -B build/dolphin -DBUILD_TESTING=ON && cmake --build build/dolphin && ctest --test-dir build/dolphin --output-on-failure` | `dolphin/tests/` |
-| The VM suite | `tests/fuse-probe/run.sh [<group>…]`; `ONLY="<scenario>"` for one scenario | The daemon's service and `konedrivectl` over a sync folder that is mounted for real, on ext4 in a virtme-ng VM, over the fake OneDrive: nothing is mounted on the host. Groups: `service`, `mounted_folder`, `file_writes`, `file_reads`, `daemon_restarts`, `cli`; by name only, `kio_trash` |
-| The test account | `konedrive-write-test` (`tests/write-account`) | Writes to OneDrive itself, through the guards; rare, never the user's real account |
-| The structure | `scripts/check-structure.sh` | The files over the advised sizes (listed only), tests outside source files, the daemon's layer order, locks, the tests a module names |
+  version into its row (`konedrive-tree`, `item_store.rs`). Then the plan's task wakes.
+- **OneDrive changes.** `listing/` writes each page of the delta listing into the rows' OneDrive
+  versions, and wakes the plan's task.
+- **The plan's task** (`sync_plan_task/`) reads the rows that differ and calls `make_sync_plan`
+  (`konedrive-tree`, `sync_plan.rs`). It hands each step to its runner: `onedrive_steps/`,
+  `folder_steps/` or `sync_plan_task/row_steps.rs`. A step's commit
+  (`item_store/step_commit.rs`) writes the rows only if they are still what the step was planned
+  from.
+- **A program reads a file that is not on disk.** `mount/item_read_origin.rs` decides where the
+  bytes come from. `mount/item_range_fetcher.rs` fetches a range, and `mount/item_downloader.rs`
+  the whole file, through `content_source/`.
+- **The bus** shows all this through `upload_queue/` and `status/`. `account_folder/` answers,
+  through the wrappers in `dbus/`.
 
 ## `crates/konedrived`: the daemon
 
@@ -484,6 +461,10 @@ The task of a folder's sync plan: one per folder, in either access mode.
 - `missing_pinned_files.rs` — `MissingPinnedFiles`: whether a pinned file may be missing its
   content, which is when a plan's reading scans below the pinned directories. `[tests]`
 - `step_choice.rs` — `decide_steps_to_start`: which steps of a plan start now. `[tests]`
+- `disk_space.rs` — whether a pinned file's download leaves the free space the account keeps on
+  the disk; a download that does not fit waits. `[tests]`
+- `first_filling.rs` — the first filling of a folder, until every item of the first listing is
+  shown: two events in the activity log instead of one per item. `[tests]`
 - `step_runners.rs` — the three runners as the task takes them: one seam.
 - `row_steps.rs` — the runner of the steps of the rows alone, among them the hash of a local
   content.
@@ -681,6 +662,8 @@ Integration tests: the compiled binary against a daemon on a private bus.
   app-registration`.
 - `mode_cli.rs` — `account mode`, and the token export's `--read-write`.
 - `version_cli.rs` — `--version`.
+- `answer_limit.rs` — a command does not wait for ever for a daemon that does not answer, and
+  waits past the limit for the calls the daemon answers only once the work is done.
 - `sync_cli/main.rs` — the test binary `sync_cli`: its harness.
 - `sync_cli/registration.rs` — what `sync register` refuses, and a path that does not exist.
 - `sync_cli/status.rs` — `sync status`, skipped items.
@@ -690,7 +673,6 @@ Integration tests: the compiled binary against a daemon on a private bus.
 - `sync_cli/fuse.rs` — a mounted folder driven from the command line; run in the VM only
   (`tests/fuse-probe/run.sh cli`).
 - `sync_cli/token_export.rs` — `dev export-access-token`.
-- `sync_cli/wording.rs` — the wording shared with the window.
 
 ## `crates/konedrive-graph`: Microsoft Graph
 
@@ -842,9 +824,15 @@ The step memory:
   uploads left with other content, left to remove.
 - `step_memory/tests/enumeration.rs` — every fact against every operation of the store that
   can change what the fact was learnt for, a cell each.
-- `step_memory/tests/binding_moves.rs`, `step_memory/tests/listing.rs`,
-  `step_memory/tests/mismatched_item.rs`, `step_memory/tests/request_records.rs`,
-  `step_memory/tests/unsent_change.rs` — tests, by topic.
+- `step_memory/tests/binding_moves.rs` — what is remembered of an item when its binding is taken
+  over, given up or merged.
+- `step_memory/tests/listing.rs` — a listing voids what a step remembered of the items it names.
+- `step_memory/tests/mismatched_item.rs` — the item an upload left in OneDrive with other content
+  than was sent.
+- `step_memory/tests/request_records.rs` — the requests on record: written before a request
+  leaves, read, and gone with their item's row.
+- `step_memory/tests/unsent_change.rs` — a fact of one unsent change answered for another
+  change, or for an item with nothing unsent.
 
 The sync plan:
 
@@ -878,15 +866,23 @@ The sync plan:
 - `sync_plan/tried_step.rs` — which steps of an item a next try holds.
 - `sync_plan/wait_chain.rs` — the items that wait for one another, followed to where the wait
   ends.
-- `sync_plan/tests/existence.rs`, `sync_plan/tests/place.rs`, `sync_plan/tests/content.rs` — a
-  test per cell of the three tables.
+- `sync_plan/tests/existence.rs` — a test per cell of the table "whether the item exists".
+- `sync_plan/tests/place.rs` — a test per cell of the table "its place".
+- `sync_plan/tests/content.rs` — a test per cell of the table "its content".
 - `sync_plan/tests/item_relations.rs` — a test per case of what the plan decides between
   items.
 - `sync_plan/tests/enumeration.rs` — every kind of row against every kind for another item
   that has to do with it.
-- `sync_plan/tests/directory_removal.rs`, `sync_plan/tests/items_left_by_uploads.rs`,
-  `sync_plan/tests/own_upload_contents.rs`, `sync_plan/tests/start_up_check.rs`,
-  `sync_plan/tests/temporary_names.rs` — tests, by topic.
+- `sync_plan/tests/directory_removal.rs` — a directory removed here: when its removal is sent,
+  and when it is of the folder alone.
+- `sync_plan/tests/items_left_by_uploads.rs` — an item an upload of this folder left in OneDrive
+  with other content than was sent.
+- `sync_plan/tests/own_upload_contents.rs` — a file whose content in OneDrive is what an upload
+  of this folder left there in place of what it sent.
+- `sync_plan/tests/start_up_check.rs` — what the start-up check could not decide: held back,
+  with what is below it.
+- `sync_plan/tests/temporary_names.rs` — an item OneDrive has under a temporary name, in the
+  middle of an exchange of names.
 - `sync_plan/tests/convergence.rs` — the plan converges: rows changed at random on both sides
   are planned and the steps run until none is left; then the two sides are equal and nothing
   was lost.
@@ -921,7 +917,9 @@ The sync plan:
 ### `crates/konedrive-reason/`
 
 - `Cargo.toml` — the crate; it has no dependencies.
-- `src/lib.rs` — a row's reason, a local skip, their stored spellings, details and groups. `[tests]`
+- `src/lib.rs` — why an unsent item waits or is refused (`Reason`), and what an item that cannot
+  stay in the folder still waits for (`WaitsFor`): their stored spellings, details and groups.
+  `[tests]`
 
 ## `crates/konedrive-dbus`: names and proxies
 
@@ -964,7 +962,7 @@ Each has its file in `crates/konedrived/src/dbus/`.
 
 - `Cargo.toml` — the crate; it uses `konedrive-reason` and `konedrive-dbus` only.
 - `src/lib.rs` — a sentence, its places, and who shows it. `[tests]`
-- `src/reasons.rs` — why a change is not uploaded: every key of `Reason` and `LocalSkip`.
+- `src/reasons.rs` — why a change is not uploaded: every key of `Reason`.
 - `src/waits.rs` — what keeps an item on this computer: every key of `WaitsFor`.
 - `src/files.rs` — a file not kept, unpinned, freed up or opened in OneDrive: every name of
   `Refusal`, and the Dolphin plugin's own sentences. `[tests]`
@@ -1125,8 +1123,7 @@ parts that speak to the desktop are each tested against a fake of the service on
 ## `tests/fuse-probe`: the VM suite
 
 A crate of its own, outside the workspace. A sync folder is mounted for real here, in a
-virtme-ng VM, never on the host. How to run it: [`developing.md`](developing.md), "The VM
-suite".
+virtme-ng VM, never on the host. How to run it: [developing.md](developing.md#the-vm-suite).
 
 ### `tests/fuse-probe/`
 
@@ -1147,7 +1144,7 @@ suite".
 - `kio_trash.sh` — the group `kio_trash`, by name only: what KIO does when a file of the folder
   is moved to the trash (`tests/kio/trash_probe.cpp`).
 - `expected-to-fail.txt` — the scenarios expected to fail, with the reason of each.
-- `try-on-host.sh` — a trial of this tree's daemon on the developer's machine, beside the
+- `try-on-host.sh` — a trial of this tree's daemon on the developer's machine, in place of the
   installed one, with a configuration and a state of its own.
 - `src/lib.rs`, `src/fake_onedrive_commands.rs` — what the programs share: the commands a
   scenario gives the fake OneDrive.
@@ -1189,7 +1186,7 @@ The program `konedrive-write-test`, a member of the workspace.
 
 ### `tests/kio/`
 
-What `docs/kio-behavior.md` was measured with.
+Probes of what KIO does with the files of a sync folder.
 
 - `CMakeLists.txt` — the build of both probes; never installed.
 - `kio_probe.cpp` — measures what KIO opens of the files in a folder Dolphin shows.
@@ -1210,6 +1207,7 @@ What `docs/kio-behavior.md` was measured with.
   that they start and are removed.
 - `version.sh` — the version a build carries.
 - `check-structure.sh` — the guard of the structure rules.
+- `check-dead-code.sh` — fails on anything in `konedrived` that nothing calls.
 - `dev-install.sh` — builds and installs for the current user: a development install.
 - `dev-uninstall.sh` — removes it.
 
@@ -1228,27 +1226,8 @@ What `docs/kio-behavior.md` was measured with.
   `main`, the programs built on Debian 12 and the plugins on Debian 13, on x86_64 and on aarch64,
   both as `.deb` files and as RPMs, each tried in a clean container of every release, then the
   release.
-- `tests.yml` — the tests of every pull request (into `main`): the daemon's unit tests, the window's and
-  the Dolphin plugins'.
-- `structure.yml` — on every pull request: the guard, the check of the links in the doc comments,
-  and the generated C++ against the catalogue of sentences (`cargo test -p konedrive-text`).
-
-## Documents
-
-- `README.md` — what KOneDrive is and does, in short, and where to read more.
-- `docs/user-guide.md` — installing and using it: the sync folder, the window, the tray, Dolphin.
-- `docs/command-line.md` — the same from a terminal, with `konedrivectl`.
-- `docs/developing.md` — building, the development install, what it needs to run, the tests.
-- `CONTRIBUTING.md` — building, the tests, the structure rules, the limitations log.
-- `SECURITY.md` — what runs with which rights, the credentials, reporting a vulnerability.
-- `docs/limitations/` — the technical limits that cannot simply be removed, one file each; its
-  `README.md` is the index.
-- `docs/kio-behavior.md` — what KIO and Dolphin open, and what KIO does with the trash.
-- `docs/releasing.md` — the version, and how a release is made.
-- `docs/release-notes/` — the notes of each release, by its version.
-- `docs/screenshots/` — the pictures the README shows.
-- `docs/design/` — the design of the mechanism before the mount; being rewritten. Its
-  `README.md` is the index.
-- `docs/kernel-behavior-7.2/` — what fanotify, leases and file handles were measured to do, for
-  that earlier mechanism; kept as a record of the kernel. Its `README.md` is the index.
-- `docs/code-map.md` — this file.
+- `tests.yml` — the tests of every pull request: the unit tests of `konedrived`,
+  `konedrive-graph`, `konedrive-reason` and `konedrive-tree`; the window's tests and doc comments;
+  the dead code of the daemon and the window; the Dolphin plugins' tests.
+- `structure.yml` — on every pull request: the guard, the doc comments of all but the window, and
+  the generated C++ against the catalogue of sentences (`cargo test -p konedrive-text`).
