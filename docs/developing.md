@@ -119,9 +119,12 @@ Debian 12 has no KDE Frameworks 6: build and install `konedrive` alone there
 (`scripts/build-deb.sh konedrive`, then `sudo apt install ./target/deb/konedrive_*.deb`).
 
 To build as the release does, run these in podman containers of `debian:12` and `debian:13`, then
-`scripts/build-rpm.sh --prebuilt target/deb/prebuilt` in one of `fedora:44`. As root in a clean
-container of a release, `scripts/check-packages.sh DIR` installs the packages in `DIR` and checks
-that they start (`--no-kde` on Debian 12). Why: [design/packaging.md](design/packaging.md) §2.
+`scripts/build-rpm.sh --prebuilt target/deb/prebuilt` in one of `fedora:44`.
+`scripts/build-package-repository.sh URL SITE DIR`, in a container of `debian:13` with a GnuPG
+keyring of one secret key, makes the package repository of the packages in `DIR`. As root in a
+clean container of a release, `scripts/check-packages.sh SITE VERSION` installs the packages of
+`VERSION` from it and checks that they start (`--no-kde` on Debian 12). Why:
+[design/packaging.md](design/packaging.md) §2 and §6.
 
 ## Switching from the developer install to the packages
 

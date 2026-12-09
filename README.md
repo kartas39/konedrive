@@ -42,21 +42,46 @@ Dolphin shows the state of every file.
 KOneDrive is in beta. Packages are built for Debian 12 and 13, Ubuntu 26.04 and 26.10, openSUSE
 Tumbleweed and Leap 16, and Fedora 44 and 45, on x86_64 and arm64.
 
-Download the packages from the [latest release](https://github.com/kartas39/konedrive/releases/latest),
-then install them:
+Add KOneDrive's package repository and install. The system's updates then bring every release.
+The first time, dnf and zypper show KOneDrive's key and ask whether to trust it: answer yes only
+if its fingerprint is `145E 4B52 8FDC 2ED9 8ADF 58EE C379 20A8 9213 8E88` (zypper: `a`, trust
+always).
 
 ```
-sudo apt install ./konedrive_*.deb ./konedrive-kde_*.deb       # Debian, Ubuntu
-sudo zypper install --allow-unsigned-rpm ./konedrive-*.rpm     # openSUSE
-sudo dnf install ./konedrive-*.rpm                             # Fedora
+# Fedora
+sudo dnf install dnf5-plugins
+sudo dnf config-manager addrepo --from-repofile=https://kartas39.github.io/konedrive/rpm/konedrive.repo
+sudo dnf install konedrive konedrive-kde
+
+# openSUSE
+sudo zypper addrepo --refresh https://kartas39.github.io/konedrive/rpm/konedrive.repo
+sudo zypper install konedrive konedrive-kde
 ```
 
-Without Dolphin, and on Debian 12, install `konedrive` alone: `./konedrive_*.deb`, or
-`./konedrive-[0-9]*.rpm`.
+Debian and Ubuntu: download KOneDrive's key first, and look at its fingerprint.
+
+```
+wget -qO ~/konedrive.asc https://kartas39.github.io/konedrive/konedrive.asc
+gpg --show-keys ~/konedrive.asc
+```
+
+The fingerprint it prints must be `145E4B528FDC2ED98ADF58EEC37920A892138E88`. If it is not, delete
+`~/konedrive.asc` and stop. Then put the key where apt takes it, add the repository and install:
+
+```
+sudo install -m 644 ~/konedrive.asc /etc/apt/keyrings/konedrive.asc
+rm ~/konedrive.asc
+sudo wget -qO /etc/apt/sources.list.d/konedrive.sources https://kartas39.github.io/konedrive/deb/konedrive.sources
+sudo apt update
+sudo apt install konedrive konedrive-kde
+```
+
+Without Dolphin, and on Debian 12, install `konedrive` alone.
 
 Open **KOneDrive** from the launcher, choose read-only or two-way sync, sign in, and choose an
-empty folder. Which file to download, upgrading and removing: see the
-[user guide](docs/user-guide.md#install).
+empty folder. The packages on the
+[release page](https://github.com/kartas39/konedrive/releases/latest), upgrading and removing:
+see the [user guide](docs/user-guide.md#install).
 
 ## Documentation
 
