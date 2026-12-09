@@ -71,7 +71,9 @@ cannot write:
 2. set the hold `FolderReadOnly`; an upload stops after its current fragment, keeping its session;
 3. switch the mount, on the write-operation thread;
 4. wait, for a bounded time, for the running steps towards OneDrive;
-5. drop the writing token; the next refresh asks for `Files.Read`, with no sign-in.
+5. drop the writing token; the next refresh asks for `Files.Read`, with no sign-in. If a request
+   that changes OneDrive still runs after the wait, the token stays until that request ends
+   (`account/mode.rs`), so the request is not refused halfway.
 
 What was unsent stays, shown as `waiting`, and is sent when the folder is read-write again. A
 sign-out or a narrower grant goes the same way. Removing the folder or the account is never refused
@@ -183,7 +185,8 @@ is forgotten. If OneDrive has the content by its hash, the upload is committed; 
 try opens a new session.
 
 OneDrive refuses the last fragment into an item whose content changed since the session opened, and
-accepts it after a rename. So the upload reads nothing before its last fragment.
+accepts it after a rename. So the upload does not read the remote item before its last fragment:
+that fragment's answer says whether the item changed.
 
 **The answer is checked.** The last fragment's answer must carry the hash of the bytes read.
 Another hash is never committed (`ContentMismatch`). A new file's item is then removed in OneDrive

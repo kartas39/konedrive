@@ -157,8 +157,9 @@ sequenceDiagram
     Note over S: synced version = local version, unsent_since cleared
 ```
 
-A file not on disk is downloaded before it opens for writing. Changes made in OneDrive travel the
-other way: the listing writes them into the rows, and the plan makes the folder follow
+A file not on disk is downloaded before it opens for writing, unless the open truncates it
+(`O_TRUNC`): then nothing is downloaded ([mount.md](mount.md) §4.1). Changes made in OneDrive travel
+the other way: the listing writes them into the rows, and the plan makes the folder follow
 ([writes.md](writes.md), [sync.md](sync.md)).
 
 ## Invariants

@@ -37,8 +37,9 @@ konedrivectl --account <test-account> account mode read-write   # once, before t
 python3 tests/stress/stress_uploads.py --account <test-account>
 ```
 
-It needs Python 3 and nothing else. It needs a development install (`scripts/dev-install.sh`):
-its checks against OneDrive take a token from `konedrivectl dev export-access-token`.
+It needs Python 3.11 or newer and nothing else. It needs a development install
+(`scripts/dev-install.sh`): its checks against OneDrive take a token from `konedrivectl dev
+export-access-token`.
 
 - `--account` is required: there is no "the only account there is", as `konedrivectl` has. Name
   the account by its id or its label. An email works only if it is the one `config.toml` keeps

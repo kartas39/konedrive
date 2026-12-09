@@ -34,7 +34,7 @@ code is: [docs/code-map.md](docs/code-map.md). How it works: [docs/design/](docs
 6. If the mount, the steps, the listing or a folder's sync tasks changed: the VM suite,
    `tests/fuse-probe/run.sh` ([how](docs/developing.md#the-vm-suite)).
 
-CI runs all of this but the VM suite: [what CI runs](docs/developing.md#tests).
+CI checks all of this but the VM suite: [what CI runs](docs/developing.md#tests).
 
 ## Pull requests
 

@@ -51,6 +51,9 @@ sudo zypper install --allow-unsigned-rpm ./konedrive-*.rpm     # openSUSE
 sudo dnf install ./konedrive-*.rpm                             # Fedora
 ```
 
+Without Dolphin, and on Debian 12, install `konedrive` alone: `./konedrive_*.deb`, or
+`./konedrive-[0-9]*.rpm`.
+
 Open **KOneDrive** from the launcher, choose read-only or two-way sync, sign in, and choose an
 empty folder. Which file to download, upgrading and removing: see the
 [user guide](docs/user-guide.md#install).

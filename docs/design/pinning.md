@@ -134,7 +134,8 @@ downloaded again.
 
 `Pin`, `Unpin` and `FreeUp` are members of `org.konedrive.Files`, which routes each path to the
 account whose folder holds it ([accounts.md](accounts.md) §3.3). Their signatures are in
-[desktop.md](desktop.md) §2.9. The owners are `account_folder/pins.rs` and `free_up.rs`.
+`dbus/org.konedrive.Files.xml`, and [desktop.md](desktop.md) §2.9 lists them. The owners are
+`account_folder/pins.rs` and `free_up.rs`.
 
 - **`Pin(paths)`**: a pin holds for each path from now on. A directory is pinned whole: every mark
   below it comes off. A path under a pinned directory gets no mark of its own, and loses the

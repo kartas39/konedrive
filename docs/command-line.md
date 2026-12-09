@@ -10,9 +10,10 @@ With one account, no command needs to be told which. With several, add
 `--account <id, label or email>`, or set `KONEDRIVE_ACCOUNT`. Without either, the command lists
 the accounts and stops. `status` and `sync status` show every account when none is named.
 
-Commands that take a path find the account from the path. They refuse `--account`, and ignore
-`KONEDRIVE_ACCOUNT`. So do `account list`, `account add`, `account rename`, `account remove`,
-`settings` and `sync anyway --all`.
+Commands that take a path in the folder find the account from the path. They refuse `--account`,
+and ignore `KONEDRIVE_ACCOUNT`. So do `account list`, `account add`, `account rename`,
+`account remove`, `settings` and `sync anyway --all`. `sync register` is the exception: its path is
+the new folder, so it takes the account like any other command.
 
 ## Accounts
 

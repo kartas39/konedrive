@@ -46,9 +46,9 @@ not signed. To check them, download `SHA256SUMS` too, and run
 
 ## Upgrade
 
-Install the newer packages the same way, both together. Close programs that have files of the
-folder open first. While the service restarts, the folder shows only downloaded files, and an open
-file gives an error.
+Install the newer packages the same way: both together, or `konedrive` alone if that is what you
+installed. Close programs that have files of the folder open first. While the service restarts, the
+folder shows only downloaded files, and an open file gives an error.
 
 ## Remove
 
@@ -67,7 +67,7 @@ rm -f ~/.config/autostart/org.konedrive.KOneDrive.desktop
 
 **If you removed the packages first**, the folder stays read-only, and the sign-in stays in your
 keyring. Install the packages again, disconnect, and remove them again. Or, to unlock the folder
-only, run `chmod -R u+w ~/OneDrive`. [R3](limitations/R3.md)
+only, run `chmod -R u+w <folder>`, with the folder you chose. [R3](limitations/R3.md)
 
 ## Everyday use
 

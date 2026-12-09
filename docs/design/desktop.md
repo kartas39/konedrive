@@ -168,7 +168,8 @@ The event kinds are `ActivityKind` in `crates/konedrive-tree/src/activity.rs`.
 ### 2.9 `Files`
 
 Each call is routed by path to the account whose folder holds it ([accounts.md](accounts.md)
-§3.3). A path in no folder is refused with `OutsideRoot`.
+§3.3). A path in no folder is refused with `OutsideRoot`, with two exceptions: `ItemState` answers
+`not-managed`, and `Menu` leaves the path out. The signatures are in `dbus/org.konedrive.Files.xml`.
 
 | Method | Does |
 |---|---|
