@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for looking at KOneDrive. This is a young, alpha-stage project (see the README), so expect
+Thanks for looking at KOneDrive. This is a young, beta-stage project (see the README), so expect
 things to move. A few practical notes before you send a change.
 
 ## Building

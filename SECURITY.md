@@ -43,5 +43,5 @@ Please report security issues privately, not in a public issue:
 Please include what you found, how to reproduce it, and, if you can, what you think the impact
 is.
 
-There is no formal disclosure timeline or bug bounty; this is a small, alpha-stage project. You
+There is no formal disclosure timeline or bug bounty; this is a small, beta-stage project. You
 will get a reply, and credit in the fix if you would like it.

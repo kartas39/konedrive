@@ -40,7 +40,7 @@ switcher at the top of the sidebar.)
 
 ## Status
 
-Alpha. Packaged for Debian 12 and 13, Ubuntu 26.04 LTS and 26.10, openSUSE Tumbleweed, Leap 16.0
+Beta. Packaged for Debian 12 and 13, Ubuntu 26.04 LTS and 26.10, openSUSE Tumbleweed, Leap 16.0
 and 16.1, and Fedora 44 and 45, on x86_64 and arm64; checked on KDE Plasma 6. Personal Microsoft
 accounts and work or school accounts (Microsoft 365, OneDrive for Business).
 
