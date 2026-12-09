@@ -1,20 +1,20 @@
 # Packaging
 
 KOneDrive installs as two packages, `konedrive` and `konedrive-kde`, on Debian 12 and 13, Ubuntu
-26.04 LTS and 26.10, openSUSE Tumbleweed, Leap 16.0 and 16.1, and Fedora 44 and 45 (x86_64): the
-latest release of each and the one before it. Every release gets the same four files, a `.deb` and
-an `.rpm` of each package, built once by the release workflow and published on GitHub Releases
-(`docs/releasing.md`); Debian 12, which has no KDE Frameworks 6, gets `konedrive` alone. There is no
-package repository. "Install" and "Upgrading and removing" in `docs/user-guide.md` and "Switching
-from the developer install to the packages" in `docs/developing.md` are the user's side of this
-page.
+26.04 LTS and 26.10, openSUSE Tumbleweed, Leap 16.0 and 16.1, and Fedora 44 and 45, on x86_64 and
+on aarch64 (arm64): the latest release of each and the one before it. Every release gets the same
+four files for its architecture, a `.deb` and an `.rpm` of each package, built once by the release
+workflow and published on GitHub Releases (`docs/releasing.md`); Debian 12, which has no KDE
+Frameworks 6, gets `konedrive` alone. There is no package repository. "Install" and "Upgrading and
+removing" in `docs/user-guide.md` and "Switching from the developer install to the packages" in
+`docs/developing.md` are the user's side of this page.
 
 ## 1. The two packages
 
 | Package | Contents | Relations |
 |---|---|---|
 | `konedrive` | `/usr/bin/konedrived`, `/usr/bin/konedrivectl`, `/usr/bin/konedrive` (the window); the user unit `/usr/lib/systemd/user/konedrived.service`; the D-Bus activation file `/usr/share/dbus-1/services/org.konedrive.Daemon.service`; the launcher entry `/usr/share/applications/org.konedrive.KOneDrive.desktop`; README, SECURITY.md, LICENSE and `docs/` | `fuse3`, since every folder is mounted with `fusermount3`; `ca-certificates`, the roots the daemon checks OneDrive's certificate against; the desktop portal and one of its backends (the GTK one where the desktop has none: in a `.deb` `xdg-desktop-portal-gtk | xdg-desktop-portal-backend`), through whose file chooser the window picks the folder; what the window loads with `dlopen`, which no library dependency names: xkbcommon and its X11 part, the Wayland client, X11, X11-xcb, Xcursor and Xi; EGL as a recommendation, without which the window is drawn by the processor; nothing of KDE or Qt. The RPM also conflicts with a `konedrive-kde` older than itself, which held the window |
-| `konedrive-kde` | the Dolphin plugins, `kf6/overlayicon/konedriveoverlay.so` and `kf6/kfileitemaction/konedriveactions.so` in Qt's plugin directory (`/usr/lib/x86_64-linux-gnu/qt6/plugins` on Debian and Ubuntu, `/usr/lib64/qt6/plugins` on openSUSE and Fedora); LICENSE | `konedrive` of the same version; `dolphin`; Qt's SVG icon engine, which draws the emblems; the RPM's `Supplements: (konedrive and dolphin)`, the `.deb`'s `Enhances: dolphin` |
+| `konedrive-kde` | the Dolphin plugins, `kf6/overlayicon/konedriveoverlay.so` and `kf6/kfileitemaction/konedriveactions.so` in Qt's plugin directory (`/usr/lib/x86_64-linux-gnu/qt6/plugins` or `/usr/lib/aarch64-linux-gnu/qt6/plugins` on Debian and Ubuntu, `/usr/lib64/qt6/plugins` on openSUSE and Fedora); LICENSE | `konedrive` of the same version; `dolphin`; Qt's SVG icon engine, which draws the emblems; the RPM's `Supplements: (konedrive and dolphin)`, the `.deb`'s `Enhances: dolphin` |
 
 Nothing is installed as a system service and nothing runs as root: the daemon is a user service,
 and `fusermount3`, the setuid program of `fuse3`, is the only privileged program involved.
@@ -37,8 +37,8 @@ into the home trash (K34): Debian 13 (6.13) and Leap 16.0 (6.16) have the plugin
 
 ## 2. One build for every distribution
 
-The programs and the plugins are built once, on the oldest release they serve, and the same
-binaries go into the `.deb` and the `.rpm`:
+The programs and the plugins are built once for each architecture, on the oldest release they
+serve, and the same binaries go into the `.deb` and the `.rpm`:
 
 - **`konedrive`** on Debian 12, the oldest glibc (2.36); its programs ask for glibc 2.35 and
   libstdc++ 11 at most, which every release has. It is built with the Rust of `RUST_VERSION`, the
@@ -50,8 +50,10 @@ binaries go into the `.deb` and the `.rpm`:
 `scripts/build-deb.sh konedrive` and `scripts/build-deb.sh konedrive-kde` build each from the
 committed tree, as the user, in a container of that Debian; then `scripts/build-rpm.sh --prebuilt`
 makes both RPMs from what the two built, in a Fedora container, with no compiler. The release
-workflow runs the three in that order, then installs the four files in a clean container of every
-release (`scripts/check-packages.sh`, §2.3).
+workflow runs the three in that order on each architecture, x86_64 and aarch64, on GitHub's runner
+of that architecture: nothing is cross-compiled, and the RPMs too are made where their objects
+run. Then it installs each architecture's four files in a clean container of every release
+(`scripts/check-packages.sh`, §2.3).
 
 ### 2.1 The Debian packages
 
@@ -70,8 +72,9 @@ release (`scripts/check-packages.sh`, §2.3).
    session's files (`scripts/install-session-files.sh`, below), its maintainer scripts (§4) and its
    docs.
 4. `Depends:` is what `dpkg-shlibdeps` reads from the binaries, with the packages of
-   `packaging/debian/<package>.control`, which also holds the description. `dpkg-deb` makes the
-   file, `xz`-compressed, which Debian 12's `dpkg` reads.
+   `packaging/debian/<package>.control`, which also holds the description. `Architecture:`, and
+   the file's name, is the architecture built on (`dpkg --print-architecture`: `amd64`, `arm64`).
+   `dpkg-deb` makes the file, `xz`-compressed, which Debian 12's `dpkg` reads.
 
 ### 2.2 The RPMs
 
@@ -81,9 +84,9 @@ One spec, `packaging/rpm/konedrive.spec`, made by `scripts/build-rpm.sh` in one 
   `HEAD`, Source3 the programs and plugins of `target/deb/prebuilt/`; nothing is compiled, and the
   RPMs carry no dist tag and no source RPM, which would hold binaries. They serve Fedora and
   openSUSE both, so every `Requires:` that is not one of ours names a library
-  (`libxkbcommon.so.0()(64bit)`) or a package the two share (`fuse3`, `ca-certificates`,
-  `dolphin`), not a package name one of them lacks. The scriptlets are Fedora's systemd macros,
-  which call `systemd-update-helper`; openSUSE has the same helper.
+  (`libxkbcommon.so.0()(64bit)`, the same on x86_64 and aarch64) or a package the two share
+  (`fuse3`, `ca-certificates`, `dolphin`), not a package name one of them lacks. The scriptlets
+  are Fedora's systemd macros, which call `systemd-update-helper`; openSUSE has the same helper.
 - **From source**, offline, a local build on Fedora (`--dev-tools` among them): Source1 holds the
   crates of `Cargo.lock` (`cargo vendor --locked`, into `crates-io/`, since the tree has a
   `vendor/` of its own for `vendor/fuser`) and the `.cargo/config.toml` that points cargo at them;

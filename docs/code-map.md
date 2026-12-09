@@ -1224,8 +1224,9 @@ What `docs/kio-behavior.md` was measured with.
 ### `.github/workflows/`
 
 - `release.yml` — a release for every pushed tag `vX.Y.Z`: the tag checked against `Cargo.toml` and
-  `main`, the programs built on Debian 12 and the plugins on Debian 13, both as `.deb` files and as
-  RPMs, each tried in a clean container of every release, then the release.
+  `main`, the programs built on Debian 12 and the plugins on Debian 13, on x86_64 and on aarch64,
+  both as `.deb` files and as RPMs, each tried in a clean container of every release, then the
+  release.
 - `tests.yml` — the tests of every pull request (into `main`): the daemon's unit tests, the window's and
   the Dolphin plugins'.
 - `structure.yml` — on every pull request: the guard, the check of the links in the doc comments,

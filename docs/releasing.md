@@ -30,26 +30,31 @@ Actions. It checks the tag, builds and publishes; it runs no test of the code:
 1. It checks the tag first: it must be `v` and the version in `Cargo.toml` of the tagged commit
    (`scripts/version.sh release`), and that commit must be on `main`. Either check failing stops
    the run before anything is built.
-2. It builds each package once, for every distribution ([design/packaging.md](design/packaging.md)
-   §2): `konedrive` in a `debian:12` container, the oldest glibc, with the Rust of `RUST_VERSION`
-   (`scripts/build-deb.sh konedrive --version X.Y.Z`); `konedrive-kde` in a `debian:13` container,
-   the oldest Qt and KDE Frameworks (`scripts/build-deb.sh konedrive-kde --version X.Y.Z`). Each
-   makes its `.deb`.
-3. In a `fedora:44` container it makes both RPMs from the programs and plugins those two built
-   (`scripts/build-rpm.sh --prebuilt … --version X.Y.Z`), with no compiler: one pair for Fedora
-   and openSUSE alike. It keeps the four packages as the run's artifacts.
+2. It builds each package once for every distribution, on each of the two architectures, x86_64
+   and aarch64 (arm64), on GitHub's runner of that architecture: nothing is cross-compiled
+   ([design/packaging.md](design/packaging.md) §2). `konedrive` in a `debian:12` container, the
+   oldest glibc, with the Rust of `RUST_VERSION` (`scripts/build-deb.sh konedrive --version
+   X.Y.Z`); `konedrive-kde` in a `debian:13` container, the oldest Qt and KDE Frameworks
+   (`scripts/build-deb.sh konedrive-kde --version X.Y.Z`). Each makes its `.deb`.
+3. In a `fedora:44` container, on the same architecture's runner, it makes both RPMs from the
+   programs and plugins those two built (`scripts/build-rpm.sh --prebuilt … --version X.Y.Z`), with
+   no compiler: one pair for Fedora and openSUSE alike. It keeps the four packages of each
+   architecture as the run's artifacts, named after it (`packages-rpm-x86_64`,
+   `packages-deb-konedrive-aarch64`, …).
 4. In a clean container of each of the nine releases (Debian 12 and 13, Ubuntu 26.04 and 26.10,
-   openSUSE Tumbleweed, Leap 16.0 and 16.1, Fedora 44 and 45) it installs `konedrive` alone, and
+   openSUSE Tumbleweed, Leap 16.0 and 16.1, Fedora 44 and 45), on each architecture, eighteen in
+   all, with that architecture's packages, it installs `konedrive` alone, and
    checks that it brings in no Qt, that `konedrived --version` and `konedrivectl --version` run,
    and that the window comes up hidden under Xvfb, on a bus of its own, which needs every library
    it loads with `dlopen`; then `konedrive-kde` (not on Debian 12, which has no KDE Frameworks 6),
    as a person with Dolphin would, and checks that every program and plugin finds its libraries
    and their symbols; then it removes both (`scripts/check-packages.sh`). A missing dependency, a
    package name a release lacks or a plugin too new for its Qt shows here.
-5. It publishes a GitHub Release for the tag, "KOneDrive X.Y.Z", with the two `.deb` files, the
-   two RPMs and one `SHA256SUMS` for them all. The release notes are `docs/release-notes/X.Y.Z.md`
-   of the tagged commit, written by hand and merged before the tag; without that file they list
-   the pull requests merged since the previous tag.
+5. It publishes a GitHub Release for the tag, "KOneDrive X.Y.Z", with the eight packages, two
+   `.deb` files and two RPMs for each architecture (`_amd64.deb` and `.x86_64.rpm`, `_arm64.deb`
+   and `.aarch64.rpm`), and one `SHA256SUMS` for them all. The release notes are
+   `docs/release-notes/X.Y.Z.md` of the tagged commit, written by hand and merged before the tag;
+   without that file they list the pull requests merged since the previous tag.
 
 If a check, a build or an install check fails on any release, nothing is released.
 
@@ -174,8 +179,8 @@ release's: the file's version with a suffix that sorts below it (`0.1.2~dev.57`,
 `scripts/version.sh local` prints it), so a machine that installs them is upgraded by the release.
 Only a pushed tag is built as `X.Y.Z` and released; a run by hand never is.
 
-Locally, the same build, in podman containers of `debian:12`, `debian:13` and `fedora:44` with
-the tools the workflow installs: `scripts/build-deb.sh konedrive --version X.Y.Z`,
-`scripts/build-deb.sh konedrive-kde --version X.Y.Z`, then `scripts/build-rpm.sh --prebuilt
-target/deb/prebuilt --version X.Y.Z`, with `X.Y.Z` the file's version; and
-`scripts/check-packages.sh` as root in a clean container of each release.
+Locally, the same build, for the machine's own architecture, in podman containers of
+`debian:12`, `debian:13` and `fedora:44` with the tools the workflow installs:
+`scripts/build-deb.sh konedrive --version X.Y.Z`, `scripts/build-deb.sh konedrive-kde --version
+X.Y.Z`, then `scripts/build-rpm.sh --prebuilt target/deb/prebuilt --version X.Y.Z`, with `X.Y.Z`
+the file's version; and `scripts/check-packages.sh` as root in a clean container of each release.

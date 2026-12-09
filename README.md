@@ -40,8 +40,8 @@ its menu keeps it on this device or frees it up.
 ## Status
 
 Alpha. Packaged for Debian 12 and 13, Ubuntu 26.04 LTS and 26.10, openSUSE Tumbleweed, Leap 16.0
-and 16.1, and Fedora 44 and 45; checked on KDE Plasma 6. Personal Microsoft accounts and work or
-school accounts (Microsoft 365, OneDrive for Business).
+and 16.1, and Fedora 44 and 45, on x86_64 and arm64; checked on KDE Plasma 6. Personal Microsoft
+accounts and work or school accounts (Microsoft 365, OneDrive for Business).
 
 ## Install
 
@@ -51,7 +51,8 @@ extension.
 
 Download the packages of the latest release from the Releases page — `konedrive` (the service,
 the command line and the window) and, if you use Dolphin, `konedrive-kde` (the Dolphin plugins):
-the `.deb` files on Debian and Ubuntu, the `.rpm` files on openSUSE and Fedora — and install them:
+the `.deb` files on Debian and Ubuntu, the `.rpm` files on openSUSE and Fedora, for your machine
+(`amd64` and `x86_64` on Intel and AMD, `arm64` and `aarch64` on ARM) — and install them:
 
 ```
 sudo apt install ./konedrive_*.deb ./konedrive-kde_*.deb               # Debian, Ubuntu

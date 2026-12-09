@@ -7,7 +7,7 @@ fixed: [limitations/](limitations/README.md).
 
 ## Install
 
-KOneDrive is two packages, for x86_64:
+KOneDrive is two packages, for x86_64 and for arm64 (aarch64):
 
 - `konedrive` — the service, `konedrivectl` and the window, with its tray icon, on any desktop:
   KDE Plasma, GNOME or another;
@@ -21,8 +21,15 @@ the file into your home's trash first (K34 in [limitations/](limitations/README.
 tray icon shows only with the AppIndicator extension; without it, open KOneDrive from the launcher.
 
 Download the packages from the Releases page of the repository on GitHub (`kartas39/konedrive`):
-the two `.deb` files on Debian and Ubuntu, the two `.rpm` files on openSUSE and Fedora. The same
-files serve every release of the family. Then, in the directory they are in:
+the two `.deb` files on Debian and Ubuntu, the two `.rpm` files on openSUSE and Fedora, for your
+machine's architecture, which `uname -m` prints:
+
+| `uname -m` | Machines | Debian, Ubuntu | openSUSE, Fedora |
+|---|---|---|---|
+| `x86_64` | Intel and AMD | `_amd64.deb` | `.x86_64.rpm` |
+| `aarch64` | ARM: a Raspberry Pi 5, a Snapdragon laptop, a Mac with Apple Silicon on Fedora Asahi Remix | `_arm64.deb` | `.aarch64.rpm` |
+
+The same files serve every release of the family. Then, in the directory they are in:
 
 ```
 sudo apt install ./konedrive_*.deb ./konedrive-kde_*.deb               # Debian, Ubuntu

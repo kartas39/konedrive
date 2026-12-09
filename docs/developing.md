@@ -54,15 +54,16 @@ release's, from `Cargo.toml`, with the number of commits in `HEAD`'s history —
 repository:
 
 ```
-sudo dnf install ./target/rpm/RPMS/x86_64/konedrive-*.rpm
+sudo dnf install ./target/rpm/RPMS/$(uname -m)/konedrive-*.rpm
 ```
 
 Installing, upgrading and removing them: [user-guide.md](user-guide.md), "Install".
 
 The release's packages, the `.deb` files and the RPMs for every distribution, are built by the
-release workflow from one build of the programs on Debian 12 and one of the plugins on Debian 13
-(`scripts/build-deb.sh`, then `scripts/build-rpm.sh --prebuilt`; [design/packaging.md](design/packaging.md)
-§2). Locally they are built the same way in podman containers of those releases.
+release workflow from one build of the programs on Debian 12 and one of the plugins on Debian 13,
+for each architecture, x86_64 and aarch64 (`scripts/build-deb.sh`, then `scripts/build-rpm.sh
+--prebuilt`; [design/packaging.md](design/packaging.md) §2). Locally they are built the same way in
+podman containers of those releases, for the machine's own architecture.
 
 ## Install for your user
 
@@ -84,7 +85,7 @@ from the repository:
 
 ```
 scripts/dev-uninstall.sh
-sudo dnf install ./target/rpm/RPMS/x86_64/konedrive-*.rpm
+sudo dnf install ./target/rpm/RPMS/$(uname -m)/konedrive-*.rpm
 ```
 
 (or, from a release, `sudo dnf install ./konedrive-*.rpm` where you downloaded them).
