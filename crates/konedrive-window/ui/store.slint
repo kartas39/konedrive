@@ -60,13 +60,15 @@ export struct WindowData {
     // The dialog open: freeUp, unpinAll, rename, anotherFolder, disconnect, serviceLog,
     // modeChoice (how an account being added syncs), ownApplication (adding an account with the
     // user's own app registration), appRegistration (changing it), typedFolder or
-    // typedAnotherFolder (a folder typed, with no dialog of the desktop); or chooseFolder, the
+    // typedAnotherFolder (a folder typed, with no dialog of the desktop), refusedFolder or
+    // refusedAnotherFolder (a folder picked that cannot be the account's); or chooseFolder, the
     // desktop's dialog that picks a folder, over the window; or none.
     dialog: string,
     // The account the dialog is about, at its place in the accounts; or -1.
     dialog-account: int,
     // What a dialog about the account shown says of it: its question, with the account's folder,
-    // what it holds and what is not uploaded; the service's log for serviceLog.
+    // what it holds and what is not uploaded; the service's log for serviceLog; why a folder
+    // picked or typed cannot be the account's, and what to do.
     dialog-text: string,
     // Rename's name when it opened.
     rename-name: string,
@@ -126,7 +128,6 @@ export struct StatusData {
     daemon-error: string,
     sync-error: string,
     account-error: string,
-    folder-refusal: string,
 
     // The head.
     icon: string,

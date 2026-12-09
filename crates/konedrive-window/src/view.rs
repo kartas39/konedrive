@@ -45,6 +45,8 @@ impl View {
         let record = list.current();
         let presence = Presence::of(list);
         let dialog_text = match &app.dialog {
+            // A folder refused, picked or typed: why, and what to do.
+            Some(dialog) if !dialog.refusal.is_empty() => dialog.refusal.clone(),
             Some(dialog) => {
                 let account = dialog.account.as_ref().and_then(|path| list.record(path.as_str()));
                 window_view::dialog_text(&dialog.kind, account, &app.service.journal)
@@ -86,7 +88,6 @@ impl View {
             record,
             now,
             home: &app.home,
-            folder_refusal: app.refusal(),
             history_shown: app.history_shown,
             search: &app.search,
         };

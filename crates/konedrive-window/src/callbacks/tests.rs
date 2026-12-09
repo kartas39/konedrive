@@ -796,6 +796,69 @@ fn a_folder_is_typed_in_the_windows_own_dialog() {
     assert_eq!(*recorder.actions.borrow(), [Action::FolderTyped("~/OneDrive".into())]);
 }
 
+/// Each folder that cannot be the account's, picked in the desktop's dialog: the window says why
+/// in a message of its own, and nothing opens by itself. Choose Another Folder… asks for the
+/// desktop's dialog again; Cancel closes the message, and leaves the account as it was.
+#[test]
+fn a_folder_refused_is_said_in_a_message_that_offers_another() {
+    use crate::app::{Command, Message};
+    use crate::folder_choice::{refusal, FolderCheck};
+    let not_empty = tempfile::tempdir().unwrap();
+    std::fs::write(not_empty.path().join(".directory"), b"").unwrap();
+    let not_empty = not_empty.path().to_str().unwrap().to_owned();
+    // Asked by Choose Folder, or by Use Another Folder, which leaves the folder the account has.
+    let cases = [
+        (FolderCheck::Missing, false, "/nonexistent/OneDrive".to_owned()),
+        (FolderCheck::NotEmpty, false, not_empty),
+        (FolderCheck::AnotherAccountsFolder, false, "/home/u/Work".to_owned()),
+        (FolderCheck::InsideAnotherAccountsFolder, false, "/home/u/Work/a".to_owned()),
+        (FolderCheck::ItsOwnFolder, true, "/home/u/OneDrive".to_owned()),
+        (FolderCheck::InsideItsOwnFolder, true, "/home/u/OneDrive/a".to_owned()),
+    ];
+    let accounts = || {
+        let mut app = two_accounts();
+        app.list.record_mut(SECOND).unwrap().folder.path = "/home/u/Work".into();
+        // Settled, as `live` settles it: a dialog opened in the first change would close.
+        app.action(Action::Search(String::new()), std::time::Instant::now());
+        app
+    };
+    let (window, live) = live(accounts());
+    let dialog = || window.global::<crate::Store>().get_window().dialog;
+    for (check, replace, folder) in cases {
+        *live.app.borrow_mut() = accounts();
+        live.show();
+        let pick = || {
+            if replace {
+                live.act(Action::OpenDialog("anotherFolder".into()));
+                live.act(Action::AcceptDialog);
+            } else {
+                live.act(Action::ChooseFolder);
+            }
+            assert_eq!(live.commands.borrow_mut().drain(..).filter(|command| *command == Command::ChooseFolder).count(), 1, "{check:?}");
+            let commands = live.app.borrow_mut().message(Message::FolderPicked(Some(folder.clone())), std::time::Instant::now());
+            live.show();
+            assert!(!commands.contains(&Command::ChooseFolder), "{check:?}: a dialog opened by itself");
+        };
+
+        pick();
+        assert_eq!(dialog(), if replace { "refusedAnotherFolder" } else { "refusedFolder" }, "{check:?}");
+        assert_eq!(labelled(&window, "Can't Use This Folder").len(), 1, "{check:?}");
+        let why = refusal(check, &folder, "/home/u").unwrap();
+        assert_eq!(labelled(&window, &why).len(), 1, "{check:?}: {why}");
+        click(&window, "Choose Another Folder…");
+        assert_eq!(*live.commands.borrow(), [Command::ChooseFolder], "{check:?}");
+        assert_eq!(dialog(), "", "{check:?}");
+        live.app.borrow_mut().message(Message::FolderPicked(None), std::time::Instant::now());
+        live.commands.borrow_mut().clear();
+
+        pick();
+        click(&window, "Cancel");
+        assert!(live.commands.borrow().is_empty(), "{check:?}");
+        assert_eq!(dialog(), "", "{check:?}");
+        assert_eq!(live.app.borrow().list.record(PATH).unwrap().folder.path, "/home/u/OneDrive", "{check:?}");
+    }
+}
+
 /// Under the desktop's dialog that picks a folder, Type the Path Instead is reached with Tab and
 /// pressed with Return.
 #[test]

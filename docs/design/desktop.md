@@ -186,7 +186,9 @@ the total or while `UploadQueue.QuotaFull`.
 registration and mode (`FailedSignIn`); a `SignIn` refused by a service of another build is said
 to need a restart of the service, not in the call's D-Bus words. The folder comes from the desktop's FileChooser portal. Without one, or with no
 answer in 5 s, the window takes a typed path. Before `Folder.Register`, `folder_choice::check` (a
-`FolderCheck`) refuses a folder that is missing, not empty, or in an account's folder.
+`FolderCheck`) refuses a folder that is missing, not empty, or in an account's folder. The window
+says why and what to do (`folder_choice::refusal`) in a message of its own, whose Choose Another
+Folder… asks the portal again; nothing opens by itself. A typed path is refused under its field.
 
 **Before loss.** Forgetting a folder and removing an account read `UploadQueue.UnsentCount`, and
 warn when changes are unsent.

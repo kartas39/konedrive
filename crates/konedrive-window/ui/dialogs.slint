@@ -197,8 +197,8 @@ export component TypedFolderDialog inherits PromptDialog {
             }
         }
     }
-    if Store.status.folder-refusal != "": SmallLabel {
-        text: Store.status.folder-refusal;
+    if Store.window.dialog-text != "": SmallLabel {
+        text: Store.window.dialog-text;
         color: K.negative;
         wrap: word-wrap;
     }

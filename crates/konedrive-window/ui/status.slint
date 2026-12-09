@@ -516,11 +516,6 @@ export component StatusPage inherits Rectangle {
                 text: Store.status.account-error;
             }
             if !Store.window.has-service: ServiceCard { }
-            // Why the folder picked for the account cannot be its folder.
-            if Store.status.available && Store.status.folder-refusal != "": InlineMessage {
-                kind: "warning";
-                text: Store.status.folder-refusal;
-            }
             if Store.status.stopped: StoppedFolderCard { }
             if Store.status.available && !Store.status.stopped: HeadCard {
                 show-page(name) => {

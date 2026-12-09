@@ -25,10 +25,6 @@ fn the_folder_left_and_what_is_in_it_are_not_the_next_one() {
     assert_eq!(check("/nonexistent/OneDrive", own, &[]), FolderCheck::ItsOwnFolder);
     assert_eq!(check("/nonexistent/OneDrive/a", own, &[]), FolderCheck::InsideItsOwnFolder);
     assert_eq!(check("/nonexistent/OneDrive2", own, &[]), FolderCheck::Missing);
-    assert_eq!(
-        refusal(FolderCheck::InsideItsOwnFolder, "/home/u/OneDrive/a", "/home/u"),
-        "~/OneDrive/a is inside this OneDrive's folder. Choose a folder outside it."
-    );
 }
 
 #[test]
@@ -48,15 +44,28 @@ fn only_an_empty_directory_is_free() {
     assert_eq!(check(link.to_str().unwrap(), None, &[]), FolderCheck::NotEmpty);
 }
 
+/// A folder that can be the account's is used, with nothing said; each refusal says what is wrong
+/// and what to do, with the folder written from `~`.
 #[test]
-fn a_refusal_says_why_in_the_windows_words() {
-    assert_eq!(refusal(FolderCheck::Free, "/x", "/home/u"), "");
+fn a_refusal_says_what_is_wrong_and_what_to_do() {
+    let said = |check| refusal(check, "/home/u/Docs", "/home/u");
+    assert_eq!(said(FolderCheck::Free), None);
+    assert_eq!(said(FolderCheck::Missing).unwrap(), "There is no folder ~/Docs. Create it first, or choose another folder.");
     assert_eq!(
-        refusal(FolderCheck::NotEmpty, "/home/u/Docs", "/home/u"),
-        "~/Docs is not an empty folder. Choose an empty folder for your OneDrive."
+        said(FolderCheck::NotEmpty).unwrap(),
+        "~/Docs is not empty; hidden files count too. Choose an empty folder for your OneDrive, or create a new one."
     );
     assert_eq!(
-        refusal(FolderCheck::Missing, "/home/u/OneDrive", "/home/u"),
-        "There is no folder ~/OneDrive. Create it first, or choose another folder."
+        said(FolderCheck::AnotherAccountsFolder).unwrap(),
+        "~/Docs is already the folder of another account. Choose another empty folder for this one."
+    );
+    assert_eq!(
+        said(FolderCheck::InsideAnotherAccountsFolder).unwrap(),
+        "~/Docs is inside the folder of another account. Choose an empty folder outside it."
+    );
+    assert_eq!(said(FolderCheck::ItsOwnFolder).unwrap(), "~/Docs is already this account's folder. Choose another empty folder.");
+    assert_eq!(
+        said(FolderCheck::InsideItsOwnFolder).unwrap(),
+        "~/Docs is inside this account's folder. Choose an empty folder outside it."
     );
 }

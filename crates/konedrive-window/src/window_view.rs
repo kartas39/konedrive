@@ -23,6 +23,10 @@ pub const APP_REGISTRATION: &str = "appRegistration";
 /// to pick it with; for Use Another Folder, the second.
 pub const TYPED_FOLDER: &str = "typedFolder";
 pub const TYPED_ANOTHER_FOLDER: &str = "typedAnotherFolder";
+/// The window's own message that the folder picked for an account cannot be its folder, why,
+/// and what to do; for Use Another Folder, the second.
+pub const REFUSED_FOLDER: &str = "refusedFolder";
+pub const REFUSED_ANOTHER_FOLDER: &str = "refusedAnotherFolder";
 
 /// What there is to show: the service, an account chosen, a folder of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

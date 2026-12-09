@@ -430,13 +430,13 @@ impl Program {
                 Command::OpenFolder(path) => self.open(Opening::Folder(path)),
                 Command::ShowItems(paths) => self.open(Opening::Items(paths)),
                 Command::Copy(text) => self.window.invoke_copy(text.into()),
-                Command::ChooseFolder(title) => {
+                Command::ChooseFolder => {
                     let start = self.app.borrow().home.clone();
                     let parent = folder_dialog::parent(self.window.window(), &self.runtime);
                     // After the program's own turn, as the picked folder later.
                     deliver(Message::FolderDialogOpened { over_window: parent.is_some() });
                     let request = self.runtime.spawn(async move {
-                        match folder_dialog::choose(&title, &start, parent).await {
+                        match folder_dialog::choose(&start, parent).await {
                             Ok(folder) => deliver(Message::FolderPicked(folder)),
                             Err(error) => {
                                 tracing::warn!("could not ask for a folder: {error}");
@@ -446,6 +446,7 @@ impl Program {
                     });
                     *self.folder_request.borrow_mut() = Some(request.abort_handle());
                 }
+                Command::ShowWindow => self.show_window(None),
                 Command::StopChoosingFolder => {
                     if let Some(request) = self.folder_request.take() {
                         request.abort();

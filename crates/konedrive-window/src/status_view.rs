@@ -19,8 +19,6 @@ pub struct StatusInput<'a> {
     /// Unix seconds now.
     pub now: i64,
     pub home: &'a str,
-    /// Why the folder picked cannot be the account's.
-    pub folder_refusal: &'a str,
     pub history_shown: bool,
     pub search: &'a str,
 }
@@ -136,7 +134,6 @@ pub fn data(input: &StatusInput<'_>) -> StatusData {
     if available {
         data.sync_error = record.sync_error.as_str().into();
         data.account_error = record.account_error.as_str().into();
-        data.folder_refusal = input.folder_refusal.into();
     }
 
     data.icon = icon(status.state).into();
