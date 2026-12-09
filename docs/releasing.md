@@ -87,7 +87,7 @@ A published version keeps its tag and its release. A fix to it is released as th
 The packages and the repository are signed with a key made for KOneDrive's packages alone
 ([design/packaging.md](design/packaging.md) §6): RSA 4096, for signing only, with no expiry, named
 `KOneDrive packages`, with the fingerprint `145E 4B52 8FDC 2ED9 8ADF 58EE C379 20A8 9213 8E88`.
-The user guide shows that fingerprint.
+The user guide and the README show that fingerprint.
 
 - **In GitHub:** the private key, armored and with no passphrase, is the secret
   `PACKAGE_SIGNING_KEY` of the environment `package-signing`. That environment admits only tags
@@ -99,8 +99,8 @@ The user guide shows that fingerprint.
   only.
 - **A new key**, when the old one is lost, or leaked and revoked. Make it in a directory of its
   own, keep a copy of the private key and of `openpgp-revocs.d/` in it outside GitHub, and set
-  the secret; then remove the directory. Write the new fingerprint into the user guide and into
-  this section.
+  the secret; then remove the directory. Write the new fingerprint into the user guide, the README
+  and this section.
 
   ```
   export GNUPGHOME=$(mktemp -d)

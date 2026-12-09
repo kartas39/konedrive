@@ -143,16 +143,15 @@ itself; a key that leaks is revoked instead. Where the key is kept:
 **Caches.** GitHub Pages lets a cache keep a file for 10 minutes, so for those minutes after a
 deploy a client may read either the new site's files or the old one's.
 
-- apt reads each index by its hash (`Acquire-By-Hash`), so a new `InRelease` never meets an older
-  index.
-- An old `InRelease` still finds its indexes: the build fetches those the published `InRelease`
-  names from the live site, checks each against its hash, and keeps them beside the new ones. When
-  it cannot (the first publish, the site out of reach), it builds the site without them and says
-  so in the log; the release goes on.
+- apt reads each index by its hash (`Acquire-By-Hash`), and createrepo_c puts the hash in each
+  metadata file's name. So a new `InRelease` or `repomd.xml` never meets an older file.
+- An old `InRelease` or `repomd.xml` still finds its files: the build fetches those the published
+  one names from the live site, checks each against its hash, and keeps them beside the new ones.
+  When it cannot (the first publish, the site out of reach), it builds the site without them and
+  says so in the log; the release goes on.
 - The build stops if an index the new `Release` names is not there by its hash.
-- createrepo_c names the metadata files by their hashes too. Only `repomd.xml` and its signature
-  can disagree for those minutes, and dnf or zypper then reports a bad signature until its next
-  refresh.
+- Only a `repomd.xml` and its signature from different sites can disagree for those minutes, and
+  dnf or zypper then reports a bad signature until its next refresh.
 
 **Checked before it is published.** The release installs each architecture's packages from the
 site in a clean container of every release (`scripts/check-packages.sh`). The site is served over

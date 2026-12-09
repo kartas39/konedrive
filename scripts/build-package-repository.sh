@@ -19,11 +19,13 @@
 #   deb/dists/stable/          Release, signed as InRelease and Release.gpg, and the Packages
 #                              index of main for amd64 and arm64, under by-hash/ too
 #
-# The apt indexes are also kept under their hashes (Acquire-By-Hash). GitHub Pages lets a cache
-# keep a file for 10 minutes, so for those minutes a client may read either site's InRelease:
+# GitHub Pages lets a cache keep a file for 10 minutes, so for those minutes after a deploy a client
+# may read either site's index: apt's InRelease, or the repomd.xml of dnf and zypper.
 #
-#   - the new one names the new indexes by hash, so no older copy under an unchanged name is read;
-#   - the published one names the indexes it was made with, which this site keeps beside its own:
+#   - The new index names its files by their hashes: apt's indexes are kept under by-hash/
+#     (Acquire-By-Hash), and createrepo_c puts the hash in each metadata file's name. So no older
+#     copy under an unchanged name is read.
+#   - The published index names the files it was made with, which this site keeps beside its own:
 #     they are fetched from URL, each checked against its hash. Without them (the first publish,
 #     the site out of reach) the site is built all the same, and the log says so.
 #
@@ -50,6 +52,55 @@ sign() {
     gpg --batch --yes --local-user "$key" "$@"
 }
 
+file_hash() {
+    case $1 in
+        SHA256 | sha256) sha256sum <"$2" | cut -d ' ' -f 1 ;;
+        SHA512 | sha512) sha512sum <"$2" | cut -d ' ' -f 1 ;;
+    esac
+}
+
+# The files an index names, as "TYPE HASH FILE" lines. rpm_metadata reads a repomd.xml: FILE is a
+# metadata file below rpm/. apt_indexes reads a Release or an InRelease: FILE is where by-hash keeps
+# a Packages index of main, below dists/stable/.
+rpm_metadata() {
+    awk '/<checksum type="/ { split($0, part, "\""); type = part[2]; hash = $0
+            sub(/.*">/, "", hash); sub(/<.*/, "", hash) }
+        /<location href="/ { split($0, part, "\""); print type, hash, part[2] }' "$1" |
+        grep -E '^sha(256|512) [0-9a-f]+ repodata/[0-9a-f]+-[a-z_]+\.(xml|sqlite)(\.(gz|bz2|xz|zst))?$' || true
+}
+apt_indexes() {
+    awk '/^[^ ]/ { type = ""; if ($1 == "SHA256:" || $1 == "SHA512:") type = substr($1, 1, length($1) - 1); next }
+        type != "" && $1 ~ /^[0-9a-f]+$/ && $3 ~ /^main\/binary-[a-z0-9]+\/Packages(\.gz)?$/ {
+            dir = $3; sub(/\/[^\/]*$/, "", dir); print type, $1, dir "/by-hash/" type "/" $1 }' "$1"
+}
+
+# Keeps beside this site's own files those the published site's index names (above). DIR is a
+# directory of the site, and of URL alike; INDEX is below it, and LIST reads it. Never fails.
+published=$(mktemp -d)
+trap 'rm -rf "$published"' EXIT
+keep_published() {
+    dir=$1 index=$2 list=$3 what=$4
+    if ! curl -fsS --max-time 60 -o "$published/index" "$url/$dir/$index" 2>"$published/error"; then
+        echo "Kept no $what of the published site: its $index could not be read ($(cat "$published/error"))."
+        return 0
+    fi
+    "$list" "$published/index" >"$published/list"
+    kept=0
+    lost=0
+    while read -r type hash file; do
+        [ ! -f "$site/$dir/$file" ] || continue
+        if curl -fsS --max-time 60 -o "$published/file" "$url/$dir/$file" 2>/dev/null &&
+            [ "$(file_hash "$type" "$published/file")" = "$hash" ]; then
+            mkdir -p "$(dirname "$site/$dir/$file")"
+            mv "$published/file" "$site/$dir/$file"
+            kept=$((kept + 1))
+        else
+            lost=$((lost + 1))
+        fi
+    done <"$published/list"
+    echo "Kept $kept $what of the published site beside the new ones; $lost could not be fetched."
+}
+
 rm -rf "$site"
 mkdir -p "$site/rpm" "$site/deb/pool/main"
 gpg --batch --armor --export "$key" >"$site/konedrive.asc"
@@ -66,6 +117,7 @@ for earlier in "$@"; do
 done
 createrepo_c --quiet "$site/rpm"
 sign --armor --detach-sign --output "$site/rpm/repodata/repomd.xml.asc" "$site/rpm/repodata/repomd.xml"
+keep_published rpm repodata/repomd.xml rpm_metadata "metadata files"
 # dnf reads pkg_gpgcheck, and zypper both: the packages are checked even though the metadata is
 # signed too. The metadata is looked at again after 6 hours, as Fedora's updates are.
 cat >"$site/rpm/konedrive.repo" <<EOF
@@ -106,51 +158,14 @@ mv "$site/deb/Release" "$dists/Release"
 sign --clearsign --output "$dists/InRelease" "$dists/Release"
 sign --armor --detach-sign --output "$dists/Release.gpg" "$dists/Release"
 
-# The indexes a Release or an InRelease names, as "TYPE HASH PATH" lines: the Packages indexes of
-# main, by the hashes by-hash keeps them under.
-indexes() {
-    awk '/^[^ ]/ { type = ""; if ($1 == "SHA256:" || $1 == "SHA512:") type = substr($1, 1, length($1) - 1); next }
-        type != "" { print type, $1, $3 }' "$1" |
-        grep -E '^SHA(256|512) [0-9a-f]+ main/binary-[a-z0-9]+/Packages(\.gz)?$' || true
-}
-
-file_hash() {
-    case $1 in
-        SHA256) sha256sum <"$2" | cut -d ' ' -f 1 ;;
-        SHA512) sha512sum <"$2" | cut -d ' ' -f 1 ;;
-    esac
-}
-
-# The indexes the published site's InRelease names, beside the new ones (above).
-published=$(mktemp -d)
-if curl -fsS --max-time 60 -o "$published/InRelease" "$url/deb/dists/stable/InRelease" 2>"$published/error"; then
-    indexes "$published/InRelease" >"$published/list"
-    kept=0
-    lost=0
-    while read -r type hash path; do
-        index=$(dirname "$path")/by-hash/$type/$hash
-        [ ! -f "$dists/$index" ] || continue
-        if curl -fsS --max-time 60 -o "$published/index" "$url/deb/dists/stable/$index" 2>/dev/null &&
-            [ "$(file_hash "$type" "$published/index")" = "$hash" ]; then
-            mkdir -p "$(dirname "$dists/$index")"
-            mv "$published/index" "$dists/$index"
-            kept=$((kept + 1))
-        else
-            lost=$((lost + 1))
-        fi
-    done <"$published/list"
-    echo "Kept $kept indexes of the published site beside the new ones; $lost could not be fetched."
-else
-    echo "Kept no index of the published site: its InRelease could not be read ($(cat "$published/error"))."
-fi
-rm -rf "$published"
+keep_published deb/dists/stable InRelease apt_indexes indexes
 
 # Every index the new Release names is there by its hash.
-named=$(indexes "$dists/Release")
+named=$(apt_indexes "$dists/Release")
 [ -n "$named" ] || { echo "$dists/Release names no index" >&2; exit 1; }
-echo "$named" | while read -r type hash path; do
-    if [ ! -f "$dists/$(dirname "$path")/by-hash/$type/$hash" ]; then
-        echo "$path is not under by-hash/$type/$hash, which the Release names" >&2
+echo "$named" | while read -r type hash file; do
+    if [ ! -f "$dists/$file" ]; then
+        echo "$dists/$file is not there, though the Release names it" >&2
         exit 1
     fi
 done
