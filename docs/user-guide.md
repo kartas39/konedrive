@@ -42,22 +42,26 @@ sudo zypper addrepo --refresh https://kartas39.github.io/konedrive/rpm/konedrive
 sudo zypper install konedrive konedrive-kde
 ```
 
-Debian and Ubuntu:
+Debian and Ubuntu: take KOneDrive's key first, and look at its fingerprint.
 
 ```
 sudo wget -qO /etc/apt/keyrings/konedrive.asc https://kartas39.github.io/konedrive/konedrive.asc
-gpg --show-keys /etc/apt/keyrings/konedrive.asc     # the fingerprint: 145E 4B52 8FDC 2ED9 8ADF 58EE C379 20A8 9213 8E88
+gpg --show-keys /etc/apt/keyrings/konedrive.asc
+```
+
+The fingerprint it prints must be `145E4B528FDC2ED98ADF58EEC37920A892138E88`. If it is not, delete
+`/etc/apt/keyrings/konedrive.asc` and stop. Then add the repository and install:
+
+```
 sudo wget -qO /etc/apt/sources.list.d/konedrive.sources https://kartas39.github.io/konedrive/deb/konedrive.sources
 sudo apt update
 sudo apt install konedrive konedrive-kde
 ```
 
-Without Dolphin, and on Debian 12, install `konedrive` alone. KOneDrive's key has the fingerprint
-`145E 4B52 8FDC 2ED9 8ADF 58EE C379 20A8 9213 8E88`. On Debian and Ubuntu, `gpg --show-keys`
-prints it: if it prints another one, delete `/etc/apt/keyrings/konedrive.asc` and stop. The first
-time, dnf and zypper ask whether to trust the key and show its fingerprint: answer yes if it is
-this one (zypper: `a`, trust always). The packages and the repository are signed with it, and the
-package manager checks them.
+Without Dolphin, and on Debian 12, install `konedrive` alone. The first time, dnf and zypper ask
+whether to trust KOneDrive's key and show its fingerprint: answer yes if it is
+`145E 4B52 8FDC 2ED9 8ADF 58EE C379 20A8 9213 8E88` (zypper: `a`, trust always). The packages and
+the repository are signed with it, and the package manager checks them.
 
 **Without the repository**, download the packages for your system from the
 [latest release](https://github.com/kartas39/konedrive/releases/latest). `uname -m` prints your
