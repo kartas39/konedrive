@@ -5,6 +5,35 @@ use xattr::FileExt;
 
 use super::*;
 
+/// The folder of a record is the directory that carries its root id, or any of ours for a
+/// record with none usable; nothing there, a file, a symbolic link, a directory with another id
+/// or none is not it, and one that cannot be reached is the error.
+#[test]
+fn the_recorded_folder_is_the_directory_that_carries_its_root_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    let id = uuid_v4();
+    assert!(!is_recorded_folder(&folder, &id).unwrap(), "it carries none");
+    File::open(&folder).unwrap().set_xattr(XATTR_ROOT, id.as_bytes()).unwrap();
+    assert!(is_recorded_folder(&folder, &id).unwrap());
+    assert!(is_recorded_folder(&folder, "").unwrap(), "a record with no usable id");
+    assert!(!is_recorded_folder(&folder, &uuid_v4()).unwrap(), "another id");
+    std::os::unix::fs::symlink(&folder, dir.path().join("link")).unwrap();
+    std::fs::write(dir.path().join("file"), "").unwrap();
+    for not_it in ["link", "file", "nothing"] {
+        assert!(!is_recorded_folder(&dir.path().join(not_it), &id).unwrap(), "{not_it}");
+    }
+    // SAFETY: no arguments, no failure. Root reaches a directory whatever its mode.
+    if unsafe { libc::geteuid() } != 0 {
+        let closed = dir.path().join("closed");
+        std::fs::create_dir_all(closed.join("folder")).unwrap();
+        std::fs::set_permissions(&closed, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+        assert!(is_recorded_folder(&closed.join("folder"), &id).is_err());
+        std::fs::set_permissions(&closed, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+}
+
 // --- The local guard -------------------------------------------------
 
 /// A value on `user.konedrive.root` that is not text is no id of ours, like any other the

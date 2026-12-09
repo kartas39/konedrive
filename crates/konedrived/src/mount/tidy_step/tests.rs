@@ -60,12 +60,15 @@ fn a_folder_given_back_has_its_write_bits_unless_one_cannot_be_set() {
     assert!(give_back_folder(&folder));
     assert_eq!((mode(&folder), mode(&folder.join("docs")), mode(&folder.join("docs/a.txt"))), (0o755, 0o755, 0o644));
 
-    let closed = dir.path().join("closed");
-    fs::create_dir_all(closed.join("folder")).unwrap();
-    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
-    assert!(!give_back_folder(&closed.join("folder")), "an entry that cannot be reached");
-    fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(give_back_folder(&dir.path().join("gone")), "nothing is there to give back");
+    // SAFETY: no arguments, no failure. Root reaches a directory whatever its mode.
+    if unsafe { libc::geteuid() } != 0 {
+        let closed = dir.path().join("closed");
+        fs::create_dir_all(closed.join("folder")).unwrap();
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(!give_back_folder(&closed.join("folder")), "an entry that cannot be reached");
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
+    }
 }
 
 /// Every folder the configuration records as showing OneDrive is tidied, and no other.

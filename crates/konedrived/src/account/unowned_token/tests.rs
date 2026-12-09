@@ -82,31 +82,42 @@ fn record(path: &str, baloo_excluded: bool) -> RootConfig {
     RootConfig { path: PathBuf::from(path), id: "ROOT".into(), source: "onedrive".into(), baloo_excluded }
 }
 
-/// With no record of the folder, nothing is known to give back.
+/// With no record of the folder, nothing is known to give back; a record that cannot be read
+/// keeps everything for the next start.
 #[test]
-fn a_folder_with_no_record_is_left_as_it_is() {
-    assert_eq!(decide_folder(None, true, &[]), FolderCleanup::Unknown);
+fn a_folder_with_no_record_is_left_as_it_is_and_one_unread_waits() {
+    assert_eq!(decide_folder(Recorded::Nothing, AtPath::TheFolder, &[]), FolderCleanup::Unknown);
+    assert_eq!(decide_folder(Recorded::Unreadable, AtPath::TheFolder, &[]), FolderCleanup::Unreachable);
 }
 
 /// A folder an account in `config.toml` has now, or one around or inside it, is that account's.
 #[test]
 fn a_folder_another_account_has_is_not_touched() {
+    let recorded = record("/home/u/OneDrive", true);
     for folder in ["/home/u/OneDrive", "/home/u", "/home/u/OneDrive/Work"] {
-        assert_eq!(decide_folder(Some(&record("/home/u/OneDrive", true)), true, &[PathBuf::from(folder)]), FolderCleanup::InUse, "{folder}");
+        assert_eq!(decide_folder(Recorded::Folder(&recorded), AtPath::TheFolder, &[PathBuf::from(folder)]), FolderCleanup::InUse, "{folder}");
     }
-    assert_ne!(decide_folder(Some(&record("/home/u/OneDrive", true)), true, &[PathBuf::from("/home/u/OneDrive 2")]), FolderCleanup::InUse);
+    assert_ne!(decide_folder(Recorded::Folder(&recorded), AtPath::TheFolder, &[PathBuf::from("/home/u/OneDrive 2")]), FolderCleanup::InUse);
 }
 
-/// A folder that is not there any more has nothing to give back.
+/// A folder no longer at its path — nothing there, or another directory in its place — has no
+/// mode to give back; Baloo's exclusion of the path is still this daemon's to take off.
 #[test]
-fn a_folder_no_longer_there_has_nothing_to_give_back() {
-    assert_eq!(decide_folder(Some(&record("/home/u/OneDrive", true)), false, &[]), FolderCleanup::Gone);
+fn a_folder_no_longer_at_its_path_has_no_mode_to_give_back() {
+    assert_eq!(decide_folder(Recorded::Folder(&record("/home/u/OneDrive", true)), AtPath::NotIt, &[]), FolderCleanup::Elsewhere { baloo: true });
+    assert_eq!(decide_folder(Recorded::Folder(&record("/home/u/OneDrive", false)), AtPath::NotIt, &[]), FolderCleanup::Elsewhere { baloo: false });
 }
 
-/// A folder that is there is given back, and taken back into Baloo only where this daemon
+/// What is at the folder's path cannot be read now: everything waits for the next start.
+#[test]
+fn a_folder_that_cannot_be_reached_waits() {
+    assert_eq!(decide_folder(Recorded::Folder(&record("/home/u/OneDrive", true)), AtPath::Unreadable, &[]), FolderCleanup::Unreachable);
+}
+
+/// The folder at its path is given back, and taken back into Baloo only where this daemon
 /// excluded it.
 #[test]
-fn a_folder_that_is_there_is_given_back_as_a_forget_leaves_it() {
-    assert_eq!(decide_folder(Some(&record("/home/u/OneDrive", true)), true, &[]), FolderCleanup::GiveBack { baloo: true });
-    assert_eq!(decide_folder(Some(&record("/home/u/OneDrive", false)), true, &[]), FolderCleanup::GiveBack { baloo: false });
+fn the_folder_at_its_path_is_given_back_as_a_forget_leaves_it() {
+    assert_eq!(decide_folder(Recorded::Folder(&record("/home/u/OneDrive", true)), AtPath::TheFolder, &[]), FolderCleanup::GiveBack { baloo: true });
+    assert_eq!(decide_folder(Recorded::Folder(&record("/home/u/OneDrive", false)), AtPath::TheFolder, &[]), FolderCleanup::GiveBack { baloo: false });
 }

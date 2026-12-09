@@ -46,7 +46,7 @@ pub(crate) fn restore_write_bits(folder: &Path) -> bool {
 
 /// Whether `error`, met on the way to an entry, means that nothing is there: the entry is gone,
 /// or a component of its path is no directory now.
-pub(crate) fn is_not_there(error: &io::Error) -> bool {
+fn is_not_there(error: &io::Error) -> bool {
     matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
 }
 

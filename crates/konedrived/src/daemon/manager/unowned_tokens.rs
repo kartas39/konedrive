@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use super::{remove_account_dir, AccountManager};
 use crate::account::secret::{SecretError, Slot};
-use crate::account::unowned_token::{decide, decide_folder, unowned_slots, Cleanup, FolderCleanup, ItemPresence, Version1Owner};
-use crate::config::{folder_record, AccountId};
+use crate::account::unowned_token::{decide, decide_folder, unowned_slots, AtPath, Cleanup, FolderCleanup, ItemPresence, Recorded, Version1Owner};
+use crate::config::{folder_record, AccountId, RootConfig};
 
 /// How long the manager waits for each answer of the wallet it asks with `changing` held,
 /// where an answer needs no unlock: the changes of the accounts wait meanwhile. One that does
@@ -41,9 +41,8 @@ impl AccountManager {
         } else {
             Version1Owner::Nobody
         };
-        // The folders of the accounts there are, which a gone account's folder may be now.
-        let mut folders: Vec<PathBuf> = config.accounts.iter().filter_map(|account| account.root.as_ref().map(|root| root.path.clone())).collect();
-        folders.extend(self.folders().into_iter().map(|(_, folder)| folder));
+        // The folders `config.toml` records, which a gone account's folder may be now.
+        let folders: Vec<PathBuf> = config.accounts.iter().filter_map(|account| account.root.as_ref().map(|root| root.path.clone())).collect();
         let wallet = &self.options.wallet;
         for slot in unowned_slots(&self.paths.account_directories(), &accounts, version_1) {
             let token = token_name(&slot);
@@ -84,54 +83,89 @@ impl AccountManager {
         }
     }
 
-    /// What is left of `slot`'s account once it has no token: its folder is given back as its
-    /// record there says ([`decide_folder`]; `folders` are those of the accounts there are), then
-    /// its directory is removed, which holds what nothing reads any more. A folder not all
-    /// given back keeps the directory, as the record by which the next start tries again.
-    /// Version 1's item has neither.
-    async fn remove_what_is_left(&self, slot: &Slot, folders: &[PathBuf]) {
+    /// What is left of `slot`'s account once it has no token: its folder is seen to as its
+    /// record there says ([`decide_folder`]), then its directory is removed, which holds what
+    /// nothing reads any more. Anything not done keeps the directory, as the record by which the
+    /// next start tries again. No folder is registered meanwhile: the folders of the accounts
+    /// there are — those the daemon runs, and `in_config`, those `config.toml` has — are what
+    /// a gone account's folder may be now. Version 1's item has neither.
+    async fn remove_what_is_left(&self, slot: &Slot, in_config: &[PathBuf]) {
         let Slot::Account(id) = slot else { return };
         let Some(paths) = self.paths.account(id) else { return };
         let record = folder_record::read(&paths.folder_record);
-        let there = match &record {
-            Some(record) => {
-                let path = record.path.clone();
-                let looked = tokio::task::spawn_blocking(move || !matches!(std::fs::symlink_metadata(&path), Err(e) if crate::mount::is_not_there(&e)));
-                looked.await.unwrap_or(true)
+        let held = self.registry.hold_registrations().await;
+        let mut folders = held.folders.clone();
+        folders.extend_from_slice(in_config);
+        let (recorded, at_path) = match &record {
+            Ok(None) => (Recorded::Nothing, AtPath::NotIt),
+            Ok(Some(record)) => (Recorded::Folder(record), look_at(record).await),
+            Err(e) => {
+                tracing::warn!("{e}");
+                (Recorded::Unreadable, AtPath::Unreadable)
             }
-            None => false,
         };
-        match (decide_folder(record.as_ref(), there, folders), &record) {
-            (FolderCleanup::GiveBack { baloo }, Some(record)) => {
+        let left = format!("the folder of the account {id}, which config.toml no longer has");
+        let done = match (decide_folder(recorded, at_path, &folders), recorded) {
+            (FolderCleanup::GiveBack { baloo }, Recorded::Folder(record)) => {
                 let path = record.path.clone();
                 let given_back = tokio::task::spawn_blocking(move || crate::mount::give_back_folder(&path)).await.unwrap_or(false);
-                let searched = !baloo || (self.options.baloo)().include_again(&record.path).await;
-                if !(given_back && searched) {
-                    let why = match (given_back, searched) {
-                        (false, false) => "a mode cannot be set or a mount lies over it, and Baloo does not answer",
-                        (false, true) => "a mode cannot be set or a mount lies over it",
-                        _ => "Baloo does not answer",
-                    };
-                    tracing::warn!(
-                        "{}, the folder of the account {id}, which config.toml no longer has, is not all given back: {why}; {} stays, and \
-                         the next start tries again",
-                        record.path.display(),
-                        paths.dir.display()
-                    );
-                    return;
+                let searched = self.include_in_baloo(record, baloo).await;
+                if given_back && searched {
+                    tracing::info!("gave {} back, {left}", record.path.display());
+                } else if !given_back {
+                    tracing::warn!("cannot give {} back, {left}: a mode cannot be set, or a mount lies over it", record.path.display());
                 }
-                tracing::info!("gave {} back, the folder of the account {id}, which config.toml no longer has", record.path.display());
+                given_back && searched
             }
-            (FolderCleanup::InUse, Some(record)) => {
-                let folder = record.path.display();
-                tracing::info!("{folder}, the folder of the account {id}, which config.toml no longer has, is another account's now; it is not touched");
+            (FolderCleanup::Elsewhere { baloo }, Recorded::Folder(record)) => {
+                tracing::info!("{} is not {left} any more; its modes are not touched", record.path.display());
+                self.include_in_baloo(record, baloo).await
             }
-            _ => {}
+            (FolderCleanup::InUse, Recorded::Folder(record)) => {
+                tracing::info!("{}, {left}, is another account's now; it is not touched", record.path.display());
+                true
+            }
+            (FolderCleanup::Unreachable, _) => false,
+            _ => true,
+        };
+        drop(held);
+        if !done {
+            tracing::warn!("{} stays, and the next start sees to {left} again", paths.dir.display());
+            return;
         }
         if remove_account_dir(&paths.dir) {
             tracing::info!("removed {}, the directory of the account {id}, which config.toml no longer has", paths.dir.display());
         }
     }
+
+    /// Takes Baloo's exclusion of `record`'s folder off where this daemon added it (`baloo`);
+    /// whether that is settled.
+    async fn include_in_baloo(&self, record: &RootConfig, baloo: bool) -> bool {
+        if !baloo || (self.options.baloo)().include_again(&record.path).await {
+            return true;
+        }
+        tracing::warn!("Baloo does not answer whether it may index {} again", record.path.display());
+        false
+    }
+}
+
+/// What stands at the path of `record`'s folder, once a stale mount is taken off it: a daemon
+/// that died may have left one on a folder `config.toml` no longer records, which the tidy
+/// step does not see.
+async fn look_at(record: &RootConfig) -> AtPath {
+    let (path, root_id) = (record.path.clone(), record.id.clone());
+    let looked = tokio::task::spawn_blocking(move || {
+        crate::mount::unmount_stale_mount(&path);
+        match crate::folder::root::is_recorded_folder(&path, &root_id) {
+            Ok(true) => AtPath::TheFolder,
+            Ok(false) => AtPath::NotIt,
+            Err(e) => {
+                tracing::warn!("cannot tell what is at {}: {e}", path.display());
+                AtPath::Unreadable
+            }
+        }
+    });
+    looked.await.unwrap_or(AtPath::Unreadable)
 }
 
 /// What the journal calls the token of `slot`.

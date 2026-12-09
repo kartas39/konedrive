@@ -34,7 +34,7 @@ mod write_bits;
 pub(super) use disk_marks::DiskMarks;
 pub(super) use disk_metadata::DiskMetadata;
 pub(crate) use disk_metadata::EntryKind;
-pub(crate) use write_bits::{is_not_there, restore_write_bits};
+pub(crate) use write_bits::restore_write_bits;
 pub(super) use write_bits::{to_mode_bits, remove_write_bits, WriteBits};
 
 /// Where an earlier build built its downloads, inside the backing directory: removed when the

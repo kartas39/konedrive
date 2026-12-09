@@ -87,7 +87,6 @@ pub(crate) use item_mount::{ItemMount, ItemMountError, ItemMountSetup};
 pub(crate) use mount_take_down::{MountTakeDown, TakeDownCause, TakeDownReport};
 pub(crate) use stale_mount::unmount_stale_mount;
 pub(crate) use start_check::StartCheckFindings;
-pub(crate) use backing_directory::is_not_there;
 pub(crate) use tidy_step::give_back_folder;
 pub use tidy_step::{list_directories, tidy_folder, tidy_served_folders};
 

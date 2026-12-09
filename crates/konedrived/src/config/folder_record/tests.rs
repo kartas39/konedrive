@@ -11,17 +11,19 @@ fn a_folder_is_recorded_and_its_record_goes_with_it() {
     let file = dir.path().join("folder.toml");
     let root = RootConfig { path: PathBuf::from("/home/u/OneDrive"), id: "ROOT".into(), source: "onedrive".into(), baloo_excluded: true };
     write(&file, Some(&root));
-    assert_eq!(read(&file), Some(root.clone()));
+    assert_eq!(read(&file), Ok(Some(root.clone())));
 
     let moved = RootConfig { path: PathBuf::from("/home/u/Elsewhere"), ..root };
     write(&file, Some(&moved));
-    assert_eq!(read(&file), Some(moved));
+    assert_eq!(read(&file), Ok(Some(moved)));
 
     write(&file, None);
     assert!(!file.exists());
     write(&file, None);
-    assert_eq!(read(&file), None);
+    assert_eq!(read(&file), Ok(None));
 
     std::fs::write(&file, "not = [a record").unwrap();
-    assert_eq!(read(&file), None, "what cannot be read records no folder");
+    assert!(read(&file).is_err(), "what cannot be read is not known, which is not no folder");
+    write(&file, None);
+    assert_eq!(read(&file), Ok(None), "and is replaced by what is recorded");
 }

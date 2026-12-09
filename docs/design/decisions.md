@@ -675,18 +675,20 @@ answer a user already knows, it is followed.
 
 ### 5.14 What an account gone from `config.toml` left is undone at the start, by its own record
 
-- **Decision.** At every start the daemon undoes, as a removal would, what an account no longer
-  in `config.toml` left: account `<id>`'s where `accounts/<id>/` is in its state directory. Its
-  refresh token is deleted from the wallet; then its folder, as `accounts/<id>/folder.toml`
-  records it, is given back as a Forget leaves it (a stale mount taken off, the write bits given
-  back, Baloo's exclusion taken off where this daemon added it); then the directory goes. Version
-  1's token goes where `config.toml.v1` is there and no account, in the file or as the daemon
-  loaded it, has `legacy_token` set. The wallet is not searched, and it is never unlocked for
-  this. The directory stays while anything of the account is not undone — a token a locked wallet
-  keeps, a folder whose write bits cannot all be set or that a mount still lies over, Baloo that
-  does not answer — as the record by which a later start tries again. A folder another account in
-  `config.toml` has now is not touched. Nothing is touched while `config.toml` is missing or
-  cannot be read ([accounts.md](accounts.md) §4.4).
+- **Decision.** At every start the daemon undoes, as a removal would, what an account no longer in
+  `config.toml` left: account `<id>`'s where `accounts/<id>/` is in its state directory. Its refresh
+  token is deleted from the wallet; then its folder, as `accounts/<id>/folder.toml` records it, is
+  given back as a Forget leaves it (a stale mount taken off, the write bits given back, Baloo's
+  exclusion taken off where this daemon added it), while no folder is registered and only where the
+  directory at its path still carries the root id recorded; then the directory goes. Version 1's
+  token goes where `config.toml.v1` is there and no account, in the file or as the daemon loaded it,
+  has `legacy_token` set. The wallet is not searched, and it is never unlocked for this. The
+  directory stays while anything of the account is not undone — a token a locked wallet keeps, a
+  record or a folder that cannot be read, a folder whose write bits cannot all be set or that a
+  mount still lies over, Baloo that does not answer — as the record by which a later start tries
+  again. A folder another account has now is not touched, nor is another directory made where the
+  folder was. Nothing is touched while `config.toml` is missing or cannot be read
+  ([accounts.md](accounts.md) §4.4).
 - **Why.** An adding that fails after storing the token, with a wallet that then refuses the
   delete, and an account taken out of `config.toml` by hand, would leave a live credential that
   nothing shows, a directory nothing reads, and a folder without its write bits (§2.11). The

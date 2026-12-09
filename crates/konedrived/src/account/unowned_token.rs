@@ -74,37 +74,69 @@ pub(crate) fn decide(slot: &Slot, item: ItemPresence) -> Cleanup {
     }
 }
 
+/// What the account's own record of its folder says (`crate::config::folder_record`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Recorded<'a> {
+    /// There is no record: the account had no folder, or went before its folder was recorded
+    /// there.
+    Nothing,
+    /// The record cannot be read now.
+    Unreadable,
+    Folder(&'a RootConfig),
+}
+
+/// What stands at the path of the folder recorded, once a stale mount is taken off it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AtPath {
+    /// The folder recorded: the directory that carries its root id.
+    TheFolder,
+    /// Not the folder: nothing, no directory, or a directory that is another.
+    NotIt,
+    /// What is there cannot be read now.
+    Unreadable,
+}
+
 /// What is done with the folder of an account gone from `config.toml`, once no token of it is
 /// left and before its directory goes: what a Forget of it would have done, as far as the
-/// account's own record of its folder tells (`crate::config::folder_record`).
+/// account's own record of its folder tells. The directory goes once that is done; until then
+/// it is the record by which the next start tries again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FolderCleanup {
-    /// The directory records no folder: the account had none, or went before its folder was
-    /// recorded there. Nothing is known to give back; the directory goes.
+    /// No folder is recorded: nothing is known to give back.
     Unknown,
-    /// The folder is, holds or lies in one an account `config.toml` has: that account's now, and
-    /// not touched. The directory goes.
+    /// The record, or what is at the folder's path, cannot be read now: nothing is touched,
+    /// and the directory stays.
+    Unreachable,
+    /// The folder is, holds or lies in one an account `config.toml` has, or the daemon runs:
+    /// that account's now, and not touched.
     InUse,
-    /// Nothing is at its path any more: nothing to give back. The directory goes.
-    Gone,
+    /// The folder is not at its path any more — nothing is, or a directory that is another: no
+    /// mode is touched, and Baloo's exclusion of the path is taken off where this daemon added
+    /// it (`baloo`).
+    Elsewhere { baloo: bool },
     /// Given back as a Forget leaves it: a stale mount taken off, the write bits given back, and
-    /// Baloo's exclusion taken off where this daemon added it (`baloo`). The directory goes only
-    /// once all of it is done; until then it is the record by which the next start tries again.
+    /// Baloo's exclusion taken off where this daemon added it (`baloo`).
     GiveBack { baloo: bool },
 }
 
-/// What is done with the folder `record` names, the record of an account gone from
-/// `config.toml`: `there` says whether anything is at its path, and `folders` are the folders of
-/// the accounts `config.toml` has and of those the daemon runs.
-pub(crate) fn decide_folder(record: Option<&RootConfig>, there: bool, folders: &[PathBuf]) -> FolderCleanup {
-    let Some(record) = record else { return FolderCleanup::Unknown };
+/// What is done with the folder `recorded` says, the record of an account gone from
+/// `config.toml`: `at_path` is what stands at its path, and `folders` are the folders of the
+/// accounts `config.toml` has and of those the daemon runs.
+pub(crate) fn decide_folder(recorded: Recorded<'_>, at_path: AtPath, folders: &[PathBuf]) -> FolderCleanup {
+    let record = match recorded {
+        Recorded::Nothing => return FolderCleanup::Unknown,
+        Recorded::Unreadable => return FolderCleanup::Unreachable,
+        Recorded::Folder(record) => record,
+    };
     if folders.iter().any(|folder| folder.starts_with(&record.path) || record.path.starts_with(folder)) {
         return FolderCleanup::InUse;
     }
-    if !there {
-        return FolderCleanup::Gone;
+    let baloo = record.baloo_excluded;
+    match at_path {
+        AtPath::TheFolder => FolderCleanup::GiveBack { baloo },
+        AtPath::NotIt => FolderCleanup::Elsewhere { baloo },
+        AtPath::Unreadable => FolderCleanup::Unreachable,
     }
-    FolderCleanup::GiveBack { baloo: record.baloo_excluded }
 }
 
 #[cfg(test)]

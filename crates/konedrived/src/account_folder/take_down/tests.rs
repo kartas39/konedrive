@@ -204,7 +204,7 @@ async fn a_forget_takes_the_accounts_own_record_of_its_folder_with_it() {
     let record = service.wiring.persist.record.clone();
     let root = crate::folder::root::SyncRoot { path: folder.path().to_owned(), root_id: "root-id".into() };
     service.save_root(Some(&crate::account_folder::persisted::Persisted::of(&root, true))).unwrap();
-    let recorded = crate::config::folder_record::read(&record).map(|root| (root.path, root.baloo_excluded));
+    let recorded = crate::config::folder_record::read(&record).unwrap().map(|root| (root.path, root.baloo_excluded));
     assert_eq!(recorded, Some((folder.path().to_owned(), true)));
 
     stage_folder(&service, folder.path(), Sync::Stopped(Why::CannotStart(store_failed())), None).await;

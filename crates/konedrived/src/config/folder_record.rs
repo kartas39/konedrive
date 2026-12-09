@@ -10,7 +10,7 @@ use super::RootConfig;
 /// Records `root` in `file`, or removes the file for no folder; nothing is written where the
 /// file says so already. A failure is logged: the account and its folder do not depend on it.
 pub(crate) fn write(file: &Path, root: Option<&RootConfig>) {
-    if read(file).as_ref() == root {
+    if read(file).is_ok_and(|recorded| recorded.as_ref() == root) {
         return;
     }
     let written = match root {
@@ -25,9 +25,15 @@ pub(crate) fn write(file: &Path, root: Option<&RootConfig>) {
     }
 }
 
-/// The folder `file` records; none where there is no file, or none that can be read as one.
-pub(crate) fn read(file: &Path) -> Option<RootConfig> {
-    toml::from_str(&std::fs::read_to_string(file).ok()?).ok()
+/// The folder `file` records; none where there is no file. A file that cannot be read, or
+/// read as a record, is the error: what it records is not known, which is not "no folder".
+pub(crate) fn read(file: &Path) -> Result<Option<RootConfig>, String> {
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("cannot read {}: {e}", file.display())),
+    };
+    toml::from_str(&text).map(Some).map_err(|e| format!("cannot read {} as the record of a folder: {e}", file.display()))
 }
 
 #[cfg(test)]

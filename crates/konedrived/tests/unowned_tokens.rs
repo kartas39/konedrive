@@ -45,13 +45,23 @@ fn account_dir(dir: &Path, id: &str) -> std::path::PathBuf {
     Paths::in_dir(dir).state_dir.join("accounts").join(id)
 }
 
-/// A folder as the tidy step leaves it at `path`, a file in it: a plain directory without its
-/// write bits.
+/// The root id the folders of these tests carry.
+const ROOT_ID: &str = "0b6a1c9e-3f2d-4a8b-9c7e-5d4f3a2b1c0e";
+
+/// A folder as the tidy step leaves it at `path`, carrying [`ROOT_ID`], a file in it: a plain
+/// directory without its write bits.
 fn tidied_folder(path: &Path) {
     std::fs::create_dir_all(path).unwrap();
     std::fs::write(path.join("a.txt"), "a").unwrap();
+    xattr::set(path, "user.konedrive.root", ROOT_ID.as_bytes()).unwrap();
     std::fs::set_permissions(path.join("a.txt"), std::fs::Permissions::from_mode(0o444)).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o555)).unwrap();
+}
+
+/// Whether the tests run as root, whom no mode keeps from reading a directory.
+fn is_root() -> bool {
+    // SAFETY: no arguments, no failure.
+    unsafe { libc::geteuid() == 0 }
 }
 
 /// The modes of the folder at `path` and of its file.
@@ -60,10 +70,11 @@ fn modes(path: &Path) -> (u32, u32) {
     (mode(path), mode(&path.join("a.txt")))
 }
 
-/// Account `id`'s own record of its folder, at `folder`.
+/// Account `id`'s own record of its folder, at `folder` with [`ROOT_ID`].
 fn record_folder(dir: &Path, id: &str, folder: &Path) {
     std::fs::create_dir_all(account_dir(dir, id)).unwrap();
-    std::fs::write(account_dir(dir, id).join("folder.toml"), format!("path = {:?}\nsource = \"onedrive\"\n", folder.display().to_string())).unwrap();
+    let record = format!("path = {:?}\nid = \"{ROOT_ID}\"\nsource = \"onedrive\"\n", folder.display().to_string());
+    std::fs::write(account_dir(dir, id).join("folder.toml"), record).unwrap();
 }
 
 /// The daemon on the files a test prepared in `dir`, with `wallet`, and Microsoft as
@@ -261,18 +272,26 @@ async fn an_adding_whose_token_stays_leaves_it_for_the_next_start() {
 }
 
 /// The folder of an account gone from `config.toml` is given back as a Forget leaves it, then
-/// its directory goes. A folder another account in `config.toml` has now is not touched, and
-/// one no longer there has nothing to give back. An account `config.toml` has gets its own
-/// record of its folder at the start.
+/// its directory goes. A folder another account in `config.toml` has now is not touched, nor
+/// is another directory made where the folder was; one no longer there has nothing to give
+/// back. An account `config.toml` has gets its own record of its folder at the start.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_folder_of_an_account_gone_from_config_is_given_back() {
     const TAKEN: &str = "bbbbbbbbbbbb";
     const VANISHED: &str = "cccccccccccc";
+    const REPLACED: &str = "dddddddddddd";
     let dir = tempfile::tempdir().unwrap();
     let kept = dir.path().join("Kept");
     let given_back = dir.path().join("Gone");
     tidied_folder(&kept);
     tidied_folder(&given_back);
+    // A private directory made where a folder was moved away from: not the folder.
+    let replacement = dir.path().join("Replaced");
+    std::fs::create_dir(&replacement).unwrap();
+    std::fs::write(replacement.join("a.txt"), "private").unwrap();
+    std::fs::set_permissions(replacement.join("a.txt"), std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::set_permissions(&replacement, std::fs::Permissions::from_mode(0o700)).unwrap();
+    record_folder(dir.path(), REPLACED, &replacement);
     // A folder of another kind than OneDrive's: never brought up.
     write_config(dir.path(), &[(KEPT, &format!("root = {{ path = {:?}, source = \"local\" }}", kept.display().to_string()))]);
     record_folder(dir.path(), GONE, &given_back);
@@ -283,22 +302,27 @@ async fn the_folder_of_an_account_gone_from_config_is_given_back() {
 
     let _started = start(dir.path(), &wallet).await;
     eventually("the directories of the accounts gone from config.toml to be removed", || {
-        let gone = [GONE, TAKEN, VANISHED].iter().all(|id| !account_dir(dir.path(), id).exists());
+        let gone = [GONE, TAKEN, VANISHED, REPLACED].iter().all(|id| !account_dir(dir.path(), id).exists());
         async move { gone }
     })
     .await;
     assert_eq!(wallet.current(&slot(GONE)), None);
     assert_eq!(modes(&given_back), (0o755, 0o644), "given back with its write bits");
     assert_eq!(modes(&kept), (0o555, 0o444), "another account's folder is not touched");
+    assert_eq!(modes(&replacement), (0o700, 0o600), "another directory where the folder was is not touched");
     let record = std::fs::read_to_string(account_dir(dir.path(), KEPT).join("folder.toml")).unwrap();
     assert!(record.contains(&kept.display().to_string()), "{record}");
     std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// A folder that cannot all be given back keeps its account's directory, as the record by
-/// which the next start tries again.
+/// A folder that cannot be reached, or whose record cannot be read, keeps its account's
+/// directory, as the record by which the next start tries again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_folder_not_all_given_back_keeps_the_directory_until_it_is() {
+    if is_root() {
+        return;
+    }
+    const UNREAD: &str = "eeeeeeeeeeee";
     let dir = tempfile::tempdir().unwrap();
     write_config(dir.path(), &[]);
     let closed = dir.path().join("Closed");
@@ -306,11 +330,14 @@ async fn a_folder_not_all_given_back_keeps_the_directory_until_it_is() {
     tidied_folder(&folder);
     std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
     record_folder(dir.path(), GONE, &folder);
+    std::fs::create_dir_all(account_dir(dir.path(), UNREAD)).unwrap();
+    std::fs::write(account_dir(dir.path(), UNREAD).join("folder.toml"), "path = [not a record").unwrap();
     let wallet = Arc::new(MemoryWallet::default());
 
     let started = start(dir.path(), &wallet).await;
     started.daemon.manager.remove_unowned_tokens().await;
     assert!(account_dir(dir.path(), GONE).is_dir(), "its directory stays while its folder cannot be reached");
+    assert!(account_dir(dir.path(), UNREAD).is_dir(), "and while its record cannot be read");
 
     std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
     started.daemon.manager.remove_unowned_tokens().await;
