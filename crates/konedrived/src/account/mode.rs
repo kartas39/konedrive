@@ -91,15 +91,8 @@ impl AccountService {
                 return Err(ModeError::Failed(format!("{DRIVE_NOT_KNOWN} ({e})")));
             }
         }
-        // In the browser, pinned to this account (`authorize_url`): the password asked for
-        // again, its email filled in, so that a browser signed in to another account cannot
-        // consent for it. A device code cannot be pinned; another account's drive is refused
-        // all the same once the tokens come (`read_write_refusal`).
-        let (attempt, told) = start(self.oauth_client(&snapshot.registration, Mode::ReadWrite))
-            .await
-            .map_err(|failure| ModeError::Failed(failure.to_string()))?;
         let (cancel_tx, cancel_rx) = oneshot::channel();
-        let generation = {
+        let (attempt, told, generation) = {
             let mut session = self.session.lock().await;
             // Asked again under the lock: a sign-out and a new sign-in in the
             // meantime must not have their attempt cancelled by this switch.
@@ -111,13 +104,23 @@ impl AccountService {
             if self.state.get().registration != snapshot.registration {
                 return Err(ModeError::Failed(REGISTRATION_CHANGED.into()));
             }
+            // In the browser, pinned to this account (`authorize_url`): the password asked for
+            // again, its email filled in, so that a browser signed in to another account cannot
+            // consent for it. A device code cannot be pinned; another account's drive is
+            // refused all the same once the tokens come (`read_write_refusal`). Started under
+            // the lock, as `begin` starts a sign-in: a switch to read-only or a cancel that
+            // comes while Microsoft is asked for a device code waits for the start, and then
+            // ends what it started.
+            let (attempt, told) = start(self.oauth_client(&snapshot.registration, Mode::ReadWrite))
+                .await
+                .map_err(|failure| ModeError::Failed(failure.to_string()))?;
             // A switch still waiting for its tokens gives way to this one.
             session.generation += 1;
             if let Some(previous) = session.cancel.replace(cancel_tx) {
                 let _ = previous.send(());
             }
             self.state.update(|s| s.clear_error());
-            session.generation
+            (attempt, told, session.generation)
         };
         let attempt = SignInAttempt { attempt, cancel: cancel_rx, generation };
         let this = Arc::clone(self);

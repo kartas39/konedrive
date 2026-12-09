@@ -269,6 +269,36 @@ async fn a_switch_to_read_write_with_a_device_code_takes_only_the_accounts_own_d
     assert_eq!(s.account.set_mode_with_device_code("read-write", false).await.unwrap(), none, "read-write already");
 }
 
+/// A switch to read-only asked while Microsoft is still asked for the device code of a switch
+/// to read-write waits for that start, and then ends the switch: the account stays read-only,
+/// though the person signs in with the code.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_switch_to_read_only_asked_while_a_device_code_is_asked_for_ends_that_switch() {
+    let s = signed_in(&[]).await;
+    Mock::given(method("POST"))
+        .and(path(DEVICE_CODE_PATH))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({
+                    "device_code": "DC", "user_code": USER_CODE, "verification_uri": "https://microsoft.com/devicelogin",
+                    "expires_in": 900, "interval": 0
+                }))
+                .set_delay(Duration::from_millis(500)),
+        )
+        .mount(&s.server)
+        .await;
+    mock_device_code_poll(&s.server, None, u64::MAX).await;
+
+    let service = Arc::clone(&s.service);
+    let switch = tokio::spawn(async move { service.set_mode_with_device_code("read-write", false).await });
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    s.service.set_mode("read-only", false).await.unwrap();
+    assert!(switch.await.unwrap().unwrap().is_some(), "the code was given");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!((s.configured(), s.account.mode().await.unwrap().as_str()), (Mode::ReadOnly, "read-only"));
+    assert_eq!(s.refresh_token().as_deref(), Some("RT1"));
+}
+
 /// Read-only → read-write: the sign-in asks for `Files.ReadWrite`, and nothing is written
 /// until its token response grants it; then the refresh token is the new one, the mode is
 /// written and published, and every refresh asks for `Files.ReadWrite`. `TokenExport.ReadOnly`

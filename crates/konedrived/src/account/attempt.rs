@@ -10,6 +10,7 @@
 
 use std::time::Duration;
 
+use konedrive_dbus::ANSWER_LIMIT;
 use konedrive_graph::device_code::{DeviceAuthorization, DeviceCodeError};
 use konedrive_graph::drive::DriveClient;
 use konedrive_graph::loopback::{Answer, Callback, LoopbackError, LoopbackListener};
@@ -92,6 +93,12 @@ pub struct UserCode {
     pub expires_in: u32,
 }
 
+/// How long Microsoft is given to answer the request for a device code: less than a client
+/// waits for the method that asked ([`ANSWER_LIMIT`]), so that no code comes once nobody is
+/// told it any more, and no sign-in waits for it.
+const CODE_REQUEST_LIMIT: Duration = Duration::from_secs(10);
+const _: () = assert!(CODE_REQUEST_LIMIT.as_secs() + 10 <= ANSWER_LIMIT.as_secs());
+
 /// An attempt with a device code: Microsoft gave the code, and is polled until the person has
 /// signed in with it.
 pub(crate) struct DeviceCodeAttempt {
@@ -101,10 +108,13 @@ pub(crate) struct DeviceCodeAttempt {
 
 impl DeviceCodeAttempt {
     /// Asks Microsoft for a device code. `Err` says why it gave none: a registration that does
-    /// not allow public client flows, or no answer.
+    /// not allow public client flows, or no answer within [`CODE_REQUEST_LIMIT`].
     pub(crate) async fn request(oauth: OAuthClient) -> Result<Self, SignInFailure> {
-        let authorization =
-            oauth.request_device_code().await.map_err(|e| SignInFailure::DeviceCodeNotIssued { detail: e.to_string() })?;
+        let not_issued = |detail: String| SignInFailure::DeviceCodeNotIssued { detail };
+        let authorization = tokio::time::timeout(CODE_REQUEST_LIMIT, oauth.request_device_code())
+            .await
+            .map_err(|_| not_issued(format!("no answer within {} seconds", CODE_REQUEST_LIMIT.as_secs())))?
+            .map_err(|e| not_issued(e.to_string()))?;
         Ok(Self { oauth, authorization })
     }
 
@@ -225,3 +235,6 @@ pub(crate) async fn confirm(tokens: TokenResponse, graph: &DriveClient) -> Resul
 pub(crate) fn graph(endpoints: &Endpoints) -> anyhow::Result<DriveClient> {
     DriveClient::new(endpoints.graph.clone(), std::sync::Arc::new(StaticToken::new(String::new())))
 }
+
+#[cfg(test)]
+mod tests;

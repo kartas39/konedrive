@@ -72,15 +72,18 @@ impl AccountService {
                 return Err(AccountError::Failed(format!("{DRIVE_NOT_KNOWN_FOR_CHANGE} ({e})")));
             }
         }
-        let (attempt, told) = start(self.oauth_client(&registration, self.sign_in_mode()))
-            .await
-            .map_err(|failure| AccountError::Failed(failure.to_string()))?;
         let (cancel_tx, cancel_rx) = oneshot::channel();
-        let generation = {
+        let (attempt, told, generation) = {
             let mut session = self.session.lock().await;
             if self.is_retired() {
                 return Err(AccountError::Failed(RETIRED.into()));
             }
+            // Started under the lock, as `begin` starts a sign-in: a cancel, a sign-out or a
+            // switch of the mode that comes while Microsoft is asked for a device code waits
+            // for the start, and then ends what it started.
+            let (attempt, told) = start(self.oauth_client(&registration, self.sign_in_mode()))
+                .await
+                .map_err(|failure| AccountError::Failed(failure.to_string()))?;
             // One sign-in at a time: the one waiting for its tokens gives way to this one,
             // and a sign-in of a signed-out account leaves it signed out, as a cancel does.
             session.generation += 1;
@@ -93,7 +96,7 @@ impl AccountService {
                 }
                 s.clear_error();
             });
-            session.generation
+            (attempt, told, session.generation)
         };
         let oauth = attempt.oauth().clone();
         let attempt = SignInAttempt { attempt, cancel: cancel_rx, generation };
