@@ -3,7 +3,8 @@
 //!
 //! Each account keeps its token in an item of its own ([`Slot::Account`]); version 1's one
 //! item ([`Slot::V1`]) is moved into the migrated account's the first time its token is
-//! loaded ([`AccountSecrets`], `docs/design/accounts.md` §4.4, §9).
+//! loaded ([`AccountSecrets`], `docs/design/accounts.md` §4.4, §9). A token whose account is
+//! gone is deleted at the start (`crate::account::unowned_token`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -33,6 +34,11 @@ pub trait Wallet: Send + Sync {
     async fn load(&self, slot: &Slot) -> Result<Option<String>, SecretError>;
     async fn store(&self, slot: &Slot, label: &str, secret: &str) -> Result<(), SecretError>;
     async fn delete(&self, slot: &Slot) -> Result<(), SecretError>;
+    /// [`delete`](Self::delete), only while the wallet is open and asks the user nothing, and
+    /// with no prompt shown: a locked wallet is refused [`SecretError::Locked`], and an item
+    /// whose delete the wallet would ask the user for is refused [`SecretError::Other`] and
+    /// stays.
+    async fn delete_while_open(&self, slot: &Slot) -> Result<(), SecretError>;
 }
 
 /// The label version 1 gave its item, and an account's before its email is known.
@@ -255,6 +261,35 @@ impl Wallet for SecretServiceWallet {
         }
         for item in collection.search_items(&self.attributes(slot)).await.map_err(other)? {
             item.delete(None).await.map_err(other)?;
+        }
+        Ok(())
+    }
+
+    async fn delete_while_open(&self, slot: &Slot) -> Result<(), SecretError> {
+        // Through the Secret Service's own calls, not `oo7::dbus::Item::delete`, which shows
+        // whatever prompt the wallet answers `Delete` with. A prompt is shown only once its
+        // `Prompt` is called: one the wallet asks for is dismissed instead, unseen, and only
+        // that item is refused — the wallet is open. The default collection is found as
+        // `exists` finds it.
+        let connection = zbus::Connection::session()
+            .await
+            .map_err(|e| SecretError::Unavailable(e.to_string()))?;
+        let service = oo7::dbus::api::Service::new(&connection).await.map_err(other)?;
+        let Some(collection) = service.read_alias("default").await.map_err(other)? else {
+            return Ok(());
+        };
+        if collection.is_locked().await.map_err(other)? {
+            return Err(SecretError::Locked);
+        }
+        for item in collection.search_items(&self.attributes(slot)).await.map_err(other)? {
+            let reply = item.inner().call_method("Delete", &()).await.map_err(other)?;
+            let prompt: zbus::zvariant::OwnedObjectPath = reply.body().deserialize().map_err(other)?;
+            if let Some(prompt) = oo7::dbus::api::Prompt::new(&connection, prompt).await.map_err(other)? {
+                if let Err(e) = prompt.dismiss().await {
+                    tracing::debug!("cannot dismiss the wallet's prompt to delete an item: {e}");
+                }
+                return Err(SecretError::Other("the wallet would ask before deleting it".into()));
+            }
         }
         Ok(())
     }

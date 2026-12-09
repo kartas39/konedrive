@@ -188,6 +188,21 @@ pub(crate) async fn recorded_root_id(path: &Path) -> Option<String> {
     .flatten()
 }
 
+/// Whether the directory at `path` is the folder recorded with `root_id`, as a bring-up tells
+/// it (`account_folder::bring_up`): it carries that root id, or, for a record with no usable
+/// id, one of ours. `Ok(false)` for nothing at `path`, no directory, a symbolic link, or a
+/// directory that carries another id or none; the error for one that cannot be read now.
+/// Read through a descriptor, never followed through a symlink. Blocking.
+pub(crate) fn is_recorded_folder(path: &Path, root_id: &str) -> io::Result<bool> {
+    let dir = match open_dir_nofollow(path) {
+        Ok(dir) => dir,
+        Err(Errno::ENOTDIR | Errno::ENOENT | Errno::ELOOP) => return Ok(false),
+        Err(errno) => return Err(errno.into()),
+    };
+    let carried = read_root_id(&dir).map_err(|e| io::Error::other(e.to_string()))?;
+    Ok(if looks_like_a_root_id(root_id) { carried.as_deref() == Some(root_id) } else { carried.is_some() })
+}
+
 /// Whose files a folder holds, as far as the drive it remembers goes
 /// (`user.konedrive.drive`, `docs/design/accounts.md` §6.3).
 #[derive(Debug, Clone, PartialEq, Eq)]

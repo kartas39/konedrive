@@ -19,7 +19,7 @@ async fn the_folder_is_excluded_and_included_again() {
     let dir = tempfile::tempdir().unwrap();
     let (baloo, log) = fake(dir.path());
     assert!(baloo.exclude(Path::new("/home/u/OneDrive")).await);
-    baloo.include_again(Path::new("/home/u/OneDrive")).await;
+    assert!(baloo.include_again(Path::new("/home/u/OneDrive")).await);
     assert_eq!(
         std::fs::read_to_string(log).unwrap(),
         "config add excludeFolders /home/u/OneDrive\nconfig rm excludeFolders /home/u/OneDrive\n"
@@ -30,8 +30,25 @@ async fn the_folder_is_excluded_and_included_again() {
 async fn a_missing_program_is_not_an_error() {
     let baloo = Baloo { program: Some(PathBuf::from("/nonexistent/balooctl6")), settings: None, timeout: DEFAULT_TIMEOUT };
     assert!(!baloo.exclude(Path::new("/home/u/OneDrive")).await);
-    baloo.include_again(Path::new("/home/u/OneDrive")).await;
+    assert!(baloo.include_again(Path::new("/home/u/OneDrive")).await, "with no Baloo, nothing is left to take off");
     assert!(!baloo.is_excluded(Path::new("/home/u/OneDrive")).await);
+}
+
+/// A refusal is Baloo's answer, and settles the exclusion; a program that cannot be started
+/// gives none, and the exclusion is asked about again.
+#[tokio::test]
+async fn an_exclusion_is_settled_only_by_an_answer_of_baloos() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("balooctl6");
+    std::fs::write(&script, "#!/bin/sh
+exit 1
+").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let baloo = Baloo { program: Some(script.clone()), settings: None, timeout: DEFAULT_TIMEOUT };
+    assert!(baloo.include_again(Path::new("/home/u/OneDrive")).await, "refused");
+
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(!baloo.include_again(Path::new("/home/u/OneDrive")).await, "cannot be started");
 }
 
 /// A fake `balooctl6` that hangs (blocked on an unresponsive Baloo
@@ -49,6 +66,7 @@ async fn a_hung_program_is_killed_and_treated_as_unavailable() {
     let start = std::time::Instant::now();
     assert!(!baloo.exclude(Path::new("/home/u/OneDrive")).await);
     assert!(!baloo.is_excluded(Path::new("/home/u/OneDrive")).await);
+    assert!(!baloo.include_again(Path::new("/home/u/OneDrive")).await, "no answer in time");
     let elapsed = start.elapsed();
     assert!(elapsed < Duration::from_secs(1), "took {elapsed:?}, the 5s sleep was not cut off");
 
@@ -77,7 +95,7 @@ async fn a_disabled_baloo_runs_no_program_at_all() {
     let baloo = Baloo::disabled();
     assert!(!baloo.exclude(Path::new("/home/u/OneDrive")).await);
     assert!(!baloo.is_excluded(Path::new("/home/u/OneDrive")).await);
-    baloo.include_again(Path::new("/home/u/OneDrive")).await;
+    assert!(baloo.include_again(Path::new("/home/u/OneDrive")).await);
     assert!(!log.exists(), "no program ran");
 }
 

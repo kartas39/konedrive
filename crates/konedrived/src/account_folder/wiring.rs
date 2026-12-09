@@ -35,6 +35,9 @@ pub struct Persist {
     pub store: Arc<ConfigStore>,
     /// The account's id.
     pub account: crate::config::AccountId,
+    /// The account's own record of its folder, kept as `config.toml`'s
+    /// (`crate::config::folder_record`).
+    pub record: std::path::PathBuf,
 }
 
 /// The drive a folder registered while signed in shows, and where the daemon keeps what it
