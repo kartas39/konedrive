@@ -36,6 +36,6 @@ fn the_view_of_two_accounts_holds_both_and_which_is_shown() {
     assert_eq!(view.window.dialog_account, -1, "no dialog");
 
     // A dialog names the account it is about, whichever is shown.
-    app.dialog = Some(crate::app::Dialog { kind: "disconnect".into(), account: Some(paths[1].clone()), registration: None });
+    app.dialog = Some(crate::app::Dialog { kind: "disconnect".into(), account: Some(paths[1].clone()), ..Default::default() });
     assert_eq!(View::of(&app, 0).window.dialog_account, 1);
 }

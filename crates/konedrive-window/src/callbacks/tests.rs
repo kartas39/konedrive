@@ -634,6 +634,34 @@ fn the_drawer_does_not_open_again_by_itself() {
     assert!(labelled(&window, "Add Account").is_empty(), "the drawer opened again by itself");
 }
 
+/// The desktop's dialog that picks a folder stands on its own, with the window shown: the window
+/// waits under its smoke, which says why, and an account chosen in the sidebar is not taken until
+/// that dialog closes.
+#[test]
+fn the_window_waits_for_a_folder_dialog_on_its_own() {
+    let (window, live) = live(two_accounts());
+    let shown = || live.app.borrow().current().map(|record| record.account.label.clone());
+    let work = || {
+        labelled(&window, "Work")
+            .into_iter()
+            .find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Tab))
+            .expect("Work in the sidebar")
+    };
+    live.act(Action::ChooseFolder);
+    live.app.borrow_mut().message(crate::app::Message::FolderDialogOpened { over_window: false }, std::time::Instant::now());
+    live.show();
+    assert_eq!(window.global::<crate::Store>().get_window().dialog, "chooseFolder");
+    assert_eq!(labelled(&window, "Choose the Folder in the Open Dialog").len(), 1);
+    work().invoke_accessible_default_action();
+    assert_eq!(shown().as_deref(), Some("Personal"));
+
+    live.app.borrow_mut().message(crate::app::Message::FolderPicked(None), std::time::Instant::now());
+    live.show();
+    assert_eq!(window.global::<crate::Store>().get_window().dialog, "");
+    work().invoke_accessible_default_action();
+    assert_eq!(shown().as_deref(), Some("Work"));
+}
+
 /// While the desktop's dialog that picks a folder stands over the window, the window is under a
 /// smoke that says so and takes the keys: Tab reaches only its Type the Path Instead, and
 /// nothing on the page is pressed.
@@ -645,7 +673,7 @@ fn the_window_under_the_folder_dialog_takes_no_keys() {
     live.app.borrow_mut().message(crate::app::Message::FolderDialogOpened { over_window: true }, std::time::Instant::now());
     live.show();
     assert_eq!(window.global::<crate::Store>().get_window().dialog, "chooseFolder");
-    assert_eq!(labelled(&window, "Choose a Folder").len(), 1);
+    assert_eq!(labelled(&window, "Choose the Folder in the Open Dialog").len(), 1);
     live.commands.borrow_mut().clear();
     for _ in 0..5 {
         press(&window, Key::Tab);
@@ -794,6 +822,69 @@ fn a_folder_is_typed_in_the_windows_own_dialog() {
     labelled(&window, "Folder").into_iter().next().expect("the field").set_accessible_value("~/OneDrive");
     click(&window, "Use This Folder");
     assert_eq!(*recorder.actions.borrow(), [Action::FolderTyped("~/OneDrive".into())]);
+}
+
+/// Each folder that cannot be the account's, picked in the desktop's dialog: the window says what
+/// to choose instead and what is wrong in a message of its own, and nothing opens by itself. Choose Another Folder… asks for the
+/// desktop's dialog again; Cancel closes the message, and leaves the account as it was.
+#[test]
+fn a_folder_refused_is_said_in_a_message_that_offers_another() {
+    use crate::app::{Command, Message};
+    use crate::folder_choice::{refusal, FolderCheck};
+    let not_empty = tempfile::tempdir().unwrap();
+    std::fs::write(not_empty.path().join(".directory"), b"").unwrap();
+    let not_empty = not_empty.path().to_str().unwrap().to_owned();
+    // Asked by Choose Folder, or by Use Another Folder, which leaves the folder the account has.
+    let cases = [
+        (FolderCheck::Missing, false, "/nonexistent/OneDrive".to_owned()),
+        (FolderCheck::NotEmpty, false, not_empty),
+        (FolderCheck::AnotherAccountsFolder, false, "/home/u/Work".to_owned()),
+        (FolderCheck::InsideAnotherAccountsFolder, false, "/home/u/Work/a".to_owned()),
+        (FolderCheck::ItsOwnFolder, true, "/home/u/OneDrive".to_owned()),
+        (FolderCheck::InsideItsOwnFolder, true, "/home/u/OneDrive/a".to_owned()),
+    ];
+    let accounts = || {
+        let mut app = two_accounts();
+        app.list.record_mut(SECOND).unwrap().folder.path = "/home/u/Work".into();
+        // Settled, as `live` settles it: a dialog opened in the first change would close.
+        app.action(Action::Search(String::new()), std::time::Instant::now());
+        app
+    };
+    let (window, live) = live(accounts());
+    let dialog = || window.global::<crate::Store>().get_window().dialog;
+    for (check, replace, folder) in cases {
+        *live.app.borrow_mut() = accounts();
+        live.show();
+        let pick = || {
+            if replace {
+                live.act(Action::OpenDialog("anotherFolder".into()));
+                live.act(Action::AcceptDialog);
+            } else {
+                live.act(Action::ChooseFolder);
+            }
+            assert_eq!(live.commands.borrow_mut().drain(..).filter(|command| *command == Command::ChooseFolder).count(), 1, "{check:?}");
+            let commands = live.app.borrow_mut().message(Message::FolderPicked(Some(folder.clone())), std::time::Instant::now());
+            live.show();
+            assert!(!commands.contains(&Command::ChooseFolder), "{check:?}: a dialog opened by itself");
+        };
+
+        pick();
+        assert_eq!(dialog(), if replace { "refusedAnotherFolder" } else { "refusedFolder" }, "{check:?}");
+        let said = refusal(check, &folder, "/home/u").unwrap();
+        assert_eq!(labelled(&window, said.title).len(), 1, "{check:?}: {}", said.title);
+        assert_eq!(labelled(&window, &said.reason).len(), 1, "{check:?}: {}", said.reason);
+        click(&window, "Choose Another Folder…");
+        assert_eq!(*live.commands.borrow(), [Command::ChooseFolder], "{check:?}");
+        assert_eq!(dialog(), "chooseFolder", "{check:?}");
+        live.app.borrow_mut().message(Message::FolderPicked(None), std::time::Instant::now());
+        live.commands.borrow_mut().clear();
+
+        pick();
+        click(&window, "Cancel");
+        assert!(live.commands.borrow().is_empty(), "{check:?}");
+        assert_eq!(dialog(), "", "{check:?}");
+        assert_eq!(live.app.borrow().list.record(PATH).unwrap().folder.path, "/home/u/OneDrive", "{check:?}");
+    }
 }
 
 /// Under the desktop's dialog that picks a folder, Type the Path Instead is reached with Tab and
