@@ -345,6 +345,8 @@ registrations → New registration**.
 - **Redirect URI**: platform **Public client/native (mobile & desktop)**, address
   `http://localhost`. The Authentication page calls this platform **Mobile and desktop
   applications**.
+- **Authentication → Allow public client flows**: **Yes**, for a sign-in with a code on another
+  device (`konedrivectl … --device-code`).
 - **API permissions → Add a permission → Microsoft Graph → Delegated permissions**: `Files.Read`,
   `Files.ReadWrite`, `User.Read`, `offline_access`. If people may not consent to apps themselves,
   the administrator chooses **Grant admin consent**.
@@ -364,4 +366,5 @@ If Microsoft shows an error instead of its sign-in page:
 - *AADSTS90002*: the tenant is misspelt.
 
 If KOneDrive says *AADSTS7000218*, the redirect URI is under **Web**. Move it to **Mobile and
-desktop applications**.
+desktop applications**. If `--device-code` says *AADSTS70002*, set **Allow public client flows** to
+**Yes**.

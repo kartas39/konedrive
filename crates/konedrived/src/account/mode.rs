@@ -32,27 +32,48 @@ impl AccountService {
     ///     ([`switch_to_read_only_when_sent`](Self::switch_to_read_only_when_sent)).
     ///     Until then `Account.Mode` reads `read-write` and `LastError` carries
     ///     `AccountSnapshot::read_only_wish`. Asked again with `force` it switches at once;
-    ///   - a switch to read-write still waiting for its browser is given up.
+    ///   - a switch to read-write still waiting for its tokens is given up.
     /// - **To read-write while a wish for read-only is kept**: the wish is taken back
     ///   ([`take_read_only_wish_back`](Self::take_read_only_wish_back)); no sign-in.
     pub async fn set_mode(self: &Arc<Self>, mode: &str, force: bool) -> Result<String, ModeError> {
+        let started = self.change_mode(mode, force, async |oauth| self.start_in_browser(oauth).await).await?;
+        Ok(started.unwrap_or_default())
+    }
+
+    /// [`set_mode`](Self::set_mode), whose sign-in, when the switch needs one, is with a device
+    /// code: the code, where to enter it and how long it works; `None` when it needs none.
+    pub async fn set_mode_with_device_code(self: &Arc<Self>, mode: &str, force: bool) -> Result<Option<UserCode>, ModeError> {
+        self.change_mode(mode, force, async |oauth| Self::start_with_device_code(oauth).await).await
+    }
+
+    /// [`set_mode`](Self::set_mode), whose sign-in `start` starts: what it gave to tell the
+    /// user, `None` when the switch needs no sign-in.
+    async fn change_mode<A>(
+        self: &Arc<Self>,
+        mode: &str,
+        force: bool,
+        start: impl AsyncFnOnce(OAuthClient) -> Result<(Attempt, A), SignInFailure>,
+    ) -> Result<Option<A>, ModeError> {
         let mode = Mode::parse(mode)
             .ok_or_else(|| ModeError::InvalidMode(format!("{mode:?} is not a mode: read-only or read-write")))?;
         if self.is_retired() {
             return Err(ModeError::Failed(RETIRED.into()));
         }
         match mode {
-            Mode::ReadWrite => self.switch_to_read_write().await,
-            Mode::ReadOnly => self.switch_to_read_only(force).await.map(|()| String::new()),
+            Mode::ReadWrite => self.switch_to_read_write(start).await,
+            Mode::ReadOnly => self.switch_to_read_only(force).await.map(|()| None),
         }
     }
 
-    /// [`set_mode`](Self::set_mode) to read-write: the sign-in it needs.
-    async fn switch_to_read_write(self: &Arc<Self>) -> Result<String, ModeError> {
+    /// [`set_mode`](Self::set_mode) to read-write: the sign-in it needs, which `start` starts.
+    async fn switch_to_read_write<A>(
+        self: &Arc<Self>,
+        start: impl AsyncFnOnce(OAuthClient) -> Result<(Attempt, A), SignInFailure>,
+    ) -> Result<Option<A>, ModeError> {
         // An account that waits to switch to read-only is read-write still: the wish is taken back, and no sign-in is needed.
         if self.keeps_read_only_wish() {
             self.take_read_only_wish_back().await?;
-            return Ok(String::new());
+            return Ok(None);
         }
         let not_signed_in = || ModeError::NotSignedIn("sign in first; then switch the account to read-write".into());
         let snapshot = self.state.get();
@@ -60,7 +81,7 @@ impl AccountService {
             return Err(not_signed_in());
         }
         if snapshot.mode == Mode::ReadWrite {
-            return Ok(String::new());
+            return Ok(None);
         }
         // The sign-in is taken only for the account's recorded drive: with none recorded it
         // could only fail, after the trip through the browser. So the drive is asked for now,
@@ -70,12 +91,8 @@ impl AccountService {
                 return Err(ModeError::Failed(format!("{DRIVE_NOT_KNOWN} ({e})")));
             }
         }
-        let browser = Attempt::bind(self.oauth_client(&snapshot.registration, Mode::ReadWrite)).await.map_err(|failure| ModeError::Failed(failure.to_string()))?;
-        // Pinned to this account: the password asked for again, its email filled
-        // in, so that a browser signed in to another account cannot consent for it.
-        let url = self.authorize_url(&browser);
         let (cancel_tx, cancel_rx) = oneshot::channel();
-        let generation = {
+        let (attempt, told, generation) = {
             let mut session = self.session.lock().await;
             // Asked again under the lock: a sign-out and a new sign-in in the
             // meantime must not have their attempt cancelled by this switch.
@@ -87,23 +104,33 @@ impl AccountService {
             if self.state.get().registration != snapshot.registration {
                 return Err(ModeError::Failed(REGISTRATION_CHANGED.into()));
             }
-            // A switch still waiting for its browser gives way to this one.
+            // In the browser, pinned to this account (`authorize_url`): the password asked for
+            // again, its email filled in, so that a browser signed in to another account cannot
+            // consent for it. A device code cannot be pinned; another account's drive is
+            // refused all the same once the tokens come (`read_write_refusal`). Started under
+            // the lock, as `begin` starts a sign-in: a switch to read-only or a cancel that
+            // comes while Microsoft is asked for a device code waits for the start, and then
+            // ends what it started.
+            let (attempt, told) = start(self.oauth_client(&snapshot.registration, Mode::ReadWrite))
+                .await
+                .map_err(|failure| ModeError::Failed(failure.to_string()))?;
+            // A switch still waiting for its tokens gives way to this one.
             session.generation += 1;
             if let Some(previous) = session.cancel.replace(cancel_tx) {
                 let _ = previous.send(());
             }
             self.state.update(|s| s.clear_error());
-            session.generation
+            (attempt, told, session.generation)
         };
-        let attempt = SignInAttempt { browser, cancel: cancel_rx, generation };
+        let attempt = SignInAttempt { attempt, cancel: cancel_rx, generation };
         let this = Arc::clone(self);
         tokio::spawn(async move { this.finish_read_write(attempt).await });
-        Ok(url)
+        Ok(Some(told))
     }
 
-    /// The browser's answer to a switch to read-write, and what it leads to.
+    /// The tokens of a switch to read-write, and what they lead to.
     async fn finish_read_write(&self, attempt: SignInAttempt) {
-        let (generation, asked) = (attempt.generation, attempt.browser.scope());
+        let (generation, asked) = (attempt.generation, attempt.attempt.scope());
         match self.complete_sign_in(attempt).await {
             Ok((tokens, browser)) => self.commit_read_write(generation, asked, tokens, browser).await,
             Err(failure) => self.abort_read_write(generation, ReadWriteFailure::Failed(failure), None).await,
@@ -115,11 +142,12 @@ impl AccountService {
     /// is taken. Then the refresh token is stored, the new token
     /// cached and what it was granted recorded, and only then `mode = "read-write"` written
     /// and the mode worked out again. Anything else changes nothing but
-    /// `LastError`. `browser` is told which it was; a switch that is dropped says nothing.
-    async fn commit_read_write(&self, generation: u64, asked: &'static str, tokens: TokenResponse, browser: Answer) {
+    /// `LastError`. `browser`, a sign-in in the browser's, is told which it was; a switch that
+    /// is dropped says nothing.
+    async fn commit_read_write(&self, generation: u64, asked: &'static str, tokens: TokenResponse, browser: Option<Answer>) {
         let granted = tokens.granted(asked);
         if !grants_writes(&granted) {
-            return self.abort_read_write(generation, ReadWriteFailure::NotGranted { granted }, Some(browser)).await;
+            return self.abort_read_write(generation, ReadWriteFailure::NotGranted { granted }, browser).await;
         }
         let SignedIn { tokens, refresh_token, identity } = match attempt::confirm(tokens, self.graph()).await {
             Ok(signed_in) => signed_in,
@@ -129,7 +157,7 @@ impl AccountService {
                     SignInFailure::Unidentified { detail } => ReadWriteFailure::Unidentified { detail },
                     other => ReadWriteFailure::Failed(other),
                 };
-                return self.abort_read_write(generation, failure, Some(browser)).await;
+                return self.abort_read_write(generation, failure, browser).await;
             }
         };
         let session = self.session.lock().await;
@@ -144,14 +172,14 @@ impl AccountService {
         };
         if let Some(why) = refusal {
             drop(session);
-            return self.abort_read_write(generation, why, Some(browser)).await;
+            return self.abort_read_write(generation, why, browser).await;
         }
         // The token first: one that can write, for this very drive, is harmless under a
         // read-only mode (every refresh asks for Files.Read then), and the mode is written
         // only once it is stored.
         if let Err(e) = self.secrets.store(&refresh_token).await {
             drop(session);
-            return self.abort_read_write(generation, ReadWriteFailure::NotStored { detail: e.to_string() }, Some(browser)).await;
+            return self.abort_read_write(generation, ReadWriteFailure::NotStored { detail: e.to_string() }, browser).await;
         }
         // All with the token manager's refresh lock held: no refresh can run between recording the
         // grant and caching the new token, so none can record its narrower grant over it. The
@@ -185,9 +213,11 @@ impl AccountService {
             .await;
         if let Err(why) = written {
             drop(session);
-            return self.abort_read_write(generation, why, Some(browser)).await;
+            return self.abort_read_write(generation, why, browser).await;
         }
-        browser.say(&format!("{who} can change files in OneDrive now."));
+        if let Some(browser) = browser {
+            browser.say(&format!("{who} can change files in OneDrive now."));
+        }
         tracing::info!("the account {:?} is read-write now", self.id);
     }
 

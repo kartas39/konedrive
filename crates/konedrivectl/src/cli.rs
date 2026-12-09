@@ -41,12 +41,16 @@ pub(crate) enum Cmd {
         #[command(subcommand)]
         command: SettingsCmd,
     },
-    /// Sign an account that is signed out in again with its Microsoft account, in the browser
+    /// Sign an account that is signed out in again with its Microsoft account
     ///
     /// It adds no account: `account add` does. The sign-in page's address is
     /// printed; it is also opened in the browser with xdg-open, but only when stdout is a
-    /// terminal and KONEDRIVE_NO_BROWSER is not set (set it for a sign-in over SSH).
-    Login,
+    /// terminal and KONEDRIVE_NO_BROWSER is not set. With --device-code the sign-in is on
+    /// any device, with a code.
+    Login {
+        #[arg(long, help = DEVICE_CODE_HELP)]
+        device_code: bool,
+    },
     /// Sign the account out and delete its stored token
     Logout,
     /// Show the account's sign-in state; every account's when there are several and none is
@@ -69,17 +73,17 @@ pub(crate) enum Cmd {
 pub(crate) enum AccountCmd {
     /// List every account: id, label, email, sign-in state, mode, and folder with its state
     List,
-    /// Add an account by signing in to OneDrive in the browser; it is named by its email
+    /// Add an account by signing in to OneDrive; it is named by its email
     ///
     /// --mode says how the account syncs: read-only, or read-write, which uploads what is
     /// changed in its folder. The sign-in asks Microsoft for that permission alone; `account
     /// mode` changes it later.
     ///
     /// The sign-in page's address is printed; it is also opened in the browser with xdg-open,
-    /// but only when stdout is a terminal and KONEDRIVE_NO_BROWSER is not set (set it for a
-    /// sign-in over SSH). Nothing is added unless the sign-in succeeds, and a OneDrive
-    /// account that is added already is not added again. `account rename` gives the account
-    /// another label.
+    /// but only when stdout is a terminal and KONEDRIVE_NO_BROWSER is not set. With
+    /// --device-code the sign-in is on any device, with a code: over SSH, or with no browser
+    /// here. Nothing is added unless the sign-in succeeds, and a OneDrive account that is
+    /// added already is not added again. `account rename` gives the account another label.
     ///
     /// With --client-id the account signs in with your own app registration until `account
     /// app-registration` changes it; making one: docs/user-guide.md, "Your own app
@@ -95,6 +99,8 @@ pub(crate) enum AccountCmd {
         client_id: Option<String>,
         #[arg(long, value_name = "TENANT", requires = "client_id", help = TENANT_HELP)]
         tenant: Option<String>,
+        #[arg(long, help = DEVICE_CODE_HELP)]
+        device_code: bool,
     },
     /// Give an account a new label
     Rename {
@@ -123,11 +129,11 @@ pub(crate) enum AccountCmd {
     },
     /// Show the account's mode, or switch it to read-only or read-write
     ///
-    /// read-write signs in again, in the browser as `login` does, asking Microsoft for
-    /// permission to change the account's files, and waits; nothing changes until that
-    /// permission is granted. read-only needs no sign-in; while changes made here are not
-    /// sent, the account sends them first and switches by itself, unless --force.
-    /// read-write cancels a switch to read-only that waits.
+    /// read-write signs in again, in the browser as `login` does or with --device-code on any
+    /// device, asking Microsoft for permission to change the account's files, and waits;
+    /// nothing changes until that permission is granted. read-only needs no sign-in; while
+    /// changes made here are not sent, the account sends them first and switches by itself,
+    /// unless --force. read-write cancels a switch to read-only that waits.
     Mode {
         /// read-only or read-write; without it, the mode is shown
         #[arg(value_parser = ["read-only", "read-write"])]
@@ -136,12 +142,15 @@ pub(crate) enum AccountCmd {
         /// computer, and are sent when the account is read-write again
         #[arg(long, requires = "mode")]
         force: bool,
+        #[arg(long, requires = "mode", help = DEVICE_CODE_HELP)]
+        device_code: bool,
     },
     /// Show the app registration the account signs in with, or change it
     ///
-    /// A change signs in again, in the browser as `login` does, with the new registration, and
-    /// waits. Nothing changes unless that sign-in reaches this account's own OneDrive; its
+    /// A change signs in again, in the browser as `login` does or with --device-code on any
+    /// device, with the new registration, and waits. Nothing changes unless that sign-in reaches this account's own OneDrive; its
     /// folder, its files and the changes not yet sent stay as they are.
+    #[command(group = clap::ArgGroup::new("change").args(["client_id", "konedrive"]))]
     AppRegistration {
         /// Change to your own app registration in Microsoft Entra: its Application (client) ID
         #[arg(long, value_name = "ID", conflicts_with = "konedrive")]
@@ -151,8 +160,15 @@ pub(crate) enum AccountCmd {
         /// Change back to KOneDrive's own app registration
         #[arg(long)]
         konedrive: bool,
+        #[arg(long, requires = "change", help = DEVICE_CODE_HELP)]
+        device_code: bool,
     },
 }
+
+/// `--device-code`'s help, the same for every command that signs in.
+const DEVICE_CODE_HELP: &str = "Sign in on any device, such as a phone, with a code this command prints, instead of in a \
+                                browser on this computer: over SSH, or with no browser here. An app registration of your \
+                                own needs \"Allow public client flows\" for it";
 
 /// `--tenant`'s help, the same for `account add` and `account app-registration`.
 const TENANT_HELP: &str = "The registration's Directory (tenant) ID or one of its domains, for an app made for one \

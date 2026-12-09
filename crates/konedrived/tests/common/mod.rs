@@ -78,6 +78,46 @@ pub async fn mock_microsoft(server: &MockServer) {
         .await;
 }
 
+/// Where a sign-in at `common` asks for a device code.
+pub const DEVICE_CODE_PATH: &str = "/common/oauth2/v2.0/devicecode";
+
+/// The code [`mock_device_code`] gives to enter.
+pub const USER_CODE: &str = "FQK3ZJ9PL";
+
+/// Microsoft gives a device code at `common`, polled with no wait between polls and working
+/// for `expires_in` seconds; the person enters [`USER_CODE`].
+pub async fn mock_device_code(server: &MockServer, expires_in: u64) {
+    Mock::given(method("POST"))
+        .and(path(DEVICE_CODE_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "device_code": "DC", "user_code": USER_CODE, "verification_uri": "https://microsoft.com/devicelogin",
+            "expires_in": expires_in, "interval": 0, "message": "To sign in, …"
+        })))
+        .mount(server)
+        .await;
+}
+
+/// The next `times` polls of the device code are answered `answer`: an error of RFC 8628
+/// §3.5, such as `authorization_pending`, or `None` for the tokens of `AT1`
+/// ([`mock_microsoft`]'s `/me` and `/me/drive` answer for it).
+pub async fn mock_device_code_poll(server: &MockServer, answer: Option<&str>, times: u64) {
+    // An error is answered a little late, so that polls with no wait between them do not run
+    // the mock hot.
+    let response = match answer {
+        Some(error) => ResponseTemplate::new(400)
+            .set_body_json(json!({"error": error, "error_description": "said"}))
+            .set_delay(Duration::from_millis(20)),
+        None => ResponseTemplate::new(200).set_body_json(tokens_body()),
+    };
+    Mock::given(method("POST"))
+        .and(path(TOKEN_PATH))
+        .and(body_string_contains("device_code=DC"))
+        .respond_with(response)
+        .up_to_n_times(times)
+        .mount(server)
+        .await;
+}
+
 /// One account, signed out, in a directory of its own, on [`own_registration`], and Microsoft
 /// mocked.
 pub struct Fixture {

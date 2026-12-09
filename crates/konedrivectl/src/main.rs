@@ -111,7 +111,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
     match command {
         Cmd::Account { command } => account(&daemon, option, command).await,
         Cmd::Settings { command } => settings(&daemon, command).await,
-        Cmd::Login => login(&daemon, option).await,
+        Cmd::Login { device_code } => login(&daemon, option, device_code).await,
         Cmd::Logout => {
             let chosen = daemon.chosen(option).await?.account;
             let proxy = daemon.account(&chosen.path).await?;

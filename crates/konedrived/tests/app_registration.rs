@@ -127,6 +127,78 @@ async fn a_change_takes_the_new_registration_once_its_sign_in_reached_the_accoun
     assert_eq!(f.svc.tokens().access_token().await.unwrap(), "AT-NEW2", "the refresh goes to the new registration");
 }
 
+/// A change with a device code asks the new registration for the code at its own tenant, and
+/// takes it once the sign-in with the code reached the account's drive; the registration the
+/// account has already needs none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_with_a_device_code_takes_the_new_registration_once_its_sign_in_reached_the_accounts_drive() {
+    let f = signed_in(Duration::from_secs(10)).await;
+    mock_new_registration(&f.server, "D1").await;
+    Mock::given(method("POST"))
+        .and(path("/consumers/oauth2/v2.0/devicecode"))
+        .and(body_string_contains(format!("client_id={NEW_CLIENT_ID}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "device_code": "DC-NEW", "user_code": "NEWCODE", "verification_uri": "https://microsoft.com/devicelogin",
+            "expires_in": 900, "interval": 0
+        })))
+        .mount(&f.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(NEW_TOKEN_PATH))
+        .and(body_string_contains(format!("client_id={NEW_CLIENT_ID}")))
+        .and(body_string_contains("device_code=DC-NEW"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"token_type": "Bearer", "access_token": "AT-NEW", "expires_in": 3600, "refresh_token": "RT-NEW"}),
+        ))
+        .mount(&f.server)
+        .await;
+
+    let code = f.svc.set_app_registration_with_device_code(NEW_CLIENT_ID, "consumers").await.unwrap().expect("a sign-in");
+    assert_eq!(code.code, "NEWCODE");
+    wait_for(f.svc.state(), |s| s.registration == new_registration()).await;
+    assert_eq!(registration_now(&f), (new_registration(), new_registration(), Some("RT-NEW".into())));
+    assert_eq!(f.svc.state().get().published_error(), "");
+    assert_eq!(f.svc.set_app_registration_with_device_code(NEW_CLIENT_ID, "consumers").await.unwrap(), None);
+}
+
+/// A cancel that comes while Microsoft is still asked for the device code of a change waits
+/// for that start, and then ends the change: the account keeps its registration, though the
+/// person signs in with the code.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancel_that_comes_while_a_device_code_is_asked_for_ends_the_change() {
+    let f = signed_in(Duration::from_secs(10)).await;
+    mock_new_registration(&f.server, "D1").await;
+    Mock::given(method("POST"))
+        .and(path("/consumers/oauth2/v2.0/devicecode"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({
+                    "device_code": "DC-NEW", "user_code": "NEWCODE", "verification_uri": "https://microsoft.com/devicelogin",
+                    "expires_in": 900, "interval": 0
+                }))
+                .set_delay(Duration::from_millis(500)),
+        )
+        .mount(&f.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(NEW_TOKEN_PATH))
+        .and(body_string_contains("device_code=DC-NEW"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"token_type": "Bearer", "access_token": "AT-NEW", "expires_in": 3600, "refresh_token": "RT-NEW"}),
+        ))
+        .mount(&f.server)
+        .await;
+
+    let svc = std::sync::Arc::clone(&f.svc);
+    let change = tokio::spawn(async move { svc.set_app_registration_with_device_code(NEW_CLIENT_ID, "consumers").await });
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    f.svc.cancel_sign_in().await;
+    assert!(change.await.unwrap().unwrap().is_some(), "the code was given");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(registration_now(&f), (own_registration(), own_registration(), Some("RT1".into())));
+    assert_eq!(f.svc.state().get().state, SignInState::SignedIn);
+}
+
 /// A signed-out account is changed too, and signed in by the change.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_change_signs_a_signed_out_account_in() {

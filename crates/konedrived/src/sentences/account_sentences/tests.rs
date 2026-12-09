@@ -3,9 +3,10 @@ use crate::account::account_trouble::{AccountTrouble, AppRegistrationFailure, Re
 use crate::account::state::ModeNote;
 use crate::config::AccountId;
 
-/// Each way a sign-in in the browser gives no sign-in; a cancel says nothing.
+/// Each way a sign-in in the browser or with a device code gives no sign-in; a cancel says
+/// nothing.
 #[test]
-fn each_failure_of_a_sign_in_in_the_browser_says_what_happened() {
+fn each_failure_of_a_sign_in_says_what_happened() {
     let detail = || "connection reset".to_owned();
     let said = [
         (SignInFailure::Cancelled, ""),
@@ -24,6 +25,12 @@ fn each_failure_of_a_sign_in_in_the_browser_says_what_happened() {
         (SignInFailure::CodeNotExchanged { detail: detail() }, "Sign-in failed: connection reset"),
         (SignInFailure::NoRefreshToken, "Microsoft did not return a refresh token."),
         (SignInFailure::Unidentified { detail: detail() }, "Could not check which account this is (connection reset); try again."),
+        (
+            SignInFailure::DeviceCodeNotIssued { detail: "invalid_client: AADSTS70002".into() },
+            "Microsoft gave no sign-in code: invalid_client: AADSTS70002",
+        ),
+        (SignInFailure::DeviceCodeDeclined, "The sign-in was declined."),
+        (SignInFailure::DeviceCodeExpired, "The code expired before the sign-in was finished."),
     ];
     for (failure, sentence) in said {
         assert_eq!(failure.to_string(), sentence);

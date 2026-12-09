@@ -10,6 +10,19 @@
     <method name="BeginSignIn">
       <arg name="url" type="s" direction="out"/>
     </method>
+    <!-- BeginSignIn with a device code, as Accounts.SignInWithDeviceCode
+         signs a new account in: answers the code to enter, the address to
+         enter it at on any device, and how many seconds it works for. It ends
+         as BeginSignIn's does: State "signed-in", or "signed-out" with
+         LastError saying why (the code expired, the sign-in was declined).
+         CancelSignIn cancels it, and it is one sign-in at a time with every
+         other. Failed when Microsoft gives no code, with why, in LastError
+         too. -->
+    <method name="BeginSignInWithDeviceCode">
+      <arg name="user_code" type="s" direction="out"/>
+      <arg name="verification_uri" type="s" direction="out"/>
+      <arg name="expires_in" type="u" direction="out"/>
+    </method>
     <method name="CancelSignIn"/>
     <method name="SignOut"/>
     <method name="RefreshInfo"/>
@@ -46,6 +59,18 @@
       <arg name="force" type="b" direction="in"/>
       <arg name="sign_in_url" type="s" direction="out"/>
     </method>
+    <!-- SetMode, whose sign-in, when the switch needs one, is with a device
+         code: answers as BeginSignInWithDeviceCode, all empty and 0 when the
+         switch needs no sign-in. The sign-in cannot be pinned to the account:
+         only a grant for the account's own drive is taken, as for SetMode.
+         Failed, before anything changes, when Microsoft gives no code. -->
+    <method name="SetModeWithDeviceCode">
+      <arg name="mode" type="s" direction="in"/>
+      <arg name="force" type="b" direction="in"/>
+      <arg name="user_code" type="s" direction="out"/>
+      <arg name="verification_uri" type="s" direction="out"/>
+      <arg name="expires_in" type="u" direction="out"/>
+    </method>
     <!-- Changes the app registration the account signs in with, as SetMode
          switches to read-write: answers the URL of a sign-in with the new
          registration, which the caller opens, as for BeginSignIn, and nothing
@@ -77,6 +102,18 @@
       <arg name="client_id" type="s" direction="in"/>
       <arg name="tenant" type="s" direction="in"/>
       <arg name="sign_in_url" type="s" direction="out"/>
+    </method>
+    <!-- SetAppRegistration, whose sign-in is with a device code: answers as
+         BeginSignInWithDeviceCode, all empty and 0 for the registration the
+         account has already. Failed, before anything changes, when Microsoft
+         gives no code: the new registration needs "Allow public client
+         flows". -->
+    <method name="SetAppRegistrationWithDeviceCode">
+      <arg name="client_id" type="s" direction="in"/>
+      <arg name="tenant" type="s" direction="in"/>
+      <arg name="user_code" type="s" direction="out"/>
+      <arg name="verification_uri" type="s" direction="out"/>
+      <arg name="expires_in" type="u" direction="out"/>
     </method>
     <!-- The last element of this object's path: 12 lowercase hex
          characters, no other account's (a removed account's may come
