@@ -1,10 +1,10 @@
 // Status: what the folder does or what stops it, with the one thing to do; its space; each
-// way's speed over the last two minutes, the transfer pool, the files moving now, and History.
+// way's speed over the last two minutes and what is left, the transfer pool, and History.
 // With no service, what that means and a way to start it.
 
 import { Button, LineEdit, ProgressIndicator, ScrollView, Spinner } from "std-widgets.slint";
 import { K, Icons } from "theme.slint";
-import { Store, CardData, TransferRow } from "store.slint";
+import { Store, CardData } from "store.slint";
 import { KIcon, Label, DimLabel, SmallLabel, FormCard, FormHeader, FormSeparator, FormButtonRow, FormTextRow, FormPlaceholder, InlineMessage, BusyRow } from "controls.slint";
 
 // The space of the OneDrive in one bar: bright for what is on this device, pale for the rest
@@ -14,7 +14,7 @@ component StorageBar inherits VerticalLayout {
     if Store.status.has-total: Rectangle {
         height: 0.6 * K.grid;
         border-radius: self.height / 2;
-        background: K.dark ? #fcfcfc1f : #2326291f;
+        background: K.track;
         Rectangle {
             x: 0;
             width: parent.width * max(Store.status.used-part, Store.status.local-part);
@@ -215,58 +215,6 @@ component TransferCard inherits Rectangle {
         @children
         Rectangle {
             vertical-stretch: 1;
-        }
-    }
-}
-
-// One file moving, with how far it is.
-component TransferLine inherits VerticalLayout {
-    in property <TransferRow> file;
-    padding-left: K.grid;
-    padding-right: K.grid;
-    padding-top: K.large;
-    padding-bottom: K.large;
-    spacing: K.small;
-    height: 66px;
-    Label {
-        text: root.file.name;
-        overflow: elide;
-    }
-    ProgressIndicator {
-        progress: root.file.fraction;
-        indeterminate: root.file.indeterminate;
-    }
-    DimLabel {
-        text: root.file.progress-text;
-    }
-}
-
-// One way's files moving now, in a card always as tall as three rows and a line.
-component TransferSection inherits VerticalLayout {
-    in property <string> title;
-    in property <string> empty-text;
-    in property <[TransferRow]> rows;
-    in property <string> more;
-    FormHeader {
-        title: root.title;
-    }
-    FormCard {
-        Rectangle {
-            height: 3 * 66px + 28px;
-            VerticalLayout {
-                alignment: start;
-                for row in root.rows: TransferLine {
-                    file: row;
-                }
-            }
-            if root.rows.length == 0: DimLabel {
-                text: root.empty-text;
-            }
-            DimLabel {
-                x: K.grid;
-                y: parent.height - self.height - K.small;
-                text: root.more;
-            }
         }
     }
 }
@@ -582,81 +530,46 @@ export component StatusPage inherits Rectangle {
             if Store.status.working: StorageCard { }
             // Each way: its speed over the last two minutes, and what is left.
             if Store.status.working: HorizontalLayout {
-                padding-left: K.large;
-                padding-right: K.large;
+                padding-left: K.page-margin;
+                padding-right: K.page-margin;
                 padding-top: K.large;
-                Rectangle {
+                spacing: K.large;
+                TransferCard {
                     horizontal-stretch: 1;
-                }
-                HorizontalLayout {
-                    horizontal-stretch: 10000;
-                    max-width: K.card-width;
-                    spacing: K.large;
-                    TransferCard {
-                        horizontal-stretch: 1;
-                        preferred-width: 1px;
-                        title: "Downloading";
-                        data: Store.status.down;
-                        files-legend: "Files downloading";
-                        // The thumbnails being downloaded, always said so that nothing moves
-                        // when they start or end.
-                        SmallLabel {
-                            text: Store.status.thumbnails-line;
-                            wrap: word-wrap;
-                        }
-                    }
-                    TransferCard {
-                        horizontal-stretch: 1;
-                        preferred-width: 1px;
-                        title: "Uploading";
-                        data: Store.status.up;
-                        files-legend: "Files uploading";
-                        // Why changes wait and go up by themselves; what can't upload is on Issues.
-                        for line in Store.waiting-lines: SmallLabel {
-                            text: line;
-                            wrap: word-wrap;
-                        }
+                    preferred-width: 1px;
+                    title: "Downloading";
+                    data: Store.status.down;
+                    files-legend: "Files downloading";
+                    // The thumbnails being downloaded, always said so that nothing moves
+                    // when they start or end.
+                    SmallLabel {
+                        text: Store.status.thumbnails-line;
+                        wrap: word-wrap;
                     }
                 }
-                Rectangle {
+                TransferCard {
                     horizontal-stretch: 1;
+                    preferred-width: 1px;
+                    title: "Uploading";
+                    data: Store.status.up;
+                    files-legend: "Files uploading";
+                    // Why changes wait and go up by themselves; what can't upload is on Issues.
+                    for line in Store.waiting-lines: SmallLabel {
+                        text: line;
+                        wrap: word-wrap;
+                    }
                 }
             }
             // The account's transfer pool, shared by both ways.
             if Store.status.working: HorizontalLayout {
-                padding-left: K.large;
-                padding-right: K.large;
+                padding-left: K.page-margin;
+                padding-right: K.page-margin;
                 padding-top: K.small;
                 alignment: center;
                 DimLabel {
-                    max-width: K.card-width;
                     text: Store.status.pool-line;
                     wrap: word-wrap;
                 }
-            }
-            // The files moving now, folded into one line of how many.
-            if Store.status.working: FormCard {
-                FormButtonRow {
-                    text: "Files moving now";
-                    description: Store.status.moving-line;
-                    icon: "arrows_bidirectional";
-                    arrow: Store.status.transfers-shown ? "chevron_up" : "chevron_down";
-                    clicked => {
-                        Store.toggle-transfers();
-                    }
-                }
-            }
-            if Store.status.working && Store.status.transfers-shown: TransferSection {
-                title: "Downloading now";
-                empty-text: "Nothing downloading now";
-                rows: Store.downloads;
-                more: Store.status.downloads-more;
-            }
-            if Store.status.working && Store.status.transfers-shown: TransferSection {
-                title: "Uploading now";
-                empty-text: "Nothing uploading now";
-                rows: Store.uploads;
-                more: Store.status.uploads-more;
             }
             history-anchor := Rectangle {
                 height: 0;

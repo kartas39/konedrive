@@ -1,6 +1,6 @@
 //! An app registration of the user's own in Microsoft Entra, as the window asks for one and
 //! shows it ([`AppRegistration`]): its Application (client) ID and its Directory (tenant) ID
-//! checked by the daemon's rules as they are typed ([`check`]), and the line OneDrive Settings
+//! checked by the daemon's rules as they are typed ([`check`]), and the line Account Settings
 //! shows ([`line()`]). Pure.
 
 /// An app registration: its client ID, empty for KOneDrive's own; and its tenant, empty for
@@ -20,7 +20,7 @@ pub struct Check {
     pub ready: bool,
 }
 
-/// `typed` for adding a OneDrive (`has` is `None`), or for changing the registration the account
+/// `typed` for adding an account (`has` is `None`), or for changing the registration the account
 /// `has`. Both are trimmed first, as the daemon trims them. A problem is said only for what is
 /// typed: an add with nothing typed is not ready, and says nothing.
 pub fn check(typed: &AppRegistration, has: Option<&AppRegistration>) -> Check {
@@ -61,7 +61,7 @@ fn stored_tenant(tenant: &str) -> &str {
     }
 }
 
-/// What OneDrive Settings says under App registration, for the registration an account `has`.
+/// What Account Settings says under App registration, for the registration an account `has`.
 pub fn line(has: &AppRegistration) -> String {
     if has.client_id.is_empty() {
         "KOneDrive's own".to_owned()

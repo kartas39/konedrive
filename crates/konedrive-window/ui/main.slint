@@ -1,22 +1,25 @@
-// The KOneDrive window: pages chosen from a sidebar on the left, which folds into a drawer
-// behind a menu button when the window is narrow. The OneDrive switcher heads the sidebar; the
-// pages under it show the OneDrive chosen there, and Settings, below them, is the whole app's.
-// The program decides what each page shows and which page is shown (the Store).
+// The KOneDrive window: the sidebar on the left, which folds into a drawer behind a menu button
+// when the window is narrow, lists the accounts; the page shows the one chosen there, under its
+// head and the tabs of its pages. Settings, at the sidebar's foot, is the whole app's. The
+// program says what there is and which page is shown (the Store); where each thing goes is
+// chosen here and in the pages.
 
 import { K, Icons } from "theme.slint";
-import { Store, AccountEntry, WindowData, CardData, TransferRow, HistoryRow, ServiceData, StatusData, ReasonRow, FileRow, PerFileRow, ConflictRow, IssuesData, AccountSettingsData, AppSettingsData, SignInData, RegistrationCheck } from "store.slint";
-import { KIcon, ToolButton, VSeparator, HSeparator } from "controls.slint";
+import { Store, AccountSummary, QuotaLevel, WindowData, CardData, HistoryRow, ServiceData, StatusData, ReasonRow, FileRow, PerFileRow, ConflictRow, IssuesData, AccountSettingsData, AppSettingsData, SignInData, RegistrationCheck } from "store.slint";
+import { VSeparator } from "controls.slint";
 import { Sidebar } from "sidebar.slint";
+import { PageHeader } from "page_header.slint";
 import { StatusPage } from "status.slint";
 import { IssuesPage } from "issues.slint";
-import { OneDriveSettingsPage, SettingsPage, SignInPage } from "settings.slint";
+import { AccountSettingsPage, SettingsPage, SignInPage } from "settings.slint";
 import { AppRegistrationDialog, FolderDialogSmoke, ModeChoiceDialog, PromptDialog, RenameDialog, ServiceLogDialog, TypedFolderDialog } from "dialogs.slint";
 
-export { K, Icons, Store, AccountEntry, WindowData, CardData, TransferRow, HistoryRow, ServiceData, StatusData, ReasonRow, FileRow, PerFileRow, ConflictRow, IssuesData, AccountSettingsData, AppSettingsData, SignInData, RegistrationCheck }
+export { K, Icons, Store, AccountSummary, QuotaLevel, WindowData, CardData, HistoryRow, ServiceData, StatusData, ReasonRow, FileRow, PerFileRow, ConflictRow, IssuesData, AccountSettingsData, AppSettingsData, SignInData, RegistrationCheck }
 
 export component MainWindow inherits Window {
-    // A narrow window folds the sidebar into a drawer behind a menu button.
-    property <bool> sidebar-fits: self.width >= 36 * K.grid;
+    // A narrow window folds the sidebar into a drawer behind a menu button: beside the sidebar,
+    // a page keeps at least the width Status needs.
+    property <bool> sidebar-fits: self.width >= 42 * K.grid;
     property <bool> drawer-open;
     property <string> page: Store.window.page;
     // The drawer closes once the sidebar fits, rather than open again by itself when the window
@@ -26,15 +29,6 @@ export component MainWindow inherits Window {
     }
     changed page => {
         root.drawer-open = false;
-    }
-    // Pause's menu acts on the folder shown, while it runs: it closes when either changes.
-    property <string> current: Store.window.current-id;
-    property <bool> running: Store.status.running;
-    changed current => {
-        pause-menu.close();
-    }
-    changed running => {
-        pause-menu.close();
     }
 
     // Puts `text` on the clipboard.
@@ -50,10 +44,20 @@ export component MainWindow inherits Window {
         root.drawer-open = false;
     }
 
+    // An account chosen in the sidebar: its pages, on the one that was shown, or on Status after
+    // a page that is not an account's.
+    function select-account(index: int) {
+        Store.select-account(index);
+        if root.page != "status" && root.page != "issues" && root.page != "accountSettings" {
+            Store.show-page("status");
+        }
+        root.drawer-open = false;
+    }
+
     title: "KOneDrive";
     icon: Icons.get("cloud", 64, K.dark);
-    preferred-width: 46 * K.grid;
-    preferred-height: 36 * K.grid;
+    preferred-width: 64 * K.grid;
+    preferred-height: 50 * K.grid;
     min-width: 20 * K.grid;
     min-height: 20 * K.grid;
     background: K.window;
@@ -76,13 +80,16 @@ export component MainWindow inherits Window {
         width: root.width;
         height: root.height;
         if root.sidebar-fits: Sidebar {
-            width: 15 * K.grid;
+            width: 16 * K.grid;
             page: root.page;
             show-page(name) => {
                 root.show-page(name);
             }
+            select-account(index) => {
+                root.select-account(index);
+            }
             add-requested => {
-                Store.add-onedrive();
+                Store.add-account();
             }
             add-own-application-requested => {
                 Store.add-own-application();
@@ -91,108 +98,15 @@ export component MainWindow inherits Window {
         if root.sidebar-fits: VSeparator { }
         VerticalLayout {
             horizontal-stretch: 1;
-            // The page's header: its title, as Fluent's Subtitle, and its actions at the other
-            // end, as the style's buttons.
-            Rectangle {
-                height: 56px;
-                background: K.header;
-                HorizontalLayout {
-                    padding-left: K.grid;
-                    padding-right: K.grid;
-                    spacing: K.large;
-                    if !root.sidebar-fits: VerticalLayout {
-                        alignment: center;
-                        ToolButton {
-                            icon: "navigation";
-                            text: "";
-                            label: "Show the sidebar";
-                            clicked => {
-                                root.drawer-open = true;
-                            }
-                        }
-                    }
-                    Text {
-                        horizontal-stretch: 1;
-                        vertical-alignment: center;
-                        text: Store.window.title;
-                        color: K.text;
-                        font-size: K.subtitle-font;
-                        font-weight: 600;
-                        overflow: elide;
-                        accessible-role: AccessibleRole.text;
-                    }
-                    if root.page == "status" && Store.status.running: VerticalLayout {
-                        alignment: center;
-                        ToolButton {
-                            icon: "arrow_sync";
-                            text: "Sync Now";
-                            clicked => {
-                                Store.sync-now();
-                            }
-                        }
-                    }
-                    if root.page == "status" && Store.status.running: VerticalLayout {
-                        alignment: center;
-                        ToolButton {
-                            icon: "pause";
-                            text: "Pause";
-                            clicked => {
-                                pause-menu.show({ x: 0, y: 0 });
-                            }
-                        }
-                    }
-                    if root.page == "status" && Store.status.paused: VerticalLayout {
-                        alignment: center;
-                        ToolButton {
-                            icon: "play";
-                            text: "Resume";
-                            clicked => {
-                                Store.resume();
-                            }
-                        }
-                    }
-                    if root.page == "status" && Store.status.working: VerticalLayout {
-                        alignment: center;
-                        ToolButton {
-                            icon: "folder_open";
-                            text: "Open Folder";
-                            clicked => {
-                                Store.open-folder();
-                            }
-                        }
-                    }
+            PageHeader {
+                page: root.page;
+                narrow: !root.sidebar-fits;
+                icon-buttons: (root.sidebar-fits ? root.width - 16 * K.grid : root.width) < 38 * K.grid;
+                show-sidebar => {
+                    root.drawer-open = true;
                 }
-                pause-menu := ContextMenuArea {
-                    x: parent.width - 260px;
-                    y: parent.height - 6px;
-                    width: 0;
-                    height: 0;
-                    Menu {
-                        MenuItem {
-                            title: "For 2 Hours";
-                            activated => {
-                                Store.pause(2 * 3600);
-                            }
-                        }
-                        MenuItem {
-                            title: "For 8 Hours";
-                            activated => {
-                                Store.pause(8 * 3600);
-                            }
-                        }
-                        MenuItem {
-                            title: "For 24 Hours";
-                            activated => {
-                                Store.pause(24 * 3600);
-                            }
-                        }
-                        MenuItem {
-                            title: "Until Resumed";
-                            activated => {
-                                Store.pause(0);
-                            }
-                        }
-                    }
+                show-page(name) => {
+                    root.show-page(name);
                 }
             }
             if root.page == "status": StatusPage {
@@ -204,7 +118,7 @@ export component MainWindow inherits Window {
             if root.page == "issues": IssuesPage {
                 vertical-stretch: 1;
             }
-            if root.page == "oneDriveSettings": OneDriveSettingsPage {
+            if root.page == "accountSettings": AccountSettingsPage {
                 vertical-stretch: 1;
             }
             if root.page == "settings": SettingsPage {
@@ -227,7 +141,7 @@ export component MainWindow inherits Window {
         Sidebar {
             x: 0;
             y: 0;
-            width: 15 * K.grid;
+            width: 16 * K.grid;
             height: parent.height;
             page: root.page;
             drop-shadow-blur: 12px;
@@ -235,9 +149,12 @@ export component MainWindow inherits Window {
             show-page(name) => {
                 root.show-page(name);
             }
+            select-account(index) => {
+                root.select-account(index);
+            }
             add-requested => {
                 root.drawer-open = false;
-                Store.add-onedrive();
+                Store.add-account();
             }
             add-own-application-requested => {
                 root.drawer-open = false;
@@ -247,8 +164,8 @@ export component MainWindow inherits Window {
     }
 
     if Store.window.dialog == "freeUp": PromptDialog {
-        title: Store.window.dialog-title;
-        text: Store.window.dialog-text;
+        title: "Free Up Space?";
+        text: "Every downloaded file in the folder that is not open right now becomes online-only again, except what is always kept on this device and what waits to upload. Nothing is deleted from OneDrive; a file downloads again when you open it.";
         accept-text: "Free Up Space";
         accepted => {
             Store.accept-dialog();
@@ -258,7 +175,7 @@ export component MainWindow inherits Window {
         }
     }
     if Store.window.dialog == "unpinAll": PromptDialog {
-        title: Store.window.dialog-title;
+        title: "Unpin All?";
         text: Store.window.dialog-text;
         accept-text: "Unpin All";
         accepted => {
@@ -269,7 +186,7 @@ export component MainWindow inherits Window {
         }
     }
     if Store.window.dialog == "anotherFolder": PromptDialog {
-        title: Store.window.dialog-title;
+        title: "Use Another Folder?";
         text: Store.window.dialog-text;
         accept-text: "Use Another Folder…";
         accepted => {
@@ -280,7 +197,7 @@ export component MainWindow inherits Window {
         }
     }
     if Store.window.dialog == "disconnect": PromptDialog {
-        title: Store.window.dialog-title;
+        title: "Disconnect " + Store.accounts[Store.window.dialog-account].label + "?";
         text: Store.window.dialog-text;
         accept-text: "Disconnect";
         accepted => {
@@ -305,7 +222,7 @@ export component MainWindow inherits Window {
             Store.close-dialog();
         }
     }
-    // What is typed to add a OneDrive stays in the Store for the next try.
+    // What is typed to add an account stays in the Store for the next try.
     if Store.window.dialog == "ownApplication": AppRegistrationDialog {
         client-id <=> Store.own-client-id;
         tenant <=> Store.own-tenant;

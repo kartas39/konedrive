@@ -70,7 +70,7 @@ fn with_no_service_status_shows_and_with_no_account_adding_one() {
 #[test]
 fn an_account_added_is_shown_with_the_dialog_that_picks_its_folder() {
     let mut app = app(&[FIRST]);
-    assert!(app.action(Action::AddOneDrive, Instant::now()).is_empty());
+    assert!(app.action(Action::AddAccount, Instant::now()).is_empty());
     let commands = app.action(Action::AddInMode(READ_WRITE.into()), Instant::now());
     assert!(commands.contains(&Command::Call(Call::Daemon(DaemonCall::SignIn {
         attempt: 1,
@@ -95,7 +95,7 @@ fn own(tenant: &str) -> AppRegistration {
     AppRegistration { client_id: OWN.into(), tenant: tenant.into() }
 }
 
-/// Adding a OneDrive asks how it syncs before its sign-in: Sign In… starts the sign-in in the mode
+/// Adding an account asks how it syncs before its sign-in: Sign In… starts the sign-in in the mode
 /// chosen, and with none chosen, or something that is no mode, nothing starts; Cancel closes the
 /// dialog with nothing started. While an adding waits for its browser, its page instead.
 #[test]
@@ -109,14 +109,14 @@ fn a_onedrive_is_added_in_the_mode_chosen() {
     assert!(app.list.adding.is_none());
 
     // Cancel.
-    assert!(app.action(Action::AddOneDrive, Instant::now()).is_empty());
+    assert!(app.action(Action::AddAccount, Instant::now()).is_empty());
     assert_eq!(app.dialog, Some(asked.clone()));
     assert_eq!(app.page, STATUS);
     assert!(app.action(Action::CloseDialog, Instant::now()).is_empty());
     assert_eq!((app.dialog.as_ref(), app.list.adding.is_some()), (None, false));
 
     // Nothing chosen, or what is no mode: the dialog stays and nothing starts.
-    app.action(Action::AddOneDrive, Instant::now());
+    app.action(Action::AddAccount, Instant::now());
     for nothing in ["", "two-way"] {
         assert!(app.action(Action::AddInMode(nothing.into()), Instant::now()).is_empty());
         assert_eq!(app.dialog, Some(asked.clone()));
@@ -128,18 +128,18 @@ fn a_onedrive_is_added_in_the_mode_chosen() {
 
     // While it waits: its page, and no question.
     app.action(Action::ShowPage(STATUS.into()), Instant::now());
-    assert!(app.action(Action::AddOneDrive, Instant::now()).is_empty());
+    assert!(app.action(Action::AddAccount, Instant::now()).is_empty());
     assert_eq!((app.dialog.as_ref(), app.page), (None, SIGN_IN));
 
     // Two-way sync.
     let mut app = fresh();
-    app.action(Action::AddOneDrive, Instant::now());
+    app.action(Action::AddAccount, Instant::now());
     assert_eq!(app.action(Action::AddInMode(READ_WRITE.into()), Instant::now()), sign_in(READ_WRITE));
     assert_eq!((app.dialog.as_ref(), app.page), (None, SIGN_IN));
 }
 
-/// Add OneDrive with Own Application asks for the registration, and its Next asks how the
-/// OneDrive syncs, whose Sign In… adds it with that registration in that mode; while an adding
+/// Add Account with Own Application asks for the registration, and its Next asks how the
+/// account syncs, whose Sign In… adds it with that registration in that mode; while an adding
 /// waits for its browser, it shows that adding's page.
 #[test]
 fn a_onedrive_is_added_with_an_app_registration_of_the_users_own() {
@@ -166,7 +166,7 @@ fn a_onedrive_is_added_with_an_app_registration_of_the_users_own() {
     );
     assert_eq!(app.dialog, None);
     assert_eq!(app.page, SIGN_IN);
-    assert!(app.list.adding.as_ref().is_some_and(|wait| wait.own_application));
+    assert!(app.list.adding.as_ref().is_some_and(|wait| wait.own_application()));
 
     app.action(Action::ShowPage(STATUS.into()), Instant::now());
     app.action(Action::AddWithOwnApplication, Instant::now());
@@ -191,10 +191,32 @@ fn the_app_registration_of_the_account_shown_is_changed_to_another() {
     assert!(app.action(Action::RegistrationAccepted(AppRegistration::default()), Instant::now()).is_empty());
 }
 
+/// Try Again of an adding that failed asks the same sign-in again: the same registration and mode,
+/// with no dialog.
+#[test]
+fn try_again_asks_the_failed_sign_in_again() {
+    let mut app = app(&[FIRST]);
+    app.action(Action::AddWithOwnApplication, Instant::now());
+    app.action(Action::RegistrationAccepted(own("contoso.onmicrosoft.com")), Instant::now());
+    app.action(Action::AddInMode(READ_ONLY.into()), Instant::now());
+    app.message(Message::Bus(Event::Daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Err("no listener".into()) })), Instant::now());
+    assert_eq!(app.page, SIGN_IN);
+    let commands = app.action(Action::RetrySignIn, Instant::now());
+    assert_eq!(
+        commands,
+        vec![Command::Call(Call::Daemon(DaemonCall::SignIn { attempt: 2, registration: own("contoso.onmicrosoft.com"), mode: READ_ONLY.into() }))]
+    );
+    assert_eq!(app.dialog, None);
+    assert!(app.list.failed_sign_in.is_none());
+    // Nothing failed: nothing to ask again.
+    app.action(Action::CancelAdd, Instant::now());
+    assert!(app.action(Action::RetrySignIn, Instant::now()).is_empty());
+}
+
 #[test]
 fn a_sign_in_given_up_goes_back_to_status() {
     let mut app = app(&[FIRST]);
-    app.action(Action::AddOneDrive, Instant::now());
+    app.action(Action::AddAccount, Instant::now());
     app.message(Message::Bus(Event::Daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Ok((3, "https://login".into())) })), Instant::now());
     app.action(Action::CancelAdd, Instant::now());
     app.message(Message::Bus(Event::Daemon(DaemonEvent::SignInCancelled { number: 3, answer: Err("gone".into()) })), Instant::now());
@@ -356,7 +378,7 @@ fn status_reads_what_waits_and_a_stopped_folder_what_stays_in_it() {
     let commands = app.action(Action::ShowPage("status".into()), Instant::now() + Duration::from_secs(2));
     assert_eq!(calls(&commands), vec![AccountCall::NotUploadedSummary]);
     app.list.record_mut(FIRST).unwrap().folder.overall_reason = "stopped".into();
-    let commands = app.action(Action::ToggleTransfers, Instant::now() + Duration::from_secs(4));
+    let commands = app.action(Action::Search(String::new()), Instant::now() + Duration::from_secs(4));
     assert_eq!(calls(&commands), vec![AccountCall::UnsentCount(UnsentPurpose::StoppedFolder)]);
 }
 
@@ -390,10 +412,10 @@ fn a_dialog_acts_on_its_account_and_closes_when_another_is_shown() {
 #[test]
 fn a_dialog_keeps_its_account_and_page_against_the_tray_and_notices() {
     let mut app = app(&[FIRST, SECOND]);
-    app.action(Action::ShowPage("oneDriveSettings".into()), Instant::now());
+    app.action(Action::ShowPage("accountSettings".into()), Instant::now());
     app.action(Action::OpenDialog("disconnect".into()), Instant::now());
     assert!(app.show_account(Some(&path(SECOND)), "history", Instant::now()).is_empty());
-    assert_eq!((app.page, app.current_path()), ("oneDriveSettings", Some(path(FIRST))));
+    assert_eq!((app.page, app.current_path()), ("accountSettings", Some(path(FIRST))));
     assert!(app.dialog.is_some());
     app.action(Action::CloseDialog, Instant::now());
 
@@ -401,7 +423,7 @@ fn a_dialog_keeps_its_account_and_page_against_the_tray_and_notices() {
     app.action(Action::ChooseFolder, Instant::now());
     app.message(Message::FolderDialogOpened { over_window: true }, Instant::now());
     app.show_account(Some(&path(SECOND)), "history", Instant::now());
-    assert_eq!((app.page, app.current_path()), ("oneDriveSettings", Some(path(FIRST))));
+    assert_eq!((app.page, app.current_path()), ("accountSettings", Some(path(FIRST))));
     app.message(Message::FolderPicked(None), Instant::now());
     // On its own, with the window hidden as it opened: the window is free.
     app.action(Action::ChooseFolder, Instant::now());
@@ -417,7 +439,7 @@ fn a_page_that_gives_way_closes_its_dialog_and_ends_the_part_brought_into_sight(
     let mut app = app(&[FIRST]);
     app.show_account(None, "history", Instant::now());
     assert_eq!((app.section.as_str(), app.section_request), ("history", 1));
-    app.action(Action::ShowPage("oneDriveSettings".into()), Instant::now());
+    app.action(Action::ShowPage("accountSettings".into()), Instant::now());
     assert_eq!(app.section, "");
     app.action(Action::OpenDialog("rename".into()), Instant::now());
     app.message(Message::Bus(Event::Daemon(DaemonEvent::OwnerChanged(false))), Instant::now());

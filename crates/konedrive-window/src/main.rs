@@ -4,6 +4,7 @@ mod account_connection;
 mod account_list;
 mod account_record;
 mod account_status;
+mod account_summary;
 mod app;
 mod app_registration;
 mod app_status;

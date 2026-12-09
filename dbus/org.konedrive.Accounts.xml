@@ -102,7 +102,7 @@
       <arg name="choice" type="s" direction="in"/>
     </method>
     <!-- Every account, in the order it was added: the order of the window's
-         switcher, the tray's tooltip and `konedrivectl account list`. -->
+         sidebar, the tray's tooltip and `konedrivectl account list`. -->
     <property name="List" type="ao" access="read"/>
     <!-- See SetPauseOnMetered and SetOnBattery; true and "power-saver" until
          they are called. -->

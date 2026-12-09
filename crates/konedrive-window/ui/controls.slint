@@ -45,7 +45,7 @@ export component VSeparator inherits Rectangle {
     background: K.separator;
 }
 
-// A rounded count of what needs the user, as on the Issues entry of the sidebar.
+// A rounded count of what needs the user, as on an account in the sidebar and on its Issues tab.
 export component Badge inherits Rectangle {
     in property <int> count;
     visible: count > 0;
@@ -61,18 +61,19 @@ export component Badge inherits Rectangle {
     }
 }
 
-// A person picture: the name's first letter on a colour of its own.
+// A person picture: the name's initials on a colour of its own.
 export component Avatar inherits Rectangle {
     in property <string> initial;
     in property <color> tint;
-    width: K.icon-medium;
-    height: K.icon-medium;
+    in property <length> size: K.icon-medium;
+    width: root.size;
+    height: root.size;
     border-radius: self.width / 2;
     background: tint;
     Text {
         text: initial;
         color: #ffffff;
-        font-size: 15px;
+        font-size: root.size * 15 / 32;
         font-weight: 600;
     }
 }
@@ -146,19 +147,15 @@ export component LinkLabel inherits Text {
     }
 }
 
-// A card as Fluent's settings cards: rounded, outlined, at most card-width wide, in the middle
-// of the page. The rows are its children.
+// A card as Fluent's settings cards: rounded, outlined, as wide as the page. The rows are its
+// children.
 export component FormCard inherits HorizontalLayout {
     in property <length> top-margin: K.large;
-    padding-left: K.large;
-    padding-right: K.large;
+    padding-left: K.page-margin;
+    padding-right: K.page-margin;
     padding-top: top-margin;
     Rectangle {
         horizontal-stretch: 1;
-    }
-    Rectangle {
-        horizontal-stretch: 10000;
-        max-width: K.card-width;
         background: K.view;
         border-radius: K.radius;
         border-width: 1px;
@@ -170,23 +167,16 @@ export component FormCard inherits HorizontalLayout {
             @children
         }
     }
-    Rectangle {
-        horizontal-stretch: 1;
-    }
 }
 
 // The title of the card under it, as Fluent's BodyStrong.
 export component FormHeader inherits HorizontalLayout {
     in property <string> title;
-    padding-left: K.large;
-    padding-right: K.large;
+    padding-left: K.page-margin;
+    padding-right: K.page-margin;
     padding-top: K.large * 2;
-    Rectangle {
-        horizontal-stretch: 1;
-    }
     HorizontalLayout {
-        horizontal-stretch: 10000;
-        max-width: K.card-width;
+        horizontal-stretch: 1;
         padding-left: K.small;
         Text {
             text: root.title;
@@ -195,31 +185,21 @@ export component FormHeader inherits HorizontalLayout {
             font-weight: 600;
         }
     }
-    Rectangle {
-        horizontal-stretch: 1;
-    }
 }
 
 // The words under a section's header.
 export component FormSectionText inherits HorizontalLayout {
     in property <string> text;
-    padding-left: K.large;
-    padding-right: K.large;
+    padding-left: K.page-margin;
+    padding-right: K.page-margin;
     padding-top: K.small;
-    Rectangle {
-        horizontal-stretch: 1;
-    }
     HorizontalLayout {
-        horizontal-stretch: 10000;
-        max-width: K.card-width;
+        horizontal-stretch: 1;
         padding-left: K.small;
         DimLabel {
             text: root.text;
             wrap: word-wrap;
         }
-    }
-    Rectangle {
-        horizontal-stretch: 1;
     }
 }
 
@@ -483,15 +463,11 @@ export component InlineMessage inherits HorizontalLayout {
     in property <string> kind: "error";
     in property <bool> closable;
     callback closed();
-    padding-left: K.large;
-    padding-right: K.large;
+    padding-left: K.page-margin;
+    padding-right: K.page-margin;
     padding-top: K.large;
     Rectangle {
         horizontal-stretch: 1;
-    }
-    Rectangle {
-        horizontal-stretch: 10000;
-        max-width: K.card-width;
         border-radius: K.radius;
         border-width: 1px;
         border-color: K.frame;
@@ -523,9 +499,6 @@ export component InlineMessage inherits HorizontalLayout {
                 }
             }
         }
-    }
-    Rectangle {
-        horizontal-stretch: 1;
     }
 }
 

@@ -143,8 +143,8 @@ export component PromptDialog inherits Rectangle {
 export component RenameDialog inherits PromptDialog {
     property <string> name: Store.window.rename-name;
     property <string> problem: Store.rename-problem(field.text);
-    title: Store.window.dialog-title;
-    text: Store.window.dialog-text;
+    title: "Rename";
+    text: "The name KOneDrive shows for this account, in the sidebar, the tray and Places.";
     accept-text: "Rename";
     accept-enabled: Store.rename-ready(field.text);
     child-first: true;
@@ -172,11 +172,11 @@ export component RenameDialog inherits PromptDialog {
     }
 }
 
-// The folder of a OneDrive, typed: the desktop has no dialog to pick it with. A folder refused
+// The folder of an account, typed: the desktop has no dialog to pick it with. A folder refused
 // keeps the dialog open, with why under the field.
 export component TypedFolderDialog inherits PromptDialog {
-    title: Store.window.dialog-title;
-    text: Store.window.dialog-text;
+    title: "Choose an Empty Folder for OneDrive";
+    text: "The desktop has no folder chooser: its FileChooser portal is missing or does not answer. Type the full path of an empty folder instead.";
     accept-text: "Use This Folder";
     accept-enabled: field.text != "";
     child-first: true;
@@ -204,14 +204,14 @@ export component TypedFolderDialog inherits PromptDialog {
     }
 }
 
-// How a OneDrive being added syncs, asked before its sign-in: read-only or two-way sync, nothing
+// How an account being added syncs, asked before its sign-in: read-only or two-way sync, nothing
 // chosen until the user chooses, and Sign In… only then, which starts the sign-in in the
 // browser for that mode.
 export component ModeChoiceDialog inherits PromptDialog {
     // read-only or read-write; empty until one is chosen.
     property <string> mode;
-    title: Store.window.dialog-title;
-    text: Store.window.dialog-text;
+    title: "Add Account";
+    text: "How should this OneDrive sync?";
     accept-text: "Sign In…";
     accept-enabled: root.mode != "";
     child-first: true;
@@ -243,15 +243,15 @@ export component ModeChoiceDialog inherits PromptDialog {
         }
     }
     DimLabel {
-        text: "You can change this later with Two-way sync on the OneDrive Settings page. Sign In… opens Microsoft's sign-in in your browser.";
+        text: "You can change this later with Two-way sync in Account Settings. Sign In… opens Microsoft's sign-in in your browser.";
         wrap: word-wrap;
     }
 }
 
 // An app registration of the user's own in Microsoft Entra: its Application (client) ID and its
-// Directory (tenant) ID, checked by the daemon's rules as they are typed. For adding a OneDrive
-// with it, whose Next asks how the OneDrive syncs before its sign-in, or for changing the
-// registration of the OneDrive shown (`change`), which opens with what it has, or with what its
+// Directory (tenant) ID, checked by the daemon's rules as they are typed. For adding an account
+// with it, whose Next asks how the account syncs before its sign-in, or for changing the
+// registration of the account shown (`change`), which opens with what it has, or with what its
 // last change asked for until a change goes through, and whose Sign In… starts the sign-in in
 // the browser.
 export component AppRegistrationDialog inherits PromptDialog {
@@ -259,8 +259,10 @@ export component AppRegistrationDialog inherits PromptDialog {
     in-out property <string> client-id;
     in-out property <string> tenant;
     property <RegistrationCheck> check: Store.registration-check(root.client-id, root.tenant);
-    title: Store.window.dialog-title;
-    text: Store.window.dialog-text;
+    title: root.change ? "Change App Registration" : "Add Account with Own Application";
+    text: root.change
+        ? "Sign in again with another app registration, to this same OneDrive: its folder, its files and its changes not yet uploaded stay as they are. Leave the Application (client) ID empty to go back to KOneDrive's own."
+        : "Sign in with an app registration of your own in Microsoft Entra, for example one your organization made. This account keeps it until you change it in its Account Settings; your other accounts are not affected.";
     accept-text: root.change ? "Sign In…" : "Next";
     accept-enabled: root.check.ready;
     child-first: true;
@@ -318,7 +320,7 @@ export component AppRegistrationDialog inherits PromptDialog {
 
 // The KOneDrive service's log, to see why it stopped, with Copy.
 export component ServiceLogDialog inherits PromptDialog {
-    title: Store.window.dialog-title;
+    title: "KOneDrive Service Log";
     accept-text: "Copy";
     reject-text: "Close";
     box-width: 40 * K.grid;
@@ -343,7 +345,7 @@ export component ServiceLogDialog inherits PromptDialog {
         }
         wrap: word-wrap;
         font-size: K.small-font;
-        text: Store.window.dialog-text;
+        text: Store.window.dialog-text != "" ? Store.window.dialog-text : "Reading the log…";
     }
 }
 

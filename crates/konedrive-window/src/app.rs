@@ -53,21 +53,23 @@ pub enum Message {
 pub enum Action {
     ShowPage(String),
     SelectAccount(usize),
-    /// Add Another OneDrive, and Sign In on the page that adds one: the dialog that asks how the
-    /// OneDrive syncs; while an adding waits for its browser, its page instead.
-    AddOneDrive,
-    /// Add OneDrive with Own Application, and Sign In with Own Application: the dialog that asks
+    /// Add Account…, and Sign In on the page that adds one: the dialog that asks how the
+    /// account syncs; while an adding waits for its browser, its page instead.
+    AddAccount,
+    /// Add Account with Own Application, and Sign In with Own Application: the dialog that asks
     /// for the app registration; while an adding waits for its browser, its page instead.
     AddWithOwnApplication,
-    /// Sign In… of the dialog that asks how a OneDrive being added syncs, with the mode chosen.
+    /// Sign In… of the dialog that asks how an account being added syncs, with the mode chosen.
     AddInMode(String),
+    /// Try Again on the page of an adding that failed: the same sign-in, asked again.
+    RetrySignIn,
     OpenUrl(String),
     OpenDialog(String),
     CloseDialog,
     AcceptDialog,
     Rename(String),
     /// The dialog of an app registration accepted: Next of an adding, which asks how the
-    /// OneDrive syncs, or Sign In… of a change.
+    /// account syncs, or Sign In… of a change.
     RegistrationAccepted(AppRegistration),
 
     SyncNow,
@@ -85,7 +87,6 @@ pub enum Action {
     CopySignInLink,
     StartService,
     ShowServiceLog,
-    ToggleTransfers,
     ToggleHistory,
     Search(String),
     ShowInFolder(String),
@@ -149,7 +150,7 @@ pub enum Command {
 }
 
 /// The dialog open over the page, and the account it was opened for; for the dialog that asks
-/// how a OneDrive being added syncs, the app registration it is added with.
+/// how an account being added syncs, the app registration it is added with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dialog {
     pub kind: String,
@@ -193,7 +194,6 @@ pub struct App {
     pub list: AccountList,
     pub page: &'static str,
     pub dialog: Option<Dialog>,
-    pub transfers_shown: bool,
     pub history_shown: bool,
     pub search: String,
     /// A part of the page to bring to the top once it has rows, and how many times one was.
@@ -224,7 +224,6 @@ impl App {
             list,
             page: STATUS,
             dialog: None,
-            transfers_shown: false,
             history_shown: false,
             search: String::new(),
             wanted_section: None,
@@ -604,7 +603,7 @@ impl App {
                     self.list_effects(effects, &mut commands);
                 }
             }
-            Action::AddOneDrive => self.choose_mode(AppRegistration::default()),
+            Action::AddAccount => self.choose_mode(AppRegistration::default()),
             Action::AddWithOwnApplication => {
                 if self.list.adding.is_some() {
                     self.show_page(SIGN_IN);
@@ -616,10 +615,15 @@ impl App {
                 if mode == READ_ONLY || mode == READ_WRITE {
                     match self.dialog.take() {
                         Some(Dialog { kind, registration: Some(registration), .. }) if kind == MODE_CHOICE => {
-                            self.add_onedrive(&registration, &mode, &mut commands);
+                            self.add_account(&registration, &mode, &mut commands);
                         }
                         other => self.dialog = other,
                     }
+                }
+            }
+            Action::RetrySignIn => {
+                if let Some(failed) = self.list.failed_sign_in.clone() {
+                    self.add_account(&failed.request.registration, &failed.request.mode, &mut commands);
                 }
             }
             Action::OpenUrl(url) => commands.push(Command::OpenUrl(url)),
@@ -690,7 +694,6 @@ impl App {
                 self.dialog = Some(Dialog { kind: "serviceLog".to_owned(), account: None, registration: None });
                 commands.push(Command::ReadJournal);
             }
-            Action::ToggleTransfers => self.transfers_shown = !self.transfers_shown,
             Action::ToggleHistory => self.history_shown = !self.history_shown,
             Action::Search(text) => self.search = text,
             Action::ShowInFolder(path) => commands.push(Command::ShowItems(vec![path])),
@@ -770,7 +773,7 @@ impl App {
         commands
     }
 
-    /// The dialog that asks how a OneDrive added with `registration` syncs, before its sign-in.
+    /// The dialog that asks how an account added with `registration` syncs, before its sign-in.
     /// While another adding waits, its page.
     fn choose_mode(&mut self, registration: AppRegistration) {
         if self.list.adding.is_some() {
@@ -780,11 +783,11 @@ impl App {
         }
     }
 
-    /// Adding a OneDrive with `registration` in `mode`: Microsoft's sign-in in the browser at
+    /// Adding an account with `registration` in `mode`: Microsoft's sign-in in the browser at
     /// once, and the page that waits for it. While another adding waits, its page.
-    fn add_onedrive(&mut self, registration: &AppRegistration, mode: &str, commands: &mut Vec<Command>) {
+    fn add_account(&mut self, registration: &AppRegistration, mode: &str, commands: &mut Vec<Command>) {
         if self.list.adding.is_none() {
-            self.list.clear_add_error();
+            self.list.clear_failed_sign_in();
             let effects = self.list.add_account(registration, mode);
             self.list_effects(effects, commands);
         }
@@ -875,7 +878,7 @@ impl App {
         // the next change compares with the page shown.
         if self.loads.as_ref().is_some_and(|before| before.adding)
             && self.list.adding.is_none()
-            && self.list.add_error.is_empty()
+            && self.list.failed_sign_in.is_none()
             && self.page == SIGN_IN
             && current.is_some()
         {

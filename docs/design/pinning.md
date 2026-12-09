@@ -118,7 +118,7 @@ it records or links anything:
   less free is not started, and a smaller one after it still is.
 
 **The free space kept** is `free_space_reserve_gb` in the account's section of `config.toml`, 10 by
-default. `Folder.SetFreeSpaceReserve`, `konedrivectl sync free-space` and OneDrive Settings change
+default. `Folder.SetFreeSpaceReserve`, `konedrivectl sync free-space` and Account Settings change
 it. The free space is measured anew for every choice, on the filesystem of the backing directory.
 A running download counts with its whole size, and space that cannot be measured holds nothing.
 After a plan held a download for space, the next plan is made a minute later. `Folder.LastError`
@@ -176,7 +176,7 @@ writing. Its keys are in `dbus/org.konedrive.Files.xml`.
 - `konedrivectl sync pin`, `unpin`, `free`, `menu`, `dehydrate`, `free-up-space` and
   `free-space` call the members above ([command-line.md](../command-line.md)).
 - Dolphin shows the emblems and the menu ([desktop.md](desktop.md) §11.1, §11.2).
-- The window's Status shows the pins and **Unpin All…**, and OneDrive Settings has the free space
+- The window's Status shows the pins and **Unpin All…**, and Account Settings has the free space
   to keep ([desktop.md](desktop.md) §4).
 
 ## 6. Known limits

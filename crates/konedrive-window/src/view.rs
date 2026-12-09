@@ -5,14 +5,14 @@ use std::rc::Rc;
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use crate::account_status::{icon, AccountStatus};
+use crate::account_summary;
 use crate::app::App;
 use crate::settings_view::{account_settings, app_settings, sign_in};
 use crate::status_view::{self, StatusInput};
 use crate::window_view::{self, Presence};
 use crate::{
-    issues_view, AccountEntry, AccountSettingsData, AppSettingsData, ConflictRow, FileRow, HistoryRow, IssuesData, MainWindow,
-    PerFileRow, ReasonRow, ServiceData, SignInData, StatusData, Store, TransferRow, WindowData,
+    issues_view, AccountSettingsData, AccountSummary, AppSettingsData, ConflictRow, FileRow, HistoryRow, IssuesData, MainWindow,
+    PerFileRow, ReasonRow, ServiceData, SignInData, StatusData, Store, WindowData,
 };
 
 /// KOneDrive's releases.
@@ -22,12 +22,10 @@ pub const RELEASES_PAGE: &str = "https://github.com/kartas39/konedrive/releases"
 #[derive(Debug, Clone, Default)]
 pub struct View {
     pub window: WindowData,
-    pub accounts: Vec<AccountEntry>,
+    pub accounts: Vec<AccountSummary>,
     pub service: ServiceData,
     pub status: StatusData,
     pub waiting_lines: Vec<SharedString>,
-    pub downloads: Vec<TransferRow>,
-    pub uploads: Vec<TransferRow>,
     pub history: Vec<HistoryRow>,
     pub issues: IssuesData,
     pub one_action: Vec<ReasonRow>,
@@ -46,40 +44,27 @@ impl View {
         let list = &app.list;
         let record = list.current();
         let presence = Presence::of(list);
-        let status = record.map(|record| AccountStatus::of(record, now));
-        let others_need_attention = list.records().iter().any(|other| {
-            Some(&other.path) != record.map(|record| &record.path)
-                && AccountStatus::of(other, now).state == konedrive_dbus::overall::State::Warning
-        });
-        let (initial, color) = window_view::avatar(record.map(|record| record.label()).unwrap_or_default());
-        let (dialog_title, dialog_text) = match &app.dialog {
+        let dialog_text = match &app.dialog {
             Some(dialog) => {
                 let account = dialog.account.as_ref().and_then(|path| list.record(path.as_str()));
-                window_view::dialog_texts(&dialog.kind, account, &app.service.journal)
+                window_view::dialog_text(&dialog.kind, account, &app.service.journal)
             }
-            None => Default::default(),
+            None => String::new(),
         };
-        let current_index = record.and_then(|record| list.records().iter().position(|other| other.path == record.path));
+        let index_of = |path: &zbus::zvariant::OwnedObjectPath| list.records().iter().position(|other| &other.path == path);
+        let current_index = record.and_then(|record| index_of(&record.path));
+        let dialog_index = app.dialog.as_ref().and_then(|dialog| dialog.account.as_ref()).and_then(index_of);
         let window = WindowData {
             page: app.page.into(),
             has_service: presence.has_service,
-            title: window_view::title(app.page, list).into(),
-            show_add_entry: presence.has_service && !presence.has_account,
             show_status: window_view::shows(window_view::STATUS, presence),
             show_issues: window_view::shows(window_view::ISSUES, presence),
-            show_onedrive_settings: window_view::shows(window_view::ONEDRIVE_SETTINGS, presence),
+            show_account_settings: window_view::shows(window_view::ACCOUNT_SETTINGS, presence),
             has_current: record.is_some(),
             current: current_index.map_or(-1, |index| index as i32),
             current_id: record.map(|record| record.id.as_str()).unwrap_or_default().into(),
-            switcher_label: record.map_or("No account yet", |record| record.label()).into(),
-            switcher_email: record.map(|record| record.account.email.as_str()).unwrap_or_default().into(),
-            switcher_initial: initial.into(),
-            switcher_color: color,
-            others_need_attention,
-            status_icon: status.as_ref().map_or("cloud_off", |status| icon(status.state)).into(),
-            issues_badge: issues_view::badge(record),
             version_line: list.version_line().into(),
-            release_text: window_view::release_text(&app.newer_release).into(),
+            newer_release: app.newer_release.as_str().into(),
             release_url: RELEASES_PAGE.into(),
             service_version_line: list.daemon_build_mismatch().into(),
             dialog: match &app.dialog {
@@ -88,7 +73,7 @@ impl View {
                 None => "",
             }
             .into(),
-            dialog_title: dialog_title.into(),
+            dialog_account: dialog_index.map_or(-1, |index| index as i32),
             dialog_text: dialog_text.into(),
             rename_name: record.map(|record| record.account.label.as_str()).unwrap_or_default().into(),
             registration_client_id: record.map(|record| record.registration_to_edit().client_id.as_str()).unwrap_or_default().into(),
@@ -102,16 +87,14 @@ impl View {
             now,
             home: &app.home,
             folder_refusal: app.refusal(),
-            transfers_shown: app.transfers_shown,
             history_shown: app.history_shown,
             search: &app.search,
         };
         let working = status_view::working(list, record);
-        let transfers = record.map(|record| &record.transfers);
         let has_folder = status_view::has_folder(list, record);
         Self {
             window,
-            accounts: window_view::accounts(list, now),
+            accounts: account_summary::summaries(list, now),
             service: ServiceData {
                 failed: !app.service.error.is_empty(),
                 error: app.service.error.as_str().into(),
@@ -120,8 +103,6 @@ impl View {
             },
             status: status_view::data(&status_input),
             waiting_lines: status_view::waiting_lines(record),
-            downloads: transfers.map(|transfers| status_view::transfer_rows(&transfers.downloads)).unwrap_or_default(),
-            uploads: transfers.map(|transfers| status_view::transfer_rows(&transfers.uploads)).unwrap_or_default(),
             history: status_view::history_rows(record, app.history_shown && working, &app.search, now),
             issues: issues_view::data(record),
             one_action: issues_view::one_action(record),
@@ -158,10 +139,8 @@ pub fn sync_rows<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<
 
 /// The window's lists, made once and changed row by row.
 pub struct Shown {
-    accounts: Rc<VecModel<AccountEntry>>,
+    accounts: Rc<VecModel<AccountSummary>>,
     waiting_lines: Rc<VecModel<SharedString>>,
-    downloads: Rc<VecModel<TransferRow>>,
-    uploads: Rc<VecModel<TransferRow>>,
     history: Rc<VecModel<HistoryRow>>,
     one_action: Rc<VecModel<ReasonRow>>,
     per_file: Rc<VecModel<PerFileRow>>,
@@ -178,8 +157,6 @@ impl Shown {
         let shown = Self {
             accounts: Rc::default(),
             waiting_lines: Rc::default(),
-            downloads: Rc::default(),
-            uploads: Rc::default(),
             history: Rc::default(),
             one_action: Rc::default(),
             per_file: Rc::default(),
@@ -191,8 +168,6 @@ impl Shown {
         let store = window.global::<Store>();
         store.set_accounts(ModelRc::from(shown.accounts.clone()));
         store.set_waiting_lines(ModelRc::from(shown.waiting_lines.clone()));
-        store.set_downloads(ModelRc::from(shown.downloads.clone()));
-        store.set_uploads(ModelRc::from(shown.uploads.clone()));
         store.set_history(ModelRc::from(shown.history.clone()));
         store.set_one_action(ModelRc::from(shown.one_action.clone()));
         store.set_per_file(ModelRc::from(shown.per_file.clone()));
@@ -228,8 +203,6 @@ impl Shown {
         }
         sync_rows(&self.accounts, view.accounts);
         sync_rows(&self.waiting_lines, view.waiting_lines);
-        sync_rows(&self.downloads, view.downloads);
-        sync_rows(&self.uploads, view.uploads);
         sync_rows(&self.history, view.history);
         sync_rows(&self.one_action, view.one_action);
         sync_rows(&self.conflicts, view.conflicts);

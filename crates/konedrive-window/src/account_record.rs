@@ -343,7 +343,7 @@ impl AccountRecord {
     }
 
     /// A change of app registration was asked for and has not ended: its answer is on its way,
-    /// or its sign-in waits. OneDrive Settings starts no other sign-in of the account meanwhile.
+    /// or its sign-in waits. Account Settings starts no other sign-in of the account meanwhile.
     pub fn changing_registration(&self) -> bool {
         self.changing_registration
     }
@@ -861,7 +861,7 @@ impl AccountRecord {
     pub fn set_mode(&mut self, mode: &str, force: bool) -> Effects {
         self.mode_call += 1;
         self.end_mode_switch();
-        // OneDrive Settings offers no switch while a change of app registration is under way:
+        // Account Settings offers no switch while a change of app registration is under way:
         // one sign-in at a time. One asked for anyway ends it here, as the two share the link.
         self.registration_call += 1;
         self.end_registration_change();

@@ -5,7 +5,6 @@ use crate::daemon_connection::DaemonEvent;
 use crate::properties::testing::of;
 
 const FIRST: &str = "/org/konedrive/Accounts/aaaaaaaaaaaa";
-const SECOND: &str = "/org/konedrive/Accounts/bbbbbbbbbbbb";
 
 fn list(paths: &[&str]) -> AccountList {
     let mut list = AccountList::new(String::new(), "1", "c");
@@ -29,31 +28,13 @@ fn a_page_with_nothing_to_show_gives_way() {
     // No account: adding one.
     let empty = presence(true, false, false);
     assert_eq!(resolve(STATUS, empty), Some(SIGN_IN));
-    assert_eq!(resolve(ONEDRIVE_SETTINGS, empty), Some(SIGN_IN));
-    // No folder: Status and OneDrive Settings, not Issues.
+    assert_eq!(resolve(ACCOUNT_SETTINGS, empty), Some(SIGN_IN));
+    // No folder: Status and Account Settings, not Issues.
     let no_folder = presence(true, true, false);
     assert_eq!(resolve(ISSUES, no_folder), Some(STATUS));
-    assert_eq!(resolve(ONEDRIVE_SETTINGS, no_folder), Some(ONEDRIVE_SETTINGS));
+    assert_eq!(resolve(ACCOUNT_SETTINGS, no_folder), Some(ACCOUNT_SETTINGS));
     assert_eq!(resolve(ISSUES, presence(true, true, true)), Some(ISSUES));
     assert_eq!(resolve("elsewhere", no_folder), None);
-}
-
-#[test]
-fn a_page_names_the_account_when_there_are_several() {
-    let one = list(&[FIRST]);
-    assert_eq!(title(STATUS, &one), "Status");
-    let two = list(&[FIRST, SECOND]);
-    assert_eq!(title(ISSUES, &two), "Issues · aaaaaaaaaaaa");
-    assert_eq!(title(SETTINGS, &two), "Settings");
-    assert_eq!(title(SIGN_IN, &two), "Add OneDrive");
-}
-
-#[test]
-fn an_avatar_has_the_first_letters_and_a_colour_of_its_own() {
-    assert_eq!(avatar("work").0, "W");
-    assert_eq!(avatar("Anna Maria Berg").0, "AB");
-    assert_eq!(avatar("").0, "");
-    assert_eq!(avatar("Work").1, avatar("Work").1);
 }
 
 #[test]
@@ -62,15 +43,15 @@ fn a_question_that_leaves_the_folder_says_first_what_is_not_uploaded() {
     let record = list.record_mut(FIRST).unwrap();
     record.folder.path = "/home/u/OneDrive".into();
     record.unsent.insert(UnsentPurpose::Prompt, 1);
-    let (title, text) = dialog_texts("disconnect", list.record(FIRST), "");
-    assert_eq!(title, "Disconnect aaaaaaaaaaaa?");
+    let text = dialog_text("disconnect", list.record(FIRST), "");
     assert!(text.starts_with("1 change made here is not uploaded yet: it stays on this device only, as a plain file.\n\nKOneDrive stops syncing /home/u/OneDrive and signs out"));
     let record = list.record_mut(FIRST).unwrap();
     record.folder.path.clear();
     record.unsent.clear();
-    let (_, text) = dialog_texts("disconnect", list.record(FIRST), "");
+    let text = dialog_text("disconnect", list.record(FIRST), "");
     assert_eq!(text, "KOneDrive signs out of this account and forgets it on this device. Nothing in OneDrive is deleted.");
-    assert_eq!(dialog_texts("serviceLog", None, "").1, "Reading the log…");
+    assert_eq!(dialog_text("serviceLog", None, "the log"), "the log");
+    assert_eq!(dialog_text("freeUp", list.record(FIRST), ""), "", "a dialog whose words are all its own");
 }
 
 #[test]
@@ -83,10 +64,4 @@ fn unpin_all_says_how_much_stays_downloaded() {
         unpin_question(list.record(FIRST).unwrap()),
         "2 items (2.00 KiB) are no longer always kept on this device. Their files stay downloaded until you free up space."
     );
-}
-
-#[test]
-fn the_release_link_says_when_a_newer_one_is_out() {
-    assert_eq!(release_text(""), "KOneDrive on GitHub");
-    assert_eq!(release_text("0.3.0"), "New version available: 0.3.0");
 }

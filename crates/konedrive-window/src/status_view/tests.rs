@@ -1,5 +1,5 @@
 use konedrive_dbus::overall::Reason;
-use konedrive_dbus::rows::{Event, KeptBackReason, Transfer};
+use konedrive_dbus::rows::{Event, KeptBackReason};
 use zbus::zvariant::{OwnedObjectPath, Value};
 
 use super::*;
@@ -31,7 +31,6 @@ fn input<'a>(list: &'a AccountList) -> StatusInput<'a> {
         now: NOW,
         home: "/home/u",
         folder_refusal: "",
-        transfers_shown: false,
         history_shown: false,
         search: "",
     }
@@ -143,22 +142,6 @@ fn the_pool_line_counts_down_retry_after() {
     assert_eq!(data(&input(&list)).pool_line, "Pool: 2 of 8 · large files: 1 (2 of 4 streams)");
     list.record_mut(PATH).unwrap().transfers.retry_after = 30;
     assert_eq!(data(&input(&list)).pool_line, "Pool: 2 of 8 · large files: 1 (2 of 4 streams) — OneDrive asked to wait 30 s");
-}
-
-#[test]
-fn the_first_files_moving_have_rows_and_the_rest_a_count() {
-    let rows: Vec<Transfer> = (0..5).map(|i| Transfer { path: format!("/d/f{i}"), done: 512, total: 1024 }).collect();
-    let shown = transfer_rows(&rows);
-    assert_eq!(shown.len(), TRANSFER_ROWS);
-    assert_eq!(shown[0].name, "f0");
-    assert_eq!(shown[0].progress_text, "512 bytes of 1.00 KiB");
-    assert_eq!(shown[0].fraction, 0.5);
-    let mut list = list(Reason::Transferring);
-    list.record_mut(PATH).unwrap().transfers.downloads = rows;
-    let shown = data(&input(&list));
-    assert_eq!(shown.downloads_more, "and 2 more");
-    assert_eq!(shown.moving_line, "5 downloading · 0 uploading");
-    assert_eq!(transfer_rows(&[Transfer { path: "/x".into(), done: 0, total: 0 }])[0].indeterminate, true);
 }
 
 #[test]

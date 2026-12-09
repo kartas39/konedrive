@@ -1,4 +1,4 @@
-//! What OneDrive Settings, Settings and the page that adds a OneDrive show:
+//! What Account Settings, Settings and the page that adds an account show:
 //! [`account_settings`], [`app_settings`] and [`sign_in`].
 
 use crate::account_list::AccountList;
@@ -22,7 +22,7 @@ pub struct DesktopSettings {
 /// The choices of On battery, in the order the box lists them.
 pub const ON_BATTERY: [&str; 3] = ["sync", "power-saver", "pause"];
 
-/// OneDrive Settings of `record`.
+/// Account Settings of `record`.
 pub fn account_settings(list: &AccountList, record: Option<&AccountRecord>, home: &str) -> AccountSettingsData {
     let Some(record) = record else { return AccountSettingsData { remove_enabled: true, ..AccountSettingsData::default() } };
     let account = &record.account;
@@ -73,7 +73,7 @@ pub fn account_settings(list: &AccountList, record: Option<&AccountRecord>, home
         account_error: error.as_str().into(),
         sync_error: record.sync_error.as_str().into(),
         remove_error: match &list.remove_failed {
-            Some(path) if *path == record.path => format!("This OneDrive was not disconnected: {}", list.remove_error).into(),
+            Some(path) if *path == record.path => format!("This account was not disconnected: {}", list.remove_error).into(),
             _ => Default::default(),
         },
         label: record.label().into(),
@@ -132,10 +132,10 @@ pub fn sign_in(list: &AccountList) -> SignInData {
     let no_browser = "If no browser opened, copy the link and open it in one.";
     SignInData {
         intro: list.records().is_empty() && list.adding.is_none(),
-        add_error: list.add_error.as_str().into(),
+        add_error: list.failed_sign_in.as_ref().map(|failed| failed.why.as_str()).unwrap_or_default().into(),
         adding: list.adding.is_some(),
         wait_description: match &list.adding {
-            Some(wait) if wait.own_application => format!("{no_browser} {OWN_REGISTRATION_HINT}"),
+            Some(wait) if wait.own_application() => format!("{no_browser} {OWN_REGISTRATION_HINT}"),
             _ => no_browser.to_owned(),
         }
         .into(),

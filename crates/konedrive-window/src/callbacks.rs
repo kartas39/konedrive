@@ -24,7 +24,7 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
     let store = window.global::<Store>();
     store.on_show_page({ let h = handler.clone(); move |name| h.act(Action::ShowPage(name.into())) });
     store.on_select_account({ let h = handler.clone(); move |index| h.act(Action::SelectAccount(usize::try_from(index).unwrap_or_default())) });
-    store.on_add_onedrive({ let h = handler.clone(); move || h.act(Action::AddOneDrive) });
+    store.on_add_account({ let h = handler.clone(); move || h.act(Action::AddAccount) });
     store.on_open_url({ let h = handler.clone(); move |url| h.act(Action::OpenUrl(url.into())) });
     store.on_open_dialog({ let h = handler.clone(); move |kind| h.act(Action::OpenDialog(kind.into())) });
     store.on_close_dialog({ let h = handler.clone(); move || h.act(Action::CloseDialog) });
@@ -39,6 +39,7 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
         move |label| h.rename_ready(&label)
     });
     store.on_add_own_application({ let h = handler.clone(); move || h.act(Action::AddWithOwnApplication) });
+    store.on_retry_sign_in({ let h = handler.clone(); move || h.act(Action::RetrySignIn) });
     store.on_registration_accepted({
         let h = handler.clone();
         move |client_id, tenant| h.act(Action::RegistrationAccepted(AppRegistration { client_id: client_id.into(), tenant: tenant.into() }))
@@ -69,7 +70,6 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
     store.on_copy_sign_in_link({ let h = handler.clone(); move || h.act(Action::CopySignInLink) });
     store.on_start_service({ let h = handler.clone(); move || h.act(Action::StartService) });
     store.on_show_service_log({ let h = handler.clone(); move || h.act(Action::ShowServiceLog) });
-    store.on_toggle_transfers({ let h = handler.clone(); move || h.act(Action::ToggleTransfers) });
     store.on_toggle_history({ let h = handler.clone(); move || h.act(Action::ToggleHistory) });
     store.on_search({ let h = handler.clone(); move |text| h.act(Action::Search(text.into())) });
     store.on_show_in_folder({ let h = handler.clone(); move |path| h.act(Action::ShowInFolder(path.into())) });

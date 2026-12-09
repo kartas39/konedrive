@@ -10,6 +10,9 @@ export global K {
     out property <length> grid: 16px;
     out property <length> small: 4px;
     out property <length> large: 8px;
+    // The room between a page's sides and its head, tabs and cards: wider than the scroll bar,
+    // which is drawn over it.
+    out property <length> page-margin: 24px;
     out property <length> radius: 4px;
     out property <length> overlay-radius: 8px;
     out property <length> icon-small: 20px;
@@ -19,8 +22,6 @@ export global K {
     out property <length> font: 14px;
     out property <length> small-font: 12px;
     out property <length> subtitle-font: 20px;
-    // A card's width at most, and the transfer cards' together.
-    out property <length> card-width: 40 * grid;
 
     // The palette of the Fluent style.
     out property <brush> window: Palette.background;
@@ -38,6 +39,8 @@ export global K {
     out property <color> separator: dark ? #ffffff14 : #00000014;
     out property <color> hover: dark ? #ffffff0f : #0000000a;
     out property <color> selected: dark ? #ffffff15 : #0000000f;
+    // The empty part of a bar that shows how full something is.
+    out property <color> track: dark ? #fcfcfc1f : #2326291f;
     out property <color> shadow: dark ? #00000042 : #00000024;
     out property <color> dim-overlay: #0000004d;
     // Fluent's critical, caution and success colours.
