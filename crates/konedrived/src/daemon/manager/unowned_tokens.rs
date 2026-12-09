@@ -215,13 +215,25 @@ fn resolved(path: &Path) -> PathBuf {
 
 /// What stands at the path of `record`'s folder, the gone account's own: a stale mount is taken
 /// off it first — a daemon that died may have left one on a folder `config.toml` no longer
-/// records, which the tidy step does not see — then the directory there is read. The read, and
-/// only it, is waited for [`FOLDER_ANSWER`] at most: one not done by then is
-/// [`AtPath::Unreadable`].
+/// records, which the tidy step does not see — then the directory there is read. Each read is
+/// waited for [`FOLDER_ANSWER`] at most, and one not done by then is [`AtPath::Unreadable`];
+/// the unmount, which a read found due, is waited for to its end, so that nothing is left to
+/// act once the clean-up lets go.
 async fn look_at(record: &RootConfig) -> AtPath {
     let path = record.path.clone();
-    if tokio::task::spawn_blocking(move || crate::mount::unmount_stale_mount(&path)).await.is_err() {
-        return AtPath::Unreadable;
+    match tokio::time::timeout(FOLDER_ANSWER, tokio::task::spawn_blocking(move || crate::mount::is_stale_mount_at(&path))).await {
+        Ok(Ok(false)) => {}
+        Ok(Ok(true)) => {
+            let path = record.path.clone();
+            if tokio::task::spawn_blocking(move || crate::mount::take_off_stale_mount(&path)).await.is_err() {
+                return AtPath::Unreadable;
+            }
+        }
+        Ok(Err(_)) => return AtPath::Unreadable,
+        Err(_) => {
+            tracing::warn!("whether a mount that is gone lies over {} did not answer in time", record.path.display());
+            return AtPath::Unreadable;
+        }
     }
     let (path, root_id) = (record.path.clone(), record.id.clone());
     let reading = tokio::task::spawn_blocking(move || crate::folder::root::is_recorded_folder(&path, &root_id));

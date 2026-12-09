@@ -49,6 +49,37 @@ fn a_change_stops_the_running_sync_keeps_its_parts_and_starts_it_again_over_them
     });
 }
 
+/// A Forget refused because the account's record of its folder cannot go leaves the folder as
+/// it was, its sync included: the sync the change stopped runs again.
+#[test]
+fn a_forget_refused_for_its_record_starts_the_running_sync_again() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: no arguments, no failure. Root removes a file whatever the directory's mode.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let fixture = ItemFixture::new();
+    fixture.runtime().block_on(async {
+        let graph = fixture.start_fake_onedrive().await;
+        let (service, _clock) = make_service_with_drive(&fixture, graph.client());
+        stage_running_sync(&service, &fixture, graph.client()).await;
+        let first_stop = service.running().expect("its sync runs");
+        let record = service.wiring.persist.record.clone();
+        let directory = record.parent().unwrap().to_owned();
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(&record, "path = \"/home/u/OneDrive\"\n").unwrap();
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        let refused = service.unregister_root().await;
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(matches!(refused, Err(crate::account_folder::SyncError::Config(_))), "{refused:?}");
+        assert!(first_stop.is_cancelled(), "the change stopped it");
+        let second_stop = service.running().expect("the sync runs again");
+        assert!(!second_stop.is_cancelled());
+        end_running_sync(&service).await;
+    });
+}
+
 /// `Refresh()` of a folder whose sync runs asks that sync, and stops nothing: the listing
 /// is asked for a cycle and the quota is read once, by the plan's task.
 #[test]
