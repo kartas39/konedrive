@@ -79,10 +79,24 @@ machine's type.
 Then, in the folder with the files, run:
 
 ```
-sudo apt install ./konedrive_*.deb ./konedrive-kde_*.deb               # Debian, Ubuntu
-sudo rpm --import https://kartas39.github.io/konedrive/konedrive.asc   # openSUSE: the key first,
-sudo zypper install ./konedrive-*.rpm                                  # then the packages
-sudo dnf install ./konedrive-*.rpm                                     # Fedora
+sudo apt install ./konedrive_*.deb ./konedrive-kde_*.deb    # Debian, Ubuntu
+sudo dnf install ./konedrive-*.rpm                          # Fedora
+```
+
+openSUSE installs them only with KOneDrive's key. Download it first, and look at its fingerprint:
+
+```
+curl -fsSo ~/konedrive.asc https://kartas39.github.io/konedrive/konedrive.asc
+gpg --show-keys ~/konedrive.asc
+```
+
+The fingerprint it prints must be `145E4B528FDC2ED98ADF58EEC37920A892138E88`. If it is not, delete
+`~/konedrive.asc` and stop. Then give rpm the key and install:
+
+```
+sudo rpm --import ~/konedrive.asc
+rm ~/konedrive.asc
+sudo zypper install ./konedrive-*.rpm
 ```
 
 Without Dolphin, install `./konedrive_*.deb` or `./konedrive-[0-9]*.rpm` alone. `SHA256SUMS` on
