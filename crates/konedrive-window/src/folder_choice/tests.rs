@@ -25,10 +25,6 @@ fn the_folder_left_and_what_is_in_it_are_not_the_next_one() {
     assert_eq!(check("/nonexistent/OneDrive", own, &[]), FolderCheck::ItsOwnFolder);
     assert_eq!(check("/nonexistent/OneDrive/a", own, &[]), FolderCheck::InsideItsOwnFolder);
     assert_eq!(check("/nonexistent/OneDrive2", own, &[]), FolderCheck::Missing);
-    assert_eq!(
-        refusal(FolderCheck::InsideItsOwnFolder, "/home/u/OneDrive/a", "/home/u"),
-        "~/OneDrive/a is inside this OneDrive's folder. Choose a folder outside it."
-    );
 }
 
 #[test]
@@ -48,15 +44,23 @@ fn only_an_empty_directory_is_free() {
     assert_eq!(check(link.to_str().unwrap(), None, &[]), FolderCheck::NotEmpty);
 }
 
+/// A folder that can be the account's is used, with nothing said; each refusal says first what to
+/// choose instead, then what is wrong with this one, written from `~`.
 #[test]
-fn a_refusal_says_why_in_the_windows_words() {
-    assert_eq!(refusal(FolderCheck::Free, "/x", "/home/u"), "");
+fn a_refusal_says_what_to_choose_and_what_is_wrong() {
+    let said = |check| refusal(check, "/home/u/Docs", "/home/u").map(|refusal| (refusal.title, refusal.reason));
+    let another = "Choose Another Folder";
+    assert_eq!(said(FolderCheck::Free), None);
+    assert_eq!(said(FolderCheck::Missing), Some((another, "There is no folder ~/Docs.".to_owned())));
+    assert_eq!(said(FolderCheck::NotEmpty), Some(("Choose an Empty Folder", "~/Docs is not empty. Hidden files count too.".to_owned())));
     assert_eq!(
-        refusal(FolderCheck::NotEmpty, "/home/u/Docs", "/home/u"),
-        "~/Docs is not an empty folder. Choose an empty folder for your OneDrive."
+        said(FolderCheck::AnotherAccountsFolder),
+        Some((another, "~/Docs is already the folder of another account.".to_owned()))
     );
     assert_eq!(
-        refusal(FolderCheck::Missing, "/home/u/OneDrive", "/home/u"),
-        "There is no folder ~/OneDrive. Create it first, or choose another folder."
+        said(FolderCheck::InsideAnotherAccountsFolder),
+        Some((another, "~/Docs is inside the folder of another account.".to_owned()))
     );
+    assert_eq!(said(FolderCheck::ItsOwnFolder), Some((another, "~/Docs is already this account's folder.".to_owned())));
+    assert_eq!(said(FolderCheck::InsideItsOwnFolder), Some((another, "~/Docs is inside this account's folder.".to_owned())));
 }

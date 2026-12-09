@@ -12,17 +12,16 @@ use crate::account_list::{AccountList, ListEffects};
 use crate::account_record::{AccountRecord, Effects, READ_ONLY, READ_WRITE};
 use crate::app_registration::{self, AppRegistration};
 use crate::daemon_connection::{Call, Event};
+use crate::folder_choice::FolderRefusal;
 use crate::settings_view::{DesktopSettings, ON_BATTERY};
 use crate::notifier::{Notice, Notifier};
 use crate::transfer_jobs::{Direction, JobCommand, JobIds, TransferJobs};
 use crate::tray_icons::TrayDeed;
 use crate::window_view::{
-    self, Presence, APP_REGISTRATION, ISSUES, MODE_CHOICE, OWN_APPLICATION, SIGN_IN, STATUS, TYPED_ANOTHER_FOLDER, TYPED_FOLDER,
+    self, Presence, APP_REGISTRATION, ISSUES, MODE_CHOICE, OWN_APPLICATION, REFUSED_ANOTHER_FOLDER, REFUSED_FOLDER, SIGN_IN, STATUS,
+    TYPED_ANOTHER_FOLDER, TYPED_FOLDER,
 };
 use crate::{folder_choice, issues_view, settings_view, status_view};
-
-/// The title of the dialog that picks an account's folder.
-pub const FOLDER_DIALOG_TITLE: &str = "Choose an Empty Folder for OneDrive";
 
 /// How long after the skipped count moved the list is read again, however often it moves.
 const SKIPPED_RELOAD: Duration = Duration::from_secs(1);
@@ -131,8 +130,11 @@ pub enum Command {
     ShowItems(Vec<String>),
     OpenFolder(String),
     Copy(String),
-    /// Opens the dialog that picks a folder, under this title.
-    ChooseFolder(String),
+    /// Opens the dialog that picks a folder.
+    ChooseFolder,
+    /// Shows the window, and asks for the user's attention when it is not the active one: a message
+    /// in it waits for the user.
+    ShowWindow,
     /// Stops waiting for the dialog that picks a folder: an answer it gives later is not taken.
     StopChoosingFolder,
     /// Keeps the id of the account shown in konedriverc.
@@ -150,12 +152,14 @@ pub enum Command {
 }
 
 /// The dialog open over the page, and the account it was opened for; for the dialog that asks
-/// how an account being added syncs, the app registration it is added with.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// how an account being added syncs, the app registration it is added with; for a folder
+/// refused, picked or typed, what the window says of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Dialog {
     pub kind: String,
     pub account: Option<OwnedObjectPath>,
     pub registration: Option<AppRegistration>,
+    pub refusal: Option<FolderRefusal>,
 }
 
 /// The desktop's dialog that picks a folder, while it is open: the account it picks for, the
@@ -202,8 +206,6 @@ pub struct App {
     /// it there too. Empty once another page is shown.
     pub section: String,
     pub section_request: i32,
-    /// The account a folder was refused for, and why.
-    refusal: Option<(OwnedObjectPath, String)>,
     /// The dialog that picks a folder: one at a time.
     folder_dialog: Option<FolderDialog>,
     pub desktop: DesktopSettings,
@@ -229,7 +231,6 @@ impl App {
             wanted_section: None,
             section: String::new(),
             section_request: 0,
-            refusal: None,
             folder_dialog: None,
             desktop,
             service: ServiceStart::default(),
@@ -253,14 +254,6 @@ impl App {
 
     fn current_path(&self) -> Option<OwnedObjectPath> {
         self.list.current().map(|record| record.path.clone())
-    }
-
-    /// Why the folder picked for the account shown cannot be its folder.
-    pub fn refusal(&self) -> &str {
-        match (&self.refusal, self.list.current()) {
-            (Some((path, text)), Some(record)) if *path == record.path => text,
-            _ => "",
-        }
     }
 
     /// Shows the page `name`, or the one that has something to show instead.
@@ -365,7 +358,7 @@ impl App {
                 let dialog = self.folder_dialog.take();
                 if let (Some(dialog), Some(folder)) = (dialog, folder) {
                     if let Err(refusal) = self.folder_picked(&dialog.account, dialog.replace, folder, &mut commands) {
-                        self.choose_folder(dialog.account, &refusal, dialog.replace, &mut commands);
+                        self.refuse_folder(dialog.account, dialog.replace, refusal, &mut commands);
                     }
                 }
             }
@@ -474,13 +467,13 @@ impl App {
         // Sign In named and chose this account: its Status, and the dialog that picks its folder.
         if let Some(account) = effects.added {
             self.show_page(STATUS);
-            self.choose_folder(account, FOLDER_DIALOG_TITLE, false, commands);
+            self.choose_folder(account, false, commands);
         }
     }
 
-    /// The dialog that picks the folder of `account`, under `title`, in place of the one it has
-    /// when `replace`; one already open picks it for `account` now.
-    fn choose_folder(&mut self, account: OwnedObjectPath, title: &str, replace: bool, commands: &mut Vec<Command>) {
+    /// The dialog that picks the folder of `account`, in place of the one it has when `replace`;
+    /// one already open picks it for `account` now.
+    fn choose_folder(&mut self, account: OwnedObjectPath, replace: bool, commands: &mut Vec<Command>) {
         match self.folder_dialog.as_mut() {
             Some(dialog) => {
                 dialog.account = account;
@@ -488,27 +481,39 @@ impl App {
             }
             None => {
                 self.folder_dialog = Some(FolderDialog { account, replace, over_window: false });
-                commands.push(Command::ChooseFolder(title.to_owned()));
+                commands.push(Command::ChooseFolder);
             }
         }
+    }
+
+    /// The window's own message that the folder picked for `account`, the account shown, cannot be
+    /// its folder: what to choose instead, what is wrong with this one, and Choose Another
+    /// Folder…, which asks again; nothing opens by itself. The window is shown, and asks for the
+    /// user's attention when it is not the active one: the dialog that picked the folder may have
+    /// stood on its own, with the window hidden or behind others.
+    fn refuse_folder(&mut self, account: OwnedObjectPath, replace: bool, refusal: FolderRefusal, commands: &mut Vec<Command>) {
+        let kind = if replace { REFUSED_ANOTHER_FOLDER } else { REFUSED_FOLDER };
+        self.dialog = Some(Dialog { kind: kind.to_owned(), account: Some(account), refusal: Some(refusal), ..Dialog::default() });
+        commands.push(Command::ShowWindow);
     }
 
     /// The folder the desktop's dialog was asked for, typed in the window's own instead: the
     /// desktop has no such dialog, or the one asked for never showed. Whether one was asked for.
     fn type_folder_instead(&mut self) -> bool {
         let Some(dialog) = self.folder_dialog.take() else { return false };
-        self.type_folder(dialog.account, dialog.replace);
+        self.type_folder(dialog.account, dialog.replace, None);
         true
     }
 
-    /// The window's own dialog where the folder of `account` is typed.
-    fn type_folder(&mut self, account: OwnedObjectPath, replace: bool) {
+    /// The window's own dialog where the folder of `account` is typed, with what was wrong with
+    /// the one typed before.
+    fn type_folder(&mut self, account: OwnedObjectPath, replace: bool, refusal: Option<FolderRefusal>) {
         let kind = if replace { TYPED_ANOTHER_FOLDER } else { TYPED_FOLDER };
-        self.dialog = Some(Dialog { kind: kind.to_owned(), account: Some(account), registration: None });
+        self.dialog = Some(Dialog { kind: kind.to_owned(), account: Some(account), registration: None, refusal });
     }
 
     /// A folder typed: as one picked, once it is a full path; `~` is the home folder. The dialog
-    /// stays open while the folder is refused, with why.
+    /// stays open while the folder is refused, with what is wrong under its field.
     fn folder_typed(&mut self, typed: &str, commands: &mut Vec<Command>) {
         let Some(Dialog { kind, account: Some(account), .. }) = self.dialog.take() else { return };
         let replace = kind == TYPED_ANOTHER_FOLDER;
@@ -518,22 +523,28 @@ impl App {
             _ => typed.to_owned(),
         };
         if !folder.starts_with('/') {
-            self.refusal = Some((account.clone(), "Type the folder's full path, from / or ~.".to_owned()));
-            self.type_folder(account, replace);
-        } else if self.folder_picked(&account, replace, folder, commands).is_err() {
-            self.type_folder(account, replace);
+            let refusal = FolderRefusal { title: "Type a Full Path", reason: "Type the folder's full path, from / or ~.".to_owned() };
+            self.type_folder(account, replace, Some(refusal));
+        } else if let Err(refusal) = self.folder_picked(&account, replace, folder, commands) {
+            self.type_folder(account, replace, Some(refusal));
         }
     }
 
-    /// The desktop's dialog that picks a folder stands over the window.
+    /// The desktop's dialog that picks a folder stands over the window, as its parent.
     pub fn folder_dialog_over_window(&self) -> bool {
         self.folder_dialog.as_ref().is_some_and(|dialog| dialog.over_window)
+    }
+
+    /// The desktop's dialog that picks a folder is open, over the window or on its own: the
+    /// window is modal until it closes, and takes no action but Type the Path Instead.
+    pub fn folder_dialog_open(&self) -> bool {
+        self.folder_dialog.is_some()
     }
 
     /// A dialog stands over the window, its own or the desktop's: nothing under it can be
     /// pressed, and a click in the tray or on a notification only brings the window forward.
     pub fn dialog_over_window(&self) -> bool {
-        self.dialog.is_some() || self.folder_dialog_over_window()
+        self.dialog.is_some() || self.folder_dialog_open()
     }
 
     fn effects(&mut self, path: &OwnedObjectPath, effects: Effects, commands: &mut Vec<Command>) {
@@ -556,14 +567,14 @@ impl App {
     }
 
     /// The folder picked for `account`, in place of the one it has when `replace`: `Err` with
-    /// why it cannot be, which its Status page shows.
+    /// what the window says of a folder that cannot be.
     fn folder_picked(
         &mut self,
         account: &OwnedObjectPath,
         replace: bool,
         folder: String,
         commands: &mut Vec<Command>,
-    ) -> Result<(), String> {
+    ) -> Result<(), FolderRefusal> {
         // The path checked is the path registered: the daemon opens it as it is written, and a
         // typed one may say `..` past a folder that is not there.
         let folder = folder_choice::clean(&folder);
@@ -580,12 +591,9 @@ impl App {
             .filter(|other| other.path != *account && !other.folder.path.is_empty())
             .map(|other| other.folder.path.clone())
             .collect();
-        let refusal = folder_choice::refusal(folder_choice::check(&folder, own, &taken), &folder, &self.home);
-        if !refusal.is_empty() {
-            self.refusal = Some((account.clone(), refusal.clone()));
+        if let Some(refusal) = folder_choice::refusal(folder_choice::check(&folder, own, &taken), &folder, &self.home) {
             return Err(refusal);
         }
-        self.refusal = None;
         // Forgotten first. Any other folder that works, registered while the dialog was open,
         // stays: the daemon refuses another, and the error says so.
         self.on_account(account, commands, |record| if forget { record.move_to(folder) } else { record.register(folder) });
@@ -595,6 +603,12 @@ impl App {
     /// Takes what the user did.
     pub fn action(&mut self, action: Action, now: Instant) -> Vec<Command> {
         let mut commands = Vec::new();
+        // The desktop's dialog that picks a folder is answered first: under the window's smoke,
+        // Type the Path Instead is all there is to press, and no other account, page or adding
+        // takes the place of the one it picks for.
+        if self.folder_dialog_open() && action != Action::TypeFolderInstead {
+            return commands;
+        }
         match action {
             Action::ShowPage(name) => self.show_page(&name),
             Action::SelectAccount(index) => {
@@ -608,7 +622,7 @@ impl App {
                 if self.list.adding.is_some() {
                     self.show_page(SIGN_IN);
                 } else {
-                    self.dialog = Some(Dialog { kind: OWN_APPLICATION.to_owned(), account: None, registration: None });
+                    self.dialog = Some(Dialog { kind: OWN_APPLICATION.to_owned(), ..Dialog::default() });
                 }
             }
             Action::AddInMode(mode) => {
@@ -672,7 +686,7 @@ impl App {
             Action::SyncAnyway => self.on_current(&mut commands, AccountRecord::sync_anyway),
             Action::ChooseFolder => {
                 if let Some(account) = self.current_path() {
-                    self.choose_folder(account, FOLDER_DIALOG_TITLE, false, &mut commands);
+                    self.choose_folder(account, false, &mut commands);
                 }
             }
             Action::SignInAgain => self.on_current(&mut commands, AccountRecord::sign_in),
@@ -691,7 +705,7 @@ impl App {
             }
             Action::ShowServiceLog => {
                 self.service.journal.clear();
-                self.dialog = Some(Dialog { kind: "serviceLog".to_owned(), account: None, registration: None });
+                self.dialog = Some(Dialog { kind: "serviceLog".to_owned(), ..Dialog::default() });
                 commands.push(Command::ReadJournal);
             }
             Action::ToggleHistory => self.history_shown = !self.history_shown,
@@ -779,7 +793,7 @@ impl App {
         if self.list.adding.is_some() {
             self.show_page(SIGN_IN);
         } else {
-            self.dialog = Some(Dialog { kind: MODE_CHOICE.to_owned(), account: None, registration: Some(registration) });
+            self.dialog = Some(Dialog { kind: MODE_CHOICE.to_owned(), registration: Some(registration), ..Dialog::default() });
         }
     }
 
@@ -805,7 +819,7 @@ impl App {
         if kind == "anotherFolder" || kind == "disconnect" {
             self.on_current(commands, |record| record.read_unsent(UnsentPurpose::Prompt));
         }
-        self.dialog = Some(Dialog { kind, account, registration: None });
+        self.dialog = Some(Dialog { kind, account, ..Dialog::default() });
     }
 
     fn accept_dialog(&mut self, commands: &mut Vec<Command>) {
@@ -815,7 +829,10 @@ impl App {
             "freeUp" => self.on_account(&path, commands, AccountRecord::free_up_space),
             "unpinAll" => self.on_account(&path, commands, AccountRecord::unpin_all),
             // The folder stays until the next one is picked: a dialog closed changes nothing.
-            "anotherFolder" => self.choose_folder(path, FOLDER_DIALOG_TITLE, true, commands),
+            "anotherFolder" => self.choose_folder(path, true, commands),
+            // Choose Another Folder… of a folder refused: the same choice asked again.
+            REFUSED_FOLDER => self.choose_folder(path, false, commands),
+            REFUSED_ANOTHER_FOLDER => self.choose_folder(path, true, commands),
             "disconnect" => {
                 let effects = self.list.remove(&path);
                 self.list_effects(effects, commands);

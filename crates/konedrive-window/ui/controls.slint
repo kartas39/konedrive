@@ -455,12 +455,10 @@ export component FormPlaceholder inherits VerticalLayout {
     }
 }
 
-// A message across a page, as Fluent's InfoBar: an error, a warning or what happened, with its
-// icon, and a button that closes it when it can be closed.
+// An error across a page, as Fluent's InfoBar, with its icon, and a button that closes it when it
+// can be closed.
 export component InlineMessage inherits HorizontalLayout {
     in property <string> text;
-    // error, warning or information.
-    in property <string> kind: "error";
     in property <bool> closable;
     callback closed();
     padding-left: K.page-margin;
@@ -471,7 +469,7 @@ export component InlineMessage inherits HorizontalLayout {
         border-radius: K.radius;
         border-width: 1px;
         border-color: K.frame;
-        background: root.kind == "error" ? (K.dark ? #442726 : #fde7e9) : root.kind == "warning" ? (K.dark ? #433519 : #fff4ce) : (K.dark ? #2b2b2b : #f6f6f6);
+        background: K.dark ? #442726 : #fde7e9;
         accessible-role: AccessibleRole.text;
         accessible-label: root.text;
         HorizontalLayout {
@@ -480,7 +478,7 @@ export component InlineMessage inherits HorizontalLayout {
             VerticalLayout {
                 alignment: start;
                 KIcon {
-                    name: root.kind == "error" ? "error_circle" : root.kind == "warning" ? "warning" : "info";
+                    name: "error_circle";
                 }
             }
             Label {
