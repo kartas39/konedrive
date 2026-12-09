@@ -16,8 +16,8 @@
 #      which needs every library it loads with dlopen; "ready" is its last line of a start
 #      (crates/konedrive-window/src/program.rs);
 #   4. konedrive-kde, which brings in Dolphin;
-#   5. every program and plugin finds its libraries and their symbols (`ldd -r`): a plugin built
-#      against Qt or KDE Frameworks newer than the release's would not;
+#   5. every program and plugin finds its libraries and their symbols (`ldd -r`): a plugin that
+#      uses a symbol of a newer Qt or KDE Frameworks than the release's would not;
 #   6. both packages are removed again, which runs their removal scripts.
 set -eu
 
@@ -47,24 +47,27 @@ install_packages() {
     esac
 }
 
+# The package files: konedrive-kde's only when it is checked, so that DIR may hold konedrive alone.
+case $family in
+    deb) konedrive=$dir/$(cd "$dir" && ls konedrive_*.deb) ;;
+    *) konedrive=$dir/$(cd "$dir" && ls konedrive-[0-9]*.rpm) ;;
+esac
+konedrive_kde=
+if [ "$kde" = yes ]; then
+    case $family in
+        deb) konedrive_kde=$dir/$(cd "$dir" && ls konedrive-kde_*.deb) ;;
+        *) konedrive_kde=$dir/$(cd "$dir" && ls konedrive-kde-*.rpm) ;;
+    esac
+fi
+
 step "the tools: a session bus and a display"
 case $family in
     deb)
         apt-get update -q
         install_packages dbus-daemon dbus-bin xvfb
-        konedrive=$dir/$(cd "$dir" && ls konedrive_*.deb)
-        konedrive_kde=$dir/$(cd "$dir" && ls konedrive-kde_*.deb)
         ;;
-    suse)
-        install_packages dbus-1-daemon dbus-1-tools xorg-x11-server-Xvfb
-        konedrive=$dir/$(cd "$dir" && ls konedrive-[0-9]*.rpm)
-        konedrive_kde=$dir/$(cd "$dir" && ls konedrive-kde-*.rpm)
-        ;;
-    fedora)
-        install_packages dbus-daemon xorg-x11-server-Xvfb
-        konedrive=$dir/$(cd "$dir" && ls konedrive-[0-9]*.rpm)
-        konedrive_kde=$dir/$(cd "$dir" && ls konedrive-kde-*.rpm)
-        ;;
+    suse) install_packages dbus-1-daemon dbus-1-tools xorg-x11-server-Xvfb ;;
+    fedora) install_packages dbus-daemon xorg-x11-server-Xvfb ;;
 esac
 
 step "1. konedrive alone ($PRETTY_NAME)"

@@ -23,6 +23,9 @@
 # The version: as scripts/build-rpm.sh has it (scripts/version.sh), with Debian's revision -1:
 # X.Y.Z-1, or X.Y.Z~dev.N-1 for a local build. Uncommitted changes are not packaged.
 set -eu
+# What the package installs is readable by everyone, whatever the caller's umask; dpkg-deb also
+# refuses a DEBIAN directory that is not.
+umask 022
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 out="$root/target/deb"
@@ -109,7 +112,7 @@ case $package in
         docs="$staging/usr/share/doc/konedrive"
         mkdir -p "$docs"
         cp -r "$tree/README.md" "$tree/SECURITY.md" "$tree/docs" "$docs/"
-        objects=$(find "$staging/usr/bin" -type f)
+        objects=$(cd "$staging" && find usr/bin -type f)
         ;;
     konedrive-kde)
         # The plugins with KDE's install directories under /usr: on Debian and Ubuntu, Qt's plugin
@@ -118,12 +121,12 @@ case $package in
             -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF >/dev/null
         cmake --build "$work/build" --parallel
         DESTDIR="$staging" cmake --install "$work/build" >/dev/null
-        plugins=$(find "$staging/usr/lib" -type d -path '*/qt6/plugins' | head -n 1)
+        plugins=$(cd "$staging" && find usr/lib -type d -path '*/qt6/plugins' | head -n 1)
         [ -n "$plugins" ] || { echo "no Qt plugin directory under $staging/usr/lib" >&2; exit 1; }
-        objects=$(find "$plugins" -type f -name '*.so')
+        objects=$(cd "$staging" && find "$plugins" -type f -name '*.so')
         for object in $objects; do
-            strip --strip-unneeded "$object"
-            install -Dm 0644 "$object" "$prebuilt/${object#"$plugins"/}"
+            strip --strip-unneeded "$staging/$object"
+            install -Dm 0644 "$staging/$object" "$prebuilt/${object#"$plugins"/}"
         done
         [ -f "$prebuilt/kf6/overlayicon/konedriveoverlay.so" ]
         [ -f "$prebuilt/kf6/kfileitemaction/konedriveactions.so" ]
@@ -132,11 +135,15 @@ esac
 install -Dm 0644 "$tree/LICENSE" "$staging/usr/share/doc/$package/copyright"
 
 # The libraries the programs or plugins link, as dpkg-shlibdeps names their packages; it reads
-# a debian/control, which only has to exist.
-mkdir -p "$work/shlibs/debian"
-echo "Source: konedrive" >"$work/shlibs/debian/control"
-# shellcheck disable=SC2086 # $objects is a list of paths without spaces
-shlibs=$(cd "$work/shlibs" && dpkg-shlibdeps -O $objects | sed -n 's/^shlibs:Depends=//p')
+# a debian/control beside the package's tree, which only has to exist. $objects are the package's
+# own paths, relative to its tree, so none has a space, wherever the checkout is.
+mkdir -p "$work/debian"
+echo "Source: konedrive" >"$work/debian/control"
+set --
+for object in $objects; do
+    set -- "$@" "root/$object"
+done
+shlibs=$(cd "$work" && dpkg-shlibdeps -O "$@" | sed -n 's/^shlibs:Depends=//p')
 [ -n "$shlibs" ] || { echo "dpkg-shlibdeps found no library" >&2; exit 1; }
 
 size=$(du -sk "$staging/usr" | cut -f1)
