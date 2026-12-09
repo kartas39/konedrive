@@ -52,12 +52,15 @@ empty_file_that_is_not_on_disk_is_downloaded_by_its_open() {
     seed_file A R empty.txt ''
     register_folder read-only
     check "an empty file that was never opened is not downloaded" "$(state_of empty.txt)" online-only
-    $U "$bin/watch-client" "$F" 3 attributes > "$LOGS/watch.out" &
+    $U "$bin/watch-client" "$F" 60 attributes > "$LOGS/watch.out" &
     local watch=$!
-    sleep 0.5
+    check_within 5 "the folder is watched" grep -qx watching "$LOGS/watch.out"
     check "it is opened and read" "$(user "cat empty.txt" 2>&1)" ""
     check_state empty.txt hydrated
-    wait $watch
+    # The watch is stopped once it read the end, or once the time the state was given is over.
+    wait_for 10 grep -q ' empty\.txt state=hydrated ' "$LOGS/watch.out"
+    kill $watch
+    wait $watch 2> /dev/null
     check "a watch of the folder read it as on this computer at its last event" \
         "$(grep ' empty\.txt ' "$LOGS/watch.out" | tail -1 | sed 's/^inotify: [A-Z|]* empty\.txt //')" "state=hydrated sync=none pin=none"
     check "it was downloaded once" "$(onedrive count GET dl/A)" 1

@@ -1,5 +1,6 @@
 //! What a file manager does: an inotify watch on a directory, every event printed.
-//! `watch-client <dir> <seconds> [attributes]`.
+//! `watch-client <dir> <seconds> [attributes]`. `watching` is printed first, once the
+//! watch is set: a scenario waits for it before it changes the directory.
 //!
 //! With `attributes`, an event that names an entry is printed with what the entry's
 //! `user.konedrive.state`, `user.konedrive.sync` and `user.konedrive.pin` say, read by
@@ -33,6 +34,7 @@ fn main() {
         let fd = libc::inotify_init1(0);
         let mask = libc::IN_CREATE | libc::IN_DELETE | libc::IN_ATTRIB | libc::IN_MODIFY | libc::IN_MOVED_FROM | libc::IN_MOVED_TO;
         assert!(libc::inotify_add_watch(fd, CString::new(dir).unwrap().as_ptr(), mask) >= 0);
+        println!("watching");
         let end = now_ms() + secs * 1000;
         let mut buf = [0u8; 4096];
         while now_ms() < end {
