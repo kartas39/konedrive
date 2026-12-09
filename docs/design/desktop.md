@@ -10,9 +10,9 @@ notifications, thumbnails, Baloo and the Dolphin plugins. The daemon's own work 
 - **Every client talks to the daemon.** The window, `konedrivectl` and the Dolphin menu call D-Bus
   methods and show what the daemon publishes. Only the Dolphin emblems read the folder (§11.1).
 - **No client opens a file in the folder.** Opening a file that is not on disk downloads it.
-- **The daemon decides, the clients say it.** A client turns `Folder.Overall` (§2.4) into words and
-  an icon, and matches a refusal by its error name, never its message (§2.10).
-- **Codes cross the bus.** Their sentences are written once (§2.12).
+- **The daemon decides, the clients say it.** A client turns `Folder.Overall` (§2.2) into words and
+  an icon, and matches a refusal by its error name, never its message (§2.4).
+- **Codes cross the bus.** Their sentences are written once (§2.6).
 - **Every feature has a command-line path.**
 
 ## 2. The D-Bus API
@@ -40,57 +40,10 @@ Properties change through `PropertiesChanged`. One table, `dbus/properties.rs`, 
 
 So a drive of many items cannot flood the bus, and a reason never arrives before its count.
 
-### 2.2 `Account`, per account
+### 2.2 The account's state
 
-| Member | Meaning |
-|---|---|
-| `Id`, `Label` | The account's id and name |
-| `ClientId`, `Tenant` | Its own app registration; empty for KOneDrive's |
-| `Mode` | `read-only` or `read-write`, as it runs |
-| `State` | `signed-out`, `signing-in` or `signed-in` |
-| `LastError` | The last failure, or why it runs read-only |
-| `ReadOnlyWanted`, `UnsentBeforeReadOnly` | A switch to read-only waiting for uploads |
-| `DisplayName`, `Email` | From `GET /me` |
-| `QuotaUsed`, `QuotaTotal`, `QuotaRemaining`, `QuotaState` | The quota |
-| `BeginSignIn`, `CancelSignIn`, `SignOut`, `RefreshInfo` | As named |
-| `SetLabel(label)` | Rename |
-| `SetMode(mode, force)` | Switch the mode ([accounts.md](accounts.md) §10) |
-| `SetAppRegistration(client_id, tenant)` | Change the app registration |
-
-No token is ever exposed. A method that needs a sign-in answers its URL.
-
-### 2.3 `Folder`: the methods, per account
-
-| Method | Does |
-|---|---|
-| `Register(path)` | Bind a folder and bring it up ([accounts.md](accounts.md) §7.1) |
-| `Unregister()` | Forget the folder; its files stay as a plain directory |
-| `Refresh()` | Check OneDrive now, retry what waits |
-| `Skipped()` | What the folder cannot show, and why |
-| `FreeUpSpace()` | Free up every file nothing holds |
-| `Pause(seconds)`, `Resume()` | The user's pause; 0 means until `Resume` |
-| `SyncAnyway()` | Lift the automatic hold |
-| `SetIgnorePatterns`, `SetThumbnails`, `SetFreeSpaceReserve` | Settings, written to `config.toml` |
-
-### 2.4 `Folder`: the properties, per account
-
-| Property | Meaning |
-|---|---|
-| `Path`, `Source` | The folder, and `onedrive`; empty with none |
-| `State` | `none`, `waiting`, `ready`, `listing` or `error` |
-| `LastError` | Every current problem, for people; no client decides by it |
-| `Overall`, `Trouble` | The account's state and reason (below); the trouble's sentence |
-| `NotUpdated` | Always empty |
-| `ItemsListed`, `ItemsPlaced`, `SkippedCount` | Items in OneDrive, shown, not shown |
-| `LastChecked` | The last good check with OneDrive |
-| `LocalBytes`, `PinnedCount`, `PinnedBytes` | Space on disk; pins and what they keep |
-| `Paused`, `PausedUntil`, `HeldBack` | The user's pause; the automatic hold's cause |
-| `Writable` | The mount is up and read-write |
-| `LiveChanges` | Graph's notification socket ([sync.md](sync.md) §5) |
-| `IgnorePatterns`, `Thumbnails`, `FreeSpaceReserve` | The settings |
-
-**`Overall`** is one function (`crates/konedrived/src/status/overall.rs`). The first row that holds
-wins:
+`Folder.Overall` is the account's state and its reason, which every client shows. One function
+decides it (`crates/konedrived/src/status/overall.rs`), and the first row that holds wins:
 
 | State | Reason | When |
 |---|---|---|
@@ -116,73 +69,16 @@ wins:
 listing, trouble that does not stop the folder is not counted. When the service is not running, a
 client shows `offline` by itself.
 
-### 2.5 `Transfers`, per account
+### 2.3 `Files`
 
-| Property | Meaning |
-|---|---|
-| `Downloads`, `Uploads` | Each transfer: path, bytes done, bytes in all |
-| `DownloadSpeed`, `UploadSpeed` | Bytes per second |
-| `ActiveDownloads`, `ActiveUploads`, `ThumbnailDownloads` | What moves now |
-| `PoolInUse`, `PoolSize`, `PoolCeiling` | The transfer pool |
-| `LargeFiles`, `LargeStreams`, `LargeStreamLimit` | Files of 100 MiB and up |
-| `RetryAfter`, `RetryAfterRefusal` | OneDrive's wait, and the first file refused in it |
-| `Download…` and `Upload…` `LeftCount`, `LeftBytes`, `DoneBytes`, `TimeLeft` | Queue totals |
+`org.konedrive.Files` takes paths. Each call is routed by path to the account whose folder holds it
+([accounts.md](accounts.md) §3.3). A path in no folder is refused with `OutsideRoot`, with two
+exceptions: `ItemState` answers `not-managed`, and `Menu` leaves the path out.
 
-They are sent once a second while anything moves or OneDrive's wait runs.
-
-### 2.6 `UploadQueue`, per account
-
-| Member | Meaning |
-|---|---|
-| `Changes(limit)` | The unsent changes, oldest first |
-| `UnsentCount()` | How many; read before forgetting or removing, to warn |
-| `NotUploaded`, `NotUploadedSummary`, `NotUploadedFiles` | What is kept back |
-| `PendingCount`, `PendingBytes`, `BlockedCount`, `TooBigCount` | The counts |
-| `QuotaFull`, `QuotaWaitingCount`, `QuotaWaitingBytes` | OneDrive is full |
-
-The meanings are in [writes.md](writes.md) §7.
-
-### 2.7 `Conflicts`, `ActivityLog` and `LocalScan`, per account
-
-| Member | Meaning |
-|---|---|
-| `Conflicts.List`, `Count`, `MachineName` | Conflict copies; the name they carry |
-| `Conflicts.Dismiss(kept_path)` | Take one off the list; the file stays |
-| `ActivityLog.Recent(limit)`, `Added` | The newest 200 events; a signal per new one |
-| `LocalScan.State`, `Reason`, `Started`, `Finished`, `Took` | The last start-up check |
-
-The event kinds are `ActivityKind` in `crates/konedrive-tree/src/activity.rs`.
-
-### 2.8 `Accounts`
-
-| Member | Meaning |
-|---|---|
-| `List` | Every account's object, in order |
-| `LastError` | Trouble of no account, such as an unreadable `config.toml` |
-| `Version`, `Commit` | The daemon's build |
-| `SignIn(client_id, tenant, mode)` | Add an account ([accounts.md](accounts.md) §8.2) |
-| `CancelSignIn`, `SignInFinished` | Cancel it; the signal when it ends |
-| `Remove(account)` | Remove an account ([accounts.md](accounts.md) §8.3) |
-| `PauseOnMetered`, `OnBattery`, and their setters | The automatic hold's settings |
-
-### 2.9 `Files`
-
-Each call is routed by path to the account whose folder holds it ([accounts.md](accounts.md)
-§3.3). A path in no folder is refused with `OutsideRoot`, with two exceptions: `ItemState` answers
-`not-managed`, and `Menu` leaves the path out. The signatures are in `dbus/org.konedrive.Files.xml`.
-
-| Method | Does |
-|---|---|
-| `Hydrate(path)`, `Dehydrate(path)` | Download one file, or free it up |
-| `ItemState(path)` | `online-only`, `hydrating`, `hydrated` or `not-managed` |
-| `Pin`, `Unpin`, `FreeUp` (paths) | Keep on this device, or not ([pinning.md](pinning.md) §4) |
-| `WebUrl(path)` | The item's page in OneDrive's web interface |
-| `Menu(paths)` | What a context menu may offer (§11.2) |
-
-`Menu` decides in one place what the calls behind it would do (`account_folder/menu.rs`). It
+`Files.Menu` decides in one place what the calls behind it would do (`account_folder/menu.rs`). It
 changes nothing, opens no file, and never waits for the store's writer.
 
-### 2.10 Errors
+### 2.4 Errors
 
 A refusal is an error name under `org.konedrive.Error` (`konedrive_dbus::Refusal`). The mapping is
 `crates/konedrived/src/dbus/fault.rs`.
@@ -199,14 +95,14 @@ A refusal is an error name under `org.konedrive.Error` (`konedrive_dbus::Refusal
 | `NotUploaded` | An unsent change, or not in OneDrive yet |
 | `Unreachable` | OneDrive did not answer |
 | `NoConflict` | The path names no conflict |
-| `WritesNotAllowed`, `ModeNotGranted` | The token export's refusals (§2.11) |
+| `WritesNotAllowed`, `ModeNotGranted` | The token export's refusals (§2.5) |
 | `Failed` | Anything else |
 
 A bad argument is refused with the bus's `InvalidArgs`. A call `Accounts` or `Account` cannot make
 now gets the bus's `Failed`. `SetMode` and `TokenExport` refuse under the names above instead:
 `NotSignedIn`, `ModeNotGranted`, `WritesNotAllowed` and `org.konedrive.Error.Failed`.
 
-### 2.11 A development build
+### 2.5 A development build
 
 A daemon built with the `dev-tools` feature (`scripts/dev-install.sh`,
 `scripts/build-rpm.sh --dev-tools`) serves two more interfaces. A release has neither, and its
@@ -222,7 +118,7 @@ build stops if `konedrived` holds the token export ([packaging.md](packaging.md)
 `ReadWrite` is refused `WritesNotAllowed` unless the drive is in `write_test_drive_ids`, and
 `ModeNotGranted` unless the account is read-write.
 
-### 2.12 The words for the codes
+### 2.6 The words for the codes
 
 What a code means to a person is written once, in English, in the crate `konedrive-text`.
 
@@ -254,7 +150,7 @@ any case.
 - Path commands refuse `--account`: the path decides the account.
 - `account list` shows every account in the order added.
 
-**Refusals** become sentences by their error name (`text/refusals.rs`, §2.12). A path's last part
+**Refusals** become sentences by their error name (`text/refusals.rs`, §2.6). A path's last part
 is never resolved, so a symbolic link reaches the daemon as a link.
 
 ## 4. The window
@@ -459,7 +355,7 @@ and sets each entry from the answer. Elsewhere it makes no call.
 at once and calls asynchronously. An error or no answer within 2 s hides the section. Building a
 menu never starts the daemon.
 
-A disabled entry shows the catalogue's reason as its tooltip (§2.12). A value the plugin does not
+A disabled entry shows the catalogue's reason as its tooltip (§2.6). A value the plugin does not
 know hides the entry.
 
 **An entry's action** calls `Pin`, `Unpin` or `FreeUp` with the answer's paths, with no timeout,

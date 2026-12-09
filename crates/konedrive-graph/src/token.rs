@@ -255,7 +255,7 @@ impl TokenManager {
         Ok((response.access_token, granted))
     }
 
-    /// An access token that can change nothing (`docs/design/desktop.md` §2.11;
+    /// An access token that can change nothing (`docs/design/desktop.md` §2.5;
     /// `docs/developing.md`, "Exporting an access token"): `TokenExport.ReadOnly`'s,
     /// whatever the account's mode. The account's own token when it is read-only already;
     /// otherwise one obtained by a refresh that asks for `Files.Read` only — a subset of what

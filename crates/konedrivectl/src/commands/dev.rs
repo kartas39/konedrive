@@ -22,7 +22,7 @@ pub(crate) async fn dev(daemon: &Daemon, option: Option<&str>, command: DevCmd) 
             let chosen = daemon.chosen(option).await?;
             let export = TokenExportProxy::new(&daemon.connection, chosen.account.path.clone()).await?;
             // Read-only unless asked; the daemon refuses a read-write token for any account
-            // whose drive `write_test_drive_ids` does not list (`docs/design/desktop.md` §2.11;
+            // whose drive `write_test_drive_ids` does not list (`docs/design/desktop.md` §2.5;
             // `docs/developing.md`, "Exporting an access token").
             let token = if read_write { export.read_write().await } else { export.read_only().await };
             let token = token.map_err(|e| anyhow!("{}", konedrivectl::text::refusals::explain_dev_error(&e, &chosen.prefix())))?;

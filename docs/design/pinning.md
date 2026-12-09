@@ -132,28 +132,16 @@ downloaded again.
 
 ## 4. The calls
 
-`Pin`, `Unpin` and `FreeUp` are members of `org.konedrive.Files`, which routes each path to the
-account whose folder holds it ([accounts.md](accounts.md) §3.3). Their signatures are in
-`dbus/org.konedrive.Files.xml`, and [desktop.md](desktop.md) §2.9 lists them. The owners are
-`account_folder/pins.rs` and `free_up.rs`.
+`Pin`, `Unpin` and `FreeUp` are members of `org.konedrive.Files`. What each does to the marks,
+and what it answers, is in `dbus/org.konedrive.Files.xml`. The owners are `account_folder/pins.rs`
+and `free_up.rs`. What the interface does not say:
 
-- **`Pin(paths)`**: a pin holds for each path from now on. A directory is pinned whole: every mark
-  below it comes off. A path under a pinned directory gets no mark of its own, and loses the
-  exception it had. The plan wakes and downloads what the pin holds.
-- **`Unpin(paths)`**: no pin holds for each path from now on. What is downloaded stays, and the plan
-  gives up its downloads of the files no pin holds any more (§3). A path under a pinned directory
-  gets an exception, so the directory stays pinned. A directory is let go whole. Unpinning the
+- Every path is checked before any mark changes. A mark that cannot be written stops the call, and
+  the marks written before it stay.
+- The mark is written first and the downloads follow, so a crash in between loses nothing: the
+  plan of the next start finds the pinned files that are not on disk.
+- `Unpin` gives up the plan's downloads of the files no pin holds any more (§3). Unpinning the
   account's folder itself lets every pin and exception go: the window's **Unpin All…** does that.
-- **`FreeUp(paths)`**: `Unpin`, then frees everything at and below each path (§4.1).
-
-`Pin` and `Unpin` answer how many paths a mark changed for. Every path is checked before any mark
-changes: a path in no account's folder, or one OneDrive has no item for, refuses the whole call. A
-mark that cannot be written stops the call, and the marks written before it stay. The mark is
-written first and the downloads follow, so a crash in between loses nothing: the plan of the next
-start finds the pinned files that are not on disk.
-
-`Folder.PinnedCount` publishes how many items carry a pin of their own, exceptions not counted.
-`Folder.PinnedBytes` publishes the sizes of the files the pins hold for.
 
 ### 4.1 Freeing up around pins
 
@@ -168,15 +156,9 @@ The three calls that free:
 
 - **`FreeUp(paths)`** takes the pins off first, as `Unpin` does, then frees each path. It frees a
   directory file by file, each in its own job of the write-operation thread, so a program's write
-  waits for one file of a long free-up, not for all of them.
-  - A file the plan alone was downloading has nothing on disk to free: it does not land, and its
-    partial file is deleted (§3). One whose landing had begun lands, and is left.
-  - A file named in `paths` that holds a change not uploaded yet, or is open for writing, refuses
-    the whole call `NotUploaded` before anything changes. Such a file inside a directory is left
-    and counted.
-  - A pin below a freed directory comes off with it.
-  - `skipped_pinned` counts every downloaded file left. Each path that freed anything gets one
-    `freed` event.
+  waits for one file of a long free-up, not for all of them. A file the plan alone was downloading
+  has nothing on disk to free: it does not land, and its partial file is deleted (§3). One whose
+  landing had begun lands, and is left. Each path that freed anything gets one `freed` event.
 - **`Files.Dehydrate(path)`** frees one file. It is refused `NotAllowed` for a file a pin holds for,
   with the message `<path> is pinned: unpin it first`, which `konedrivectl` reads back.
 - **`Folder.FreeUpSpace()`** frees every downloaded file of the folder. It leaves every file a pin
@@ -185,35 +167,19 @@ The three calls that free:
 ### 4.2 What the menu is told
 
 `Files.Menu(paths)` (`account_folder/menu.rs`) answers what `Pin`, `Unpin`, `FreeUp` and `WebUrl`
-would do with a selection, so the menu and the calls cannot drift apart. It changes nothing and
-opens no file. It asks the mount the same questions the calls ask, on the store's reading
-connection, which never waits for a sync that is writing. The keys:
+would do with a selection, so the menu and the calls cannot drift apart. It asks the mount the same
+questions the calls ask, on the store's reading connection, which never waits for a sync that is
+writing. Its keys are in `dbus/org.konedrive.Files.xml`.
 
-- `paths`: the selected paths `Pin` takes, in the order given. The menu calls with these. A path in
-  no account's folder is left out, and so is an account's folder itself, which only the command
-  line pins;
-- `always-keep`: `hidden` when `paths` is empty, `on` when a pin holds for every path, else `off`;
-- `free-up`: shown for any directory, any downloaded file and any file a pin holds for, as on
-  Windows. `disabled`, with `free-up-why` `not-uploaded`, when a downloaded file among them holds a
-  change not uploaded yet;
-- `open-online`, `open-online-path`: "Open in OneDrive", for one selected path.
+## 5. The clients
 
-## 5. The command line
+- `konedrivectl sync pin`, `unpin`, `free`, `menu`, `dehydrate`, `free-up-space` and
+  `free-space` call the members above ([command-line.md](../command-line.md)).
+- Dolphin shows the emblems and the menu ([desktop.md](desktop.md) §11.1, §11.2).
+- The window's Status shows the pins and **Unpin All…**, and OneDrive Settings has the free space
+  to keep ([desktop.md](desktop.md) §4).
 
-`konedrivectl sync pin`, `unpin`, `free`, `menu`, `dehydrate`, `free-up-space` and `free-space`
-call the members above. They are listed in [desktop.md](desktop.md) §3 and in
-[command-line.md](../command-line.md).
-
-## 6. The Dolphin plugin
-
-Moved to [desktop.md](desktop.md): the emblems are §11.1, the context menu is §11.2.
-
-## 7. The window
-
-Moved to [desktop.md](desktop.md) §4: Status shows the pins and **Unpin All…**, and OneDrive
-Settings has the free space to keep.
-
-## 8. Known limits
+## 6. Known limits
 
 - The pins are lost with the store (D36).
 - Pinning a big folder downloads everything in it, with no prompt. The free space kept is the only

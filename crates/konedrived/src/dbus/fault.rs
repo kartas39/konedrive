@@ -13,7 +13,7 @@ use crate::account_folder::SyncError;
 ///
 /// Every interface refuses through this one type, each error of the daemon through its own
 /// `From`: the folder's and `Files` under the daemon's own names, `SetMode` and
-/// `TokenExport` under theirs (`docs/design/desktop.md` §2.10), and an argument that is not
+/// `TokenExport` under theirs (`docs/design/desktop.md` §2.4), and an argument that is not
 /// one (a label, a client ID, a tenant, a mode, an ignore pattern) under the bus's own
 /// `InvalidArgs`.
 #[derive(Debug)]
@@ -120,7 +120,7 @@ impl From<SyncError> for Fault {
     }
 }
 
-/// The named refusals of `SetMode` and `TokenExport` (`docs/design/desktop.md` §2.10); a mode
+/// The named refusals of `SetMode` and `TokenExport` (`docs/design/desktop.md` §2.4); a mode
 /// that is not one is refused under the bus's own `InvalidArgs`, as `SetLabel` refuses a
 /// label.
 impl From<ModeError> for Fault {

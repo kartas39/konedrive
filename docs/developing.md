@@ -193,7 +193,7 @@ tests/fuse-probe/run.sh kio_trash                      # by name only; needs Qt 
 ## A new reason or refusal
 
 The daemon sends codes. What a code means to a person is written once, in
-`crates/konedrive-text` ([design/desktop.md](design/desktop.md) §2.10). For a new code:
+`crates/konedrive-text` ([design/desktop.md](design/desktop.md) §2.6). For a new code:
 
 1. **The code:** a variant with its key in `crates/konedrive-reason/src/lib.rs` (`Reason`,
    `WaitsFor`), or a name in `crates/konedrive-dbus/src/refusal.rs` (`Refusal`).

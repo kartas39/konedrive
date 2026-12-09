@@ -399,7 +399,7 @@ impl AccountService {
         config.read_write_export_allowed(&drive).then_some(drive)
     }
 
-    /// `TokenExport.ReadOnly` (`docs/design/desktop.md` §2.11; `docs/developing.md`, "Exporting an
+    /// `TokenExport.ReadOnly` (`docs/design/desktop.md` §2.5; `docs/developing.md`, "Exporting an
     /// access token"): a token that can change nothing, whatever the
     /// account's mode.
     #[cfg(feature = "dev-tools")]
@@ -407,7 +407,7 @@ impl AccountService {
         self.tokens.read_only_token().await
     }
 
-    /// `TokenExport.ReadWrite`, for the test-account harness only (`docs/design/desktop.md` §2.11,
+    /// `TokenExport.ReadWrite`, for the test-account harness only (`docs/design/desktop.md` §2.5,
     /// `docs/design/writes.md` §8.1; `docs/developing.md`, "Exporting an access token"):
     /// refused `WritesNotAllowed` unless `write_test_drive_ids` lists the account's drive, and
     /// `ModeNotGranted` unless the account is read-write and its token carries
