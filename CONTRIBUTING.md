@@ -47,9 +47,9 @@ The groups are `service`, `mounted_folder`, `file_writes`, `file_reads`, `daemon
 `cli`. The host needs `vng` (virtme-ng), QEMU and `/dev/kvm`, and no `sudo`:
 [`docs/developing.md`](docs/developing.md), "The VM suite".
 
-**What runs by itself.** A pull request into `main` runs the daemon's unit tests, the window's and
-the Dolphin plugins' tests and the structure checks. A release runs no test of the code:
-`docs/releasing.md`, "Where the tests run".
+**What runs by itself.** A pull request into `main` runs every test of the Rust workspace but those
+that need a mounted folder, the Dolphin plugins' tests and the structure checks. A release runs no
+test of the code: `docs/releasing.md`, "Where the tests run".
 
 Nothing of KOneDrive needs root, and no test uses it on the host. If a change needs anything
 privileged to exercise or debug (mounting a filesystem), do it inside `virtme-ng`, not on your own
