@@ -7,25 +7,37 @@ fixed: [limitations/](limitations/README.md).
 
 ## Install
 
-KOneDrive is two packages, for Fedora 44 and 45 (x86_64):
+KOneDrive is two packages, for x86_64 and for arm64 (aarch64):
 
 - `konedrive` — the service, `konedrivectl` and the window, with its tray icon, on any desktop:
   KDE Plasma, GNOME or another;
 - `konedrive-kde` — the Dolphin plugins, for KDE's file manager.
 
-It needs FUSE 3 (`fuse3`, which the package asks for). The Dolphin plugins need KDE Frameworks
-6.21 or later. On GNOME the tray icon shows only with the AppIndicator extension
-(`gnome-shell-extension-appindicator`); without it, open KOneDrive from the launcher.
+They are built for Debian 12 and 13, Ubuntu 26.04 LTS and 26.10, openSUSE Tumbleweed, Leap 16.0
+and 16.1, and Fedora 44 and 45; Debian 12 has no KDE Frameworks 6, and takes `konedrive` alone. It
+needs FUSE 3 (`fuse3`, which the package asks for). The Dolphin plugins need KDE Frameworks 6.13 or
+later; before 6.21, which Debian 13 and Leap 16.0 have, **Move to Trash** in the folder downloads
+the file into your home's trash first (K34 in [limitations/](limitations/README.md)). On GNOME the
+tray icon shows only with the AppIndicator extension; without it, open KOneDrive from the launcher.
 
-Download them for your Fedora from the Releases page of the repository on GitHub
-(`kartas39/konedrive`): the files with `.fc45` in the name for Fedora 45, `.fc44` for Fedora 44 —
-not the other Fedora's, and not the `.src.rpm`. Then, in the directory they are in:
+Download the packages from the Releases page of the repository on GitHub (`kartas39/konedrive`):
+the two `.deb` files on Debian and Ubuntu, the two `.rpm` files on openSUSE and Fedora, for your
+machine's architecture, which `uname -m` prints:
+
+| `uname -m` | Machines | Debian, Ubuntu | openSUSE, Fedora |
+|---|---|---|---|
+| `x86_64` | Intel and AMD | `_amd64.deb` | `.x86_64.rpm` |
+| `aarch64` | ARM: a Raspberry Pi 5, a Snapdragon laptop, a Mac with Apple Silicon on Fedora Asahi Remix | `_arm64.deb` | `.aarch64.rpm` |
+
+The same files serve every release of the family. Then, in the directory they are in:
 
 ```
-sudo dnf install ./konedrive-*.rpm
+sudo apt install ./konedrive_*.deb ./konedrive-kde_*.deb               # Debian, Ubuntu
+sudo zypper install --allow-unsigned-rpm ./konedrive-*.rpm             # openSUSE
+sudo dnf install ./konedrive-*.rpm                                     # Fedora
 ```
 
-Without Dolphin, `konedrive` alone is enough: `sudo dnf install ./konedrive-[0-9]*.rpm`.
+Without Dolphin, `konedrive` alone is enough: `./konedrive_*.deb`, or `./konedrive-[0-9]*.rpm`.
 
 There is no package repository yet, and the packages are not signed; `SHA256SUMS` on the same page
 lists their checksums (`sha256sum -c --ignore-missing SHA256SUMS`).
@@ -344,13 +356,15 @@ To move or remove something in OneDrive, do it while the service runs.
 
 ## Upgrading and removing
 
-- **Upgrading** is the same `dnf install` with the newer packages. The service and the window
+- **Upgrading** is the same install command with the newer packages. The service and the window
   restart by themselves. While the service restarts, the folder shows only the files that are on
   this computer, and a program reading a file in it gets an error: close programs that have files
   of the folder open first.
-- **Removing**: first **Disconnect This OneDrive…** for every account, then
-  `sudo dnf remove konedrive`, which takes `konedrive-kde` with it. A folder still registered when
-  the package goes stays locked, and shows only the files that are on this computer.
+- **Removing**: first **Disconnect This OneDrive…** for every account, then both packages:
+  `sudo apt remove konedrive konedrive-kde`, `sudo zypper remove konedrive konedrive-kde` or
+  `sudo dnf remove konedrive konedrive-kde`; where only `konedrive` is installed (Debian 12, or
+  without Dolphin), `konedrive` alone. A folder still registered when the package goes stays
+  locked, and shows only the files that are on this computer.
 
 ## Troubleshooting
 

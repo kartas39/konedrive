@@ -47,9 +47,9 @@ The groups are `service`, `mounted_folder`, `file_writes`, `file_reads`, `daemon
 `cli`. The host needs `vng` (virtme-ng), QEMU and `/dev/kvm`, and no `sudo`:
 [`docs/developing.md`](docs/developing.md), "The VM suite".
 
-**What runs by itself.** A pull request into `main` runs the daemon's unit tests, the window's and
-the Dolphin plugins' tests and the structure checks. A release runs no test of the code:
-`docs/releasing.md`, "Where the tests run".
+**What runs by itself.** A pull request into `main` runs every test of the Rust workspace but those
+that need a mounted folder, the Dolphin plugins' tests and the structure checks. A release runs no
+test of the code: `docs/releasing.md`, "Where the tests run".
 
 Nothing of KOneDrive needs root, and no test uses it on the host. If a change needs anything
 privileged to exercise or debug (mounting a filesystem), do it inside `virtme-ng`, not on your own
@@ -152,8 +152,8 @@ It sees a broken link, not a wrong one. What it does not catch:
   and the docs are built with the private items.
 - **What rustdoc does not read**: a `//` comment, and a name in backticks that is not a link,
   can name a file, a function or a test that is gone.
-- **The compiler's version**: the workflow's `RUST_VERSION` is a second copy of the one in
-  `tests.yml`, and the two are moved together by hand.
+- **The compiler's version**: the workflow's `RUST_VERSION` is a copy of the one in `tests.yml`, as
+  is `release.yml`'s, and all are moved together by hand.
 
 ## A new reason or refusal
 
