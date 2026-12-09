@@ -192,5 +192,7 @@ v6.20.0; only 6.31 was run):
 stand-in for the user), and whether a "do not ask again" setting skips its second question; KIO
 before 6.21 on a real run; GTK programs (`gio trash`, Nautilus).
 
-**What follows**: KDE Frameworks 6.21 is the least supported version (`docs/limitations/`, K34).
+**What follows**: before KDE Frameworks 6.21 "Move to Trash" in the folder downloads the file
+(`docs/limitations/`, K34). The packages serve 6.13 and later, so Debian 13 and openSUSE Leap 16.0
+have it so.
 Shift+Delete in Dolphin is a plain delete on any version.

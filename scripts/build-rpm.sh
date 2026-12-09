@@ -7,6 +7,10 @@
 #                                            # the version in Cargo.toml
 #     scripts/build-rpm.sh --dev-tools       # a local development package: its daemon
 #                                            # serves the token export
+#     scripts/build-rpm.sh --prebuilt DIR    # the binary packages from the programs and
+#                                            # plugins scripts/build-deb.sh built (its
+#                                            # target/deb/prebuilt): the release's RPMs, for
+#                                            # Fedora and openSUSE alike
 #
 # Everything lands under target/rpm/ in this repository (rpmbuild's _topdir);
 # the RPMs are listed at the end. Needs rpmbuild (`sudo dnf install rpm-build`)
@@ -29,10 +33,16 @@ sources_only=no
 version=
 dev_tools=no
 local_build=no
+prebuilt=
 while [ $# -gt 0 ]; do
     case $1 in
         --sources-only) sources_only=yes ;;
         --dev-tools) dev_tools=yes ;;
+        --prebuilt)
+            [ $# -ge 2 ] || { echo "--prebuilt needs a directory, scripts/build-deb.sh's target/deb/prebuilt" >&2; exit 2; }
+            prebuilt=$(cd "$2" && pwd)
+            shift
+            ;;
         --version)
             [ $# -ge 2 ] || { echo "--version needs a version, X.Y.Z" >&2; exit 2; }
             version=$2
@@ -51,6 +61,17 @@ fi
 if [ -n "$version" ] && [ "$dev_tools" = yes ]; then
     echo "--dev-tools is for a local build, never a release's (--version)" >&2
     exit 2
+fi
+
+if [ -n "$prebuilt" ]; then
+    if [ "$dev_tools" = yes ] || [ "$sources_only" = yes ]; then
+        echo "--prebuilt packs what scripts/build-deb.sh built: no --dev-tools, no --sources-only" >&2
+        exit 2
+    fi
+    for file in bin/konedrived bin/konedrivectl bin/konedrive \
+                plugins/kf6/overlayicon/konedriveoverlay.so plugins/kf6/kfileitemaction/konedriveactions.so; do
+        [ -f "$prebuilt/$file" ] || { echo "$prebuilt has no $file: build both Debian packages first" >&2; exit 1; }
+    done
 fi
 
 if [ -n "$version" ]; then
@@ -85,29 +106,7 @@ mkdir -p "$top/SOURCES" "$top/SPECS" "$top/tree" "$top/vendor-stage"
 # it expects is not there.
 tree="$top/tree/$name"
 git -C "$root" archive --format=tar --prefix="$name/" HEAD | tar -xf - -C "$top/tree"
-
-# The version the workspace's packages have in git: only they take the build's version in
-# Cargo.lock. A package with no source that is not the workspace's (vendor/fuser) keeps its own.
-git_version=$(sed -n '/^\[workspace\.package\]$/,/^\[/s/^version = "\(.*\)"$/\1/p' "$tree/Cargo.toml")
-[ -n "$git_version" ]
-sed -i '/^\[workspace\.package\]$/,/^\[/s/^version = ".*"$/version = "'"$cargo_version"'"/' "$tree/Cargo.toml"
-sed -n '/^\[workspace\.package\]$/,/^\[/p' "$tree/Cargo.toml" | grep -qx "version = \"$cargo_version\""
-
-awk -v v="$cargo_version" -v git="$git_version" '
-    function flush(   i) {
-        for (i = 1; i <= n; i++) {
-            if (package && !source && buf[i] == "version = \"" git "\"") buf[i] = "version = \"" v "\""
-            print buf[i]
-        }
-        n = 0; package = 0; source = 0
-    }
-    /^$/ { flush(); print; next }
-    { buf[++n] = $0 }
-    $0 == "[[package]]" { package = 1 }
-    /^source = / { source = 1 }
-    END { flush() }' "$tree/Cargo.lock" >"$top/Cargo.lock"
-mv "$top/Cargo.lock" "$tree/Cargo.lock"
-grep -A1 -x 'name = "konedrived"' "$tree/Cargo.lock" | grep -qx "version = \"$cargo_version\""
+konedrive_write_version "$tree" "$cargo_version"
 
 packager=$(sed -n '/^%changelog$/,$s/^\* [A-Z][a-z][a-z] [A-Z][a-z][a-z] [0-9][0-9]* [0-9][0-9]* \(.*\) - .*$/\1/p' "$spec" | head -n 1)
 [ -n "$packager" ] || { echo "no changelog entry to take the packager from in $spec" >&2; exit 1; }
@@ -127,6 +126,18 @@ cp "$top/SPECS/konedrive.spec" "$tree/packaging/rpm/konedrive.spec"
 
 # Source0: that tree.
 tar -czf "$top/SOURCES/$name.tar.gz" -C "$top/tree" "$name"
+
+# With --prebuilt, Source3 is the programs and plugins, and the build stops here: one RPM build for
+# Fedora and openSUSE, without Fedora's dist tag, and no source RPM, which would hold binaries.
+if [ -n "$prebuilt" ]; then
+    tar -czf "$top/SOURCES/$name-prebuilt.tar.gz" -C "$prebuilt" --transform 's|^|prebuilt/|' bin plugins
+    rm -rf "$top/tree" "$top/vendor-stage"
+    rpmbuild -bb --define "_topdir $top" --define "dist %{nil}" --with prebuilt "$top/SPECS/konedrive.spec"
+    echo
+    echo "Built ($version, from $prebuilt):"
+    find "$top/RPMS" -name '*.rpm' | sort
+    exit 0
+fi
 
 # Source1: the crates of that tree's Cargo.lock, and the configuration that
 # `cargo vendor` prints to use them, saved as .cargo/config.toml. --locked

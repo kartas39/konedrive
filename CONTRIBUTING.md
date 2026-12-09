@@ -152,8 +152,8 @@ It sees a broken link, not a wrong one. What it does not catch:
   and the docs are built with the private items.
 - **What rustdoc does not read**: a `//` comment, and a name in backticks that is not a link,
   can name a file, a function or a test that is gone.
-- **The compiler's version**: the workflow's `RUST_VERSION` is a second copy of the one in
-  `tests.yml`, and the two are moved together by hand.
+- **The compiler's version**: the workflow's `RUST_VERSION` is a copy of the one in `tests.yml`, as
+  is `release.yml`'s, and all are moved together by hand.
 
 ## A new reason or refusal
 

@@ -40,25 +40,33 @@ switcher at the top of the sidebar.)
 
 ## Status
 
-Alpha. Packaged for Fedora 44 and 45; checked on KDE Plasma 6. Personal Microsoft accounts and work
-or school accounts (Microsoft 365, OneDrive for Business).
+Alpha. Packaged for Debian 12 and 13, Ubuntu 26.04 LTS and 26.10, openSUSE Tumbleweed, Leap 16.0
+and 16.1, and Fedora 44 and 45, on x86_64 and arm64; checked on KDE Plasma 6. Personal Microsoft
+accounts and work or school accounts (Microsoft 365, OneDrive for Business).
 
 ## Install
 
-Needs FUSE 3 (`fuse3`, which the package asks for). The Dolphin plugins need KDE Frameworks 6.21+.
-On GNOME the tray icon needs the AppIndicator extension.
+Needs FUSE 3 (`fuse3`, which the package asks for). The Dolphin plugins need KDE Frameworks 6.13+
+(Debian 12 has none: `konedrive` alone there). On GNOME the tray icon needs the AppIndicator
+extension.
 
-Download the RPMs of the latest release for your Fedora (`.fc44` or `.fc45` in the name) from
-the Releases page — `konedrive` (the service, the command line and the window) and, if you use
-Dolphin, `konedrive-kde` (the Dolphin plugins); not the `.src.rpm` — and install them:
+Download the packages of the latest release from the Releases page — `konedrive` (the service,
+the command line and the window) and, if you use Dolphin, `konedrive-kde` (the Dolphin plugins):
+the `.deb` files on Debian and Ubuntu, the `.rpm` files on openSUSE and Fedora, for your machine
+(`amd64` and `x86_64` on Intel and AMD, `arm64` and `aarch64` on ARM) — and install them:
 
 ```
-sudo dnf install ./konedrive-*.rpm
+sudo apt install ./konedrive_*.deb ./konedrive-kde_*.deb               # Debian, Ubuntu
+sudo zypper install --allow-unsigned-rpm ./konedrive-*.rpm             # openSUSE
+sudo dnf install ./konedrive-*.rpm                                     # Fedora
 ```
+
+Without Dolphin, and on Debian 12, install `konedrive` alone: `./konedrive_*.deb`, or
+`./konedrive-[0-9]*.rpm`.
 
 Then open **KOneDrive** from the launcher, choose read-only or two-way sync, sign in and choose
-an empty folder. There is no package
-repository yet. Upgrading, removing and the details: [the user guide](docs/user-guide.md).
+an empty folder. There is no package repository yet. Upgrading, removing and the details:
+[the user guide](docs/user-guide.md).
 
 ## How it works
 

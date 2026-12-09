@@ -48,7 +48,7 @@ changed in it is uploaded ([writes.md](writes.md)). Uploading is the user's choi
 account: Two-way sync on OneDrive Settings, or `konedrivectl account mode read-write`.
 
 Supported: several Microsoft accounts, personal or work or school, each with its own folder; KDE Plasma 6 with KDE
-Frameworks 6.21 or later; FUSE 3 (`fusermount3`). A folder's filesystem must give nameless files
+Frameworks 6.13 or later (before 6.21, K34); FUSE 3 (`fusermount3`). A folder's filesystem must give nameless files
 (`O_TMPFILE`), sparse files and `user.*` extended attributes (the probe when a folder is
 chosen, [accounts.md](accounts.md)); the design was measured on Linux 7.2.
 
