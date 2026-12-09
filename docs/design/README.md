@@ -1,196 +1,260 @@
-# konedrive design
+# KOneDrive design
 
-konedrive is a OneDrive client for KDE Plasma that reproduces Windows' *Files On-Demand*. Each
-account's folder is a FUSE mount the daemon serves as the user: every file of the drive is there
-at its real name, size and time, and a file that is not downloaded is read from OneDrive when a
-program reads it. Under the mount lies the **backing directory**, the folder on disk itself, which
-holds only the downloaded copies and what the user made here. What the folder shows is written in
-one place, the store's row of each item.
+KOneDrive is a OneDrive client for Linux that works like Windows' Files On-Demand. Each account's
+folder is a FUSE mount that `konedrived` serves as the user. Every file of the drive is there at
+its real name, size and time, and a file that is not on disk is fetched when a program reads it.
 
-This directory says how that works and why, for someone who will review or change the system. How
-a single function works is said in its module doc; these documents say what the parts are, what
-holds between them, and why.
+These documents are for someone who will review or change the system: what the parts are, what
+holds between them, and why. How one function works is in its module doc.
 
-## Documents
+## What it supports
 
-| Document | What it covers |
-|---|---|
-| This page | The overview: the processes, a read and a write from start to finish, the invariants everything else serves, the words |
-| [sync.md](sync.md) | The item and its three versions, who writes what, the listing, the sync plan, a step and what it remembers, the plan's task, a folder's start and stop, how the model is tested |
-| [mount.md](mount.md) | The mount and the backing directory: what each request of the kernel does, reading a file that is not on disk, downloads, freeing up space, the start-up check, the mount's end |
-| [writes.md](writes.md) | Uploads: the access mode, what a program's change does, the requests to OneDrive, conflicts, what holds sending back (pausing, the automatic hold, throttling), what the bus shows of what waits, the test account |
-| [pinning.md](pinning.md) | "Always keep on this device": the pin, what a pin downloads and keeps, freeing up around pins, and how the bus, the command line and Dolphin show it |
-| [accounts.md](accounts.md) | Several accounts, each with its own folder: what an account is, the configuration and each account's files, keeping accounts apart, adding and removing |
-| [desktop.md](desktop.md) | The D-Bus API, `konedrivectl`, the window and tray icon, notifications, progress, thumbnails, Baloo, the Dolphin plugins |
-| [decisions.md](decisions.md) | The notable decisions, each with its reason and its cost |
-| [packaging.md](packaging.md) | The RPM packages: what goes where, upgrades, and the developer install |
+- **Accounts.** Several Microsoft accounts, personal or work or school, each with its own folder.
+- **Access mode**, chosen when an account is added and changeable later. A read-only folder
+  refuses every change (`EROFS`), and its sign-in asks only for `Files.Read`. A read-write folder
+  ("Two-way sync") uploads what changes in it ([writes.md](writes.md)).
+- **Desktops.** `konedrived`, `konedrivectl` and the window need no Qt or KDE library. The window
+  runs on any desktop, under Wayland or X11. The Dolphin plugins need KDE Frameworks 6.13 or later.
+  Below 6.21, "Move to Trash" in the folder downloads the file first (K34).
+- **System.** FUSE 3. The folder's filesystem must support `O_TMPFILE`, sparse files and `user.*`
+  extended attributes. A probe checks them when the folder is chosen.
 
-Related documents elsewhere in the repository:
+## The parts
 
-- [`../code-map.md`](../code-map.md) — every crate, directory and file, with its tests.
-- [`../kernel-behavior-7.2/`](../kernel-behavior-7.2/README.md) — what the kernel and the
-  filesystems were measured to do on Linux 7.2, and how to reproduce each measurement.
-- [`../kio-behavior.md`](../kio-behavior.md) — what KIO and Dolphin open; the thumbnail cache.
-- [`../limitations/`](../limitations/README.md) — the limits that cannot simply be removed,
-  because the kernel, the filesystem, OneDrive or the desktop decides, or because we chose them.
-  Its entries have short identifiers (F296, K1, …), which these documents use to point at them.
+```mermaid
+flowchart LR
+    daemon["konedrived<br/>konedrived, konedrive-tree,<br/>konedrive-graph, konedrive-fs"]
+    program["Any program"] -- "open, read, write" --> kernel["Linux kernel<br/>FUSE"]
+    dolphin["Dolphin plugins<br/>dolphin/, C++"] -- "lstat, getxattr" --> kernel
+    kernel -- "FUSE requests" --> daemon
 
-## Status
+    subgraph clients["Clients"]
+        window["konedrive: window and tray<br/>konedrive-window"]
+        ctl["konedrivectl<br/>konedrivectl"]
+    end
+    window -- "D-Bus" --> daemon
+    ctl -- "D-Bus" --> daemon
+    dolphin -- "D-Bus: menu and actions" --> daemon
 
-The client lists the whole drive, keeps the folder in step with changes made in OneDrive, reads a
-file that is not downloaded from OneDrive, downloads and frees up files on request, keeps pinned
-files downloaded, and serves several accounts, each with its own folder.
-
-A folder is **read-only** until its account is switched to uploading. A read-only folder refuses
-every change a program makes (`EROFS`); its account's sign-in asks for `Files.Read`, so Microsoft
-itself refuses any write made with its token. A **read-write** folder takes changes, and what is
-changed in it is uploaded ([writes.md](writes.md)). Uploading is the user's choice, account by
-account: Two-way sync on OneDrive Settings, or `konedrivectl account mode read-write`.
-
-Supported: several Microsoft accounts, personal or work or school, each with its own folder; KDE Plasma 6 with KDE
-Frameworks 6.13 or later (before 6.21, K34); FUSE 3 (`fusermount3`). A folder's filesystem must give nameless files
-(`O_TMPFILE`), sparse files and `user.*` extended attributes (the probe when a folder is
-chosen, [accounts.md](accounts.md)); the design was measured on Linux 7.2.
-
-## The processes
-
-```text
-                 Microsoft Graph (HTTPS: reads, and a read-write account's uploads)
-                                          ▲
-                                          │
- program ──read, write──▶ kernel ──FUSE──▶ konedrived ◀──D-Bus──┬── KOneDrive window + tray
-                         (the mount      (the user;            ├── konedrivectl
-                          over the       user service)         └── Dolphin plugins
-                          folder)              │
-                                               └──▶ backing directory (the folder on disk,
-                                                    by a descriptor opened before the mount)
+    daemon -- "HTTPS" --> msgraph["Microsoft Graph"]
+    backing[("Backing directory<br/>the folder on disk")]
+    daemon -- "descriptor opened<br/>before the mount" --> backing
+    daemon --> store[("Store, per account<br/>fuse.sqlite")]
+    daemon --> secrets["Secret Service<br/>refresh tokens"]
 ```
 
-| Process | Runs as | Does | Never does |
-|---|---|---|---|
-| `konedrived` | the user; systemd user service, D-Bus activated | Everything, for each of the user's accounts: sign-in and tokens, the listing, the store, the mount and its answers to the kernel, the downloads, the sync plan and its steps, the uploads, thumbnails, the D-Bus API | Run with any privilege |
-| `konedrive` (KOneDrive) | the user | The window and tray icon: shows what the daemon publishes and calls its methods | Touch the folder itself |
-| `konedrivectl` | the user | The command line for every feature of the window, plus developer commands | — |
-| Dolphin plugins | inside Dolphin | Emblems from the daemon's answer for a file or a folder; "Always keep on this device", "Free up space" and "Open in OneDrive" in the context menu | Open a file in the folder |
+- **`konedrived`** does all the work for every account. It is a systemd user service, started by
+  D-Bus activation.
+- **The window** (`konedrive`) shows what the daemon publishes and calls its methods. It never
+  touches the folder.
+- **`konedrivectl`** does from the command line everything the window does.
+- **The Dolphin plugins** draw emblems from the attributes the mount answers, and add three
+  entries to the context menu.
 
-The mount is put on and taken off with `fusermount3`, the setuid program of the `fuse3` package,
-as every FUSE filesystem of an ordinary user is. It is `nosuid` and `nodev`, without `allow_other`:
-only the user reaches the folder through it. There is no privileged helper and no system service
-([decisions.md](decisions.md), §1.1).
+The clients share `konedrive-dbus` (the bus names) and `konedrive-text` (the sentences). The
+contract is `dbus/*.xml`. Every crate is in [`../code-map.md`](../code-map.md).
 
-## A read, from start to finish
+The mount is put on with `fusermount3`, as any user's FUSE filesystem is: `nosuid`, `nodev`,
+without `allow_other`. There is no privileged helper ([decisions.md](decisions.md) §1.1).
 
-1. A program opens `~/OneDrive/report.pdf`. The kernel asks the daemon to look the name up; the
-   mount answers from the row whose local place is that name in that directory, with the item's
-   local item id as the kernel's node id. No request of the kernel reads the disk to learn what
-   the folder contains.
-2. The row says the content is not on disk. The open is answered at once; the handle remembers
-   which content it was opened as.
-3. The program reads. The bytes asked for are fetched from OneDrive as a range of that content.
-   Once more than a threshold of the file was read this way, the file is downloaded whole, and the
-   reads go on from the download as it arrives.
-4. The download is checked against the content's size and hash, synced, and landed: linked under
-   the name the row has by then, its directory synced, and only then the row says the content is
-   on disk. Later reads come from the backing file.
+## One folder inside the daemon
 
-If OneDrive by now has another content than the one the handle was opened as, the read fails
-(`ESTALE`) instead of mixing two versions; the next open reads the new one. [mount.md](mount.md)
-has the details.
+Each account's folder has its own threads and tasks. Solid arrows are calls. Dotted arrows wake
+another part.
 
-## A write, from start to finish
+```mermaid
+flowchart TB
+    kernel["Kernel, FUSE"] --> mt["Mount threads, 4<br/>answer every request"]
+    mt -- "read rows" --> rc[("Read connections<br/>one per mount thread")]
+    wt["Write-operation thread<br/>one job at a time,<br/>under the tree lock"]
+    mt -- "make, rename, remove,<br/>open for writing, last close" --> wt
+    mt -- "a range or a download" --> rt["Runtime<br/>range fetches, downloads"]
+    rt -- "HTTPS" --> msgraph["Microsoft Graph"]
+    rt -- "land" --> wt
+    wt -- "names and files" --> backing[("Backing directory")]
+    wt -- "write the row" --> st["Store thread<br/>the one writer"]
+    st --> db[("fuse.sqlite")]
+    rc --> db
 
-1. A program opens a file of a read-write folder for writing. On the mount's one write-operation
-   thread the row is changed first: the local content is marked changed here. Then bytes go to the
-   backing file with no row touched per write.
-2. At the last close the size and time are written into the row. The row's local version now
-   differs from the synced one, and the store gives it a stamp, `unsent_since`.
-3. The sync plan's task is woken. It reads the rows that differ, makes the plan — one pure
-   function of the rows — and starts its steps: here, sending the content.
-4. The step opens an upload session, sends the file in fragments, guarded by the cTag of the
-   content OneDrive has as the row knows it, and commits OneDrive's answer into the row under the folder's lock, only
-   if the row is still what the step was planned from. The two sides agree; the stamp goes.
+    poller["Listing poller<br/>and notification socket"] -- "delta pages" --> st
+    poller -- "HTTPS" --> msgraph
+    poller -.-> plan
+    wt -.-> plan
+    plan["Plan task<br/>makes the plan, runs its steps"] -- "steps towards the folder" --> wt
+    plan -- "requests" --> msgraph
+    plan -- "conditional commit" --> st
+    plan -- "read rows" --> db
+    poller -.-> thumbs["Thumbnail filler"]
+    thumbs -- "thumbnails" --> msgraph
+    thumbs --> cache[("~/.cache/thumbnails")]
+    bridge["Inotify bridge thread"] -- "calls by path,<br/>so watchers are told" --> kernel
+```
 
-Changes made in OneDrive travel the other way. When OneDrive's notification socket says
-something changed, on request, and otherwise every 60 seconds (every 5 minutes while that socket
-is up), the daemon reads the delta listing into the rows' OneDrive versions, and the plan makes
-the folder follow. [sync.md](sync.md) has the details.
+- **The mount threads** answer from the rows. None waits for the listing or the tree lock.
+- **The write-operation thread** makes every change of the backing directory and its row, one job
+  at a time: a program's changes, the steps towards the folder, landings, free-ups.
+- **The store thread** owns the one connection that writes.
+- **The listing poller** writes OneDrive's changes into the rows. It takes no tree lock.
+- **The inotify bridge** tells file managers of changes that did not come through the mount.
+
+The details are in [mount.md](mount.md) §2 and [sync.md](sync.md) §8–§9.
+
+## Reading a file that is not on disk
+
+```mermaid
+sequenceDiagram
+    participant P as Program
+    participant M as Mount thread
+    participant R as Runtime
+    participant G as Microsoft Graph
+    participant W as Write-operation thread
+    participant S as Store
+    P->>M: open report.pdf (through the kernel)
+    M->>S: read the row: not on disk
+    M-->>P: a handle that remembers the content opened
+    P->>M: read a range
+    M->>R: fetch this range of that content
+    R->>G: GET with Range
+    G-->>R: the bytes
+    R-->>P: the bytes, through the mount
+    Note over M,R: past download_after (1 MiB), the whole file downloads
+    R->>G: GET the whole content
+    R->>R: check size and hash, sync to disk
+    R->>W: land
+    W->>W: link under the row's current name, sync the directory
+    W->>S: the row says "on disk"
+    Note over P,M: later reads come from the backing file
+```
+
+If OneDrive changes the file meanwhile, the read fails with `ESTALE` rather than mix two contents
+([mount.md](mount.md) §5).
+
+## Uploading a local change
+
+```mermaid
+sequenceDiagram
+    participant P as Program
+    participant M as Mount thread
+    participant W as Write-operation thread
+    participant S as Store
+    participant T as Plan task
+    participant G as Microsoft Graph
+    P->>M: open for writing
+    M->>W: job: open for writing
+    W->>S: the row: local content "changed here"
+    W-->>P: opened
+    P->>M: write bytes
+    M->>M: into the backing file, no row touched
+    P->>M: last close
+    M->>W: job: release
+    W->>S: the row: size and time, unsent_since set
+    W--)T: wake
+    Note over T: waits 2 s of quiet
+    T->>S: read the rows that differ, make the plan
+    T->>G: upload session, guarded by the cTag
+    G-->>T: the item and its hash
+    T->>S: commit if the row is still as planned
+    Note over S: synced version = local version, unsent_since cleared
+```
+
+A file not on disk is downloaded before it opens for writing. Changes made in OneDrive travel the
+other way: the listing writes them into the rows, and the plan makes the folder follow
+([writes.md](writes.md), [sync.md](sync.md)).
 
 ## Invariants
 
-These properties are what the rest of the design serves. Each names where it is kept.
+The rest of the design serves these properties.
 
-**What the folder shows is the rows.** Every name, place and attribute the mount answers comes
-from the item's local version in the store, never from the disk, the plan or OneDrive. Three
-exceptions are named: the sync state is a function of the row; the blocks a file takes are the
-backing file's; and the size and times of a file a program holds open for writing are the backing
-file's, because the kernel puts an append where the answered size says
-([sync.md](sync.md) §3).
+1. **What the folder shows is the rows.** Every name, place and attribute comes from the item's
+   local version, never from the disk, the plan or OneDrive. Three exceptions are named: the sync
+   state, a file's blocks, and the size and times of a file open for writing ([sync.md](sync.md)
+   §3).
+2. **A program never reads bytes of the wrong content.** A file not on disk is read as ranges of
+   the content it was opened as. A download lands only after its size and hash are checked. A row
+   says "on disk" only once the disk holds the file for good ([mount.md](mount.md) §3, §5).
+3. **Local changes are never lost.** The first writer's open marks the content changed before any
+   byte is written. A copy is freed only while it is synced and nobody writes it. A file changed
+   on both sides is kept twice. A file missing from the disk at start is not removed in OneDrive
+   ([mount.md](mount.md) §7; [sync.md](sync.md) §6).
+4. **Every step is conditional.** A step runs outside the lock and commits only if the row still
+   has the versions it was planned from. Otherwise it changes nothing, and the next plan decides
+   ([sync.md](sync.md) §7).
+5. **A crash loses nothing that costs the user.** A name change in the backing directory is on
+   record before the disk is touched, and the start-up check finishes or undoes it. A request that
+   changes OneDrive is on record before it leaves, and is settled at start. Losing the store costs
+   one listing: downloaded copies carry their OneDrive id ([mount.md](mount.md) §3, §7;
+   [sync.md](sync.md) §7).
+6. **Nothing runs as root.** `fusermount3`, the system's, is the only setuid program involved.
 
-**A program never reads bytes of the wrong content.** A file not on disk is read as ranges of the
-content it was opened as; a download lands only after its size and hash were checked; a row says
-the content is on disk only once the disk holds it for good ([mount.md](mount.md) §3, §5).
+## The store
 
-**Local changes are never lost.** A row never says a copy is clean while the disk may hold the
-user's bytes: the first writer's open marks the content changed before any byte is written, and a
-copy is freed only while the local content is the synced one and no program writes it. A file
-changed on both sides is kept twice: the local content under a conflict copy's name. Nothing is
-removed in OneDrive because a file is missing from the disk at start ([mount.md](mount.md) §7;
-[sync.md](sync.md) §6).
+One SQLite database per account, `$XDG_STATE_HOME/konedrive/accounts/<id>/fuse.sqlite`, with the
+schema in `crates/konedrive-tree/src/schema.rs`.
 
-**Every step is conditional.** A step carries the versions it was planned from, runs outside the
-lock, and commits only if those are still the row's; otherwise it changes nothing and the next
-plan decides ([sync.md](sync.md) §7).
-
-**A crash loses nothing that costs the user.** A change of a name in the backing directory is on
-record before the disk is touched, and the start-up check finishes or undoes exactly that change;
-every request that changes OneDrive is on record before it leaves, and is settled at start by
-reading its item; a download lands before its row says it. Losing the store costs one listing:
-the downloaded copies carry the OneDrive id they belong to ([mount.md](mount.md) §3, §7;
-[sync.md](sync.md) §7).
-
-**Nothing runs as root.** The daemon serves the mount as the user; `fusermount3` is the only
-setuid program involved, and it is the system's.
-
-## Where things live
-
-| What | Where |
+| Table | Holds |
 |---|---|
-| The folders | one per account, anywhere the user owns, on a filesystem that passes the probe; chosen when the account is added; never one inside another |
-| The backing directory | the folder itself, under its mount: reached by the daemon through a descriptor opened before the mount; a plain directory showing the downloaded files, without its write bits, while no daemon runs |
-| Daemon configuration | `~/.config/konedrive/config.toml`: the transfer and pause settings, and each account with its label, mode, drive, folder and, when it has one, its own app registration ([accounts.md](accounts.md)) |
-| The store: the rows, what the steps remember, the pins, the activity log, the conflicts | `$XDG_STATE_HOME/konedrive/accounts/<account id>/fuse.sqlite` |
-| Cached account name and quota | `$XDG_STATE_HOME/konedrive/accounts/<account id>/account.json` |
-| Refresh tokens | the Secret Service (KWallet), one item per account; never written anywhere else |
-| Thumbnails | the freedesktop cache, `~/.cache/thumbnails/{normal,large,x-large}` |
+| `items` | One row per item: three versions, binding, on disk or not, `unsent_since` |
+| `step_memory` | What a step keeps of an item between tries and across a stop |
+| `request_records` | Each request that changes OneDrive, until it is settled |
+| `upload_session_openings` | Upload sessions about to open for new files |
+| `upload_session_cancellations` | Upload sessions left to cancel |
+| `mismatched_item_removals` | Items an upload left in OneDrive with the wrong content, to remove |
+| `own_upload_contents` | Content an upload left in OneDrive in place of what it sent |
+| `place_change_records` | Backing-directory name changes, from before the disk is touched |
+| `thumbnail_marks` | Which content and path a thumbnail was last made for |
+| `pins` | Pins and exceptions from a folder's pin, by OneDrive item id |
+| `activity` | The activity log |
+| `conflicts` | Conflict copies and the files they came from |
+| `meta` | Schema version, drive, the listing under way and its delta link, counters |
 
-The crates and directories are in [`../code-map.md`](../code-map.md).
+Triggers keep `unsent_since` and the per-folder counts for emblems, so no writer can forget them.
 
-## The words
+## Read next
+
+| Document | Covers |
+|---|---|
+| [sync.md](sync.md) | The item and its versions, the listing, the plan, steps, start and stop |
+| [mount.md](mount.md) | The mount, the backing directory, downloads, free-up, the start-up check |
+| [writes.md](writes.md) | Uploads: the access mode, what is sent, guards, conflicts, holds |
+| [pinning.md](pinning.md) | "Always keep on this device" and freeing up around pins |
+| [accounts.md](accounts.md) | Several accounts, the configuration and files, adding and removing |
+| [desktop.md](desktop.md) | The D-Bus API, window, tray, notifications, thumbnails, Dolphin |
+| [packaging.md](packaging.md) | The deb and rpm packages, upgrades, the developer install |
+| [decisions.md](decisions.md) | The notable decisions, each with its reason and cost |
+| [`../code-map.md`](../code-map.md) | Where each part is in the code |
+| [`../limitations/`](../limitations/README.md) | Limits we cannot simply remove (K1, F296, …) |
+
+## Glossary
 
 One word per thing, in these documents, in the code and in the window.
 
-| Word | What it is |
+| Word | Meaning |
 |---|---|
-| sync folder, folder | the folder an account's OneDrive is shown in: a FUSE mount the daemon serves |
-| backing directory | the directory on disk the mount lies over: the downloaded copies and what the user made here |
-| item | one file or directory the folder shows or OneDrive has, from the moment the daemon learns of it until it is gone from both sides |
-| local item id | the number the store gives an item, never reused, never changed; it is the kernel's node id too |
-| OneDrive item reference | a drive id and a OneDrive item id: what names one item of OneDrive |
-| binding | which item a OneDrive item reference belongs to; it can move from one item to another |
-| place | the directory an item is in and its name there |
-| content version | what tells one content of a file from another: OneDrive's hash and cTag, or a count of changes made here before a hash is known |
-| version | what an item is on one side: its place and, for a file, its content |
-| local, OneDrive, synced version | what the folder shows; what OneDrive had when last asked; what the two sides last agreed on |
-| on disk, not on disk | whether the backing directory holds a file's whole content (the downloaded copy, or what was made here) |
-| unsent | an item whose local version is not the synced one; its stamp `unsent_since` orders what is sent and shown |
+| sync folder, folder | Where an account's OneDrive is shown: a FUSE mount the daemon serves |
+| backing directory | The directory on disk under the mount: downloaded copies and the user's own |
+| item | One file or directory the folder shows or OneDrive has, until it is gone from both sides |
+| local item id | The store's number for an item, never reused; also the kernel's node id |
+| OneDrive item reference | A drive id and a OneDrive item id: the name of one item in OneDrive |
+| binding | Which item a OneDrive item reference belongs to; it can move to another item |
+| place | The directory an item is in, and its name there |
+| content version | OneDrive's hash and cTag, or a count of local changes before a hash is known |
+| version | What an item is on one side: its place and, for a file, its content |
+| local version | What the folder shows |
+| OneDrive version | What OneDrive had when last asked |
+| synced version | What the two sides last agreed on |
+| on disk, not on disk | Whether the backing directory holds a file's whole content |
+| unsent | An item whose local version differs from the synced one; `unsent_since` orders them |
 | listing | OneDrive's delta listing, written into the rows page by page |
-| sync plan | the steps that make the local and the OneDrive versions agree again; a pure function of rows |
-| step | one thing the plan does: towards OneDrive (a request to Graph), towards the folder, or of the rows alone |
-| step memory | what a step keeps of an item between tries and across a stop: no source of truth |
-| start-up check | the walk of the backing directory before the mount goes over it, the one place the disk is read to learn what the folder contains |
-| download, land | fetch a file's whole content into a file with no name; give it its name and make the row say on disk |
-| free up | remove a file's downloaded copy; the row says not on disk first |
-| pin | "Always keep on this device": a rule that a file, or what is in a folder, is kept on disk |
-| access mode | read-only or read-write: whether the folder takes changes and what is changed is uploaded |
-| conflict copy | the local content of a file changed on both sides, renamed `<name>-<machine>.<ext>` beside the other and uploaded as a new file |
-| account | one Microsoft account signed in to konedrive, with its own folder; known by a random id and a label, and identified by its drive |
+| sync plan | The steps that make the local and OneDrive versions agree; a pure function of rows |
+| step | One thing the plan does: a request to Graph, a change of the folder, or of rows only |
+| step memory | What a step keeps of an item between tries and across a stop; no source of truth |
+| tree lock | The folder's lock: each write-operation job and each commit towards OneDrive take it |
+| start-up check | The walk of the backing directory before the mount goes over it |
+| download | Fetch a file's whole content into a file with no name |
+| land | Give a downloaded file its name, then mark the row "on disk" |
+| free up | Remove a file's downloaded copy; the row says "not on disk" first |
+| pin | "Always keep on this device": a file, or what is in a folder, stays on disk |
+| access mode | Read-only or read-write: whether the folder takes changes and uploads them |
+| conflict copy | The local side of a file changed on both sides, as `<name>-<machine>.<ext>` |
+| transfer pool | The account's limit on transfers at once; it adapts to throttling |
+| account | A signed-in Microsoft account with its own folder; identified by its drive |
