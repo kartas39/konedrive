@@ -331,9 +331,14 @@ impl Program {
                 });
             }
             Opening::Folder(path) => {
-                let Some(bus) = self.bus() else { return };
+                // Before the session bus is reached, through the portal alone.
+                let bus = self.bus();
                 self.runtime.spawn(async move {
-                    if let Err(error) = opener::show_folder(&bus, &path, token.as_deref()).await {
+                    let opened = match &bus {
+                        Some(bus) => opener::show_folder(bus, &path, token.as_deref()).await,
+                        None => opener::open_folder(&path, token.as_deref()).await,
+                    };
+                    if let Err(error) = opened {
                         tracing::warn!("could not open {path}: {error}");
                     }
                 });
