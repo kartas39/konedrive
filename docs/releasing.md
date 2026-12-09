@@ -108,10 +108,13 @@ The user guide and the README show that fingerprint.
   gpg --armor --export-secret-keys | gh secret set PACKAGE_SIGNING_KEY --env package-signing
   ```
 
-  The next release is signed with it. dnf and zypper then ask each user to trust the new key,
-  which they take from the site; on Debian and Ubuntu each user takes the new key with the user
-  guide's commands for them ([user-guide.md](user-guide.md#install)), the same as for a first
-  install: its fingerprint is checked before it replaces the old key.
+  The next release is signed with it. A release whose deploy failed before the key change is
+  rerun whole, not `deploy` alone: only a whole run signs the site with the new key.
+
+  dnf and zypper then ask each user to trust the new key, which they take from the site. On
+  Debian and Ubuntu each user redoes the user guide's key steps
+  ([user-guide.md](user-guide.md#install)): download the key, check its fingerprint, install it.
+  The source file stays as it is.
 
 ## Writing release notes
 
