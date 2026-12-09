@@ -53,8 +53,11 @@ export-access-token`.
 - By default the run leaves everything it made in place, locally and in OneDrive, so that you can
   inspect it: the run folder, the outside directory and the report. The outside directory still
   holds scenario 5a's file, which is moved out mid-upload and never moved back.
-- `--cleanup` removes them at the end. Scenario 6 then deletes the whole run folder too, which
-  goes to OneDrive's recycle bin like any other delete, and the outside directory is removed.
+- `--cleanup` removes the outside directory at the end, and scenario 6 deletes the run folder,
+  which goes to OneDrive's recycle bin like any other delete. The soak phase then makes
+  `<run folder>/Soak/` again, and nothing deletes it: delete the run folder by hand, or run with
+  `--soak-minutes 0`. The report always stays, in two copies: `tests/stress/reports/` (or
+  `--report`) and `<folder>/konedrive-stress-reports/`, which syncs to OneDrive.
 - Other flags: `--files-per-folder` (50 by default, so 200 files in 4 folders), `--large-file-mb`
   (30), `--big-file-mb` (60, the files of scenarios 5, 5a and 5b), `--pin-files`, `--pin-timeout`,
   `--upload-queue-timeout`, `--refresh-timeout`, `--running-timeout`, `--report <path>`,

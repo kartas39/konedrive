@@ -11,7 +11,8 @@ holds between them, and why. How one function works is in its module doc.
 
 - **Accounts.** Several Microsoft accounts, personal or work or school, each with its own folder.
 - **Access mode**, chosen when an account is added and changeable later. A read-only folder
-  refuses every change (`EROFS`), and its sign-in asks only for `Files.Read`. A read-write folder
+  refuses every change (`EROFS`), and its sign-in asks for `Files.Read` as its only file
+  permission (with `User.Read` and `offline_access`). A read-write folder
   ("Two-way sync") uploads what changes in it ([writes.md](writes.md)).
 - **Desktops.** `konedrived`, `konedrivectl` and the window need no Qt or KDE library. The window
   runs on any desktop, under Wayland or X11. The Dolphin plugins need KDE Frameworks 6.13 or later.
@@ -90,7 +91,9 @@ flowchart TB
     bridge["Inotify bridge thread"] -- "calls by path,<br/>so watchers are told" --> kernel
 ```
 
-- **The mount threads** answer from the rows. None waits for the listing or the tree lock.
+- **The mount threads** answer from the rows, and do not wait for the listing. One case waits on
+  the tree lock indirectly: when a row says a file is on disk but its backing file is missing, the
+  open waits for the repair the write-operation thread makes under that lock.
 - **The write-operation thread** makes every change of the backing directory and its row, one job
   at a time: a program's changes, the steps towards the folder, landings, free-ups.
 - **The store thread** owns the one connection that writes.

@@ -54,7 +54,7 @@ folder shows only downloaded files, and an open file gives an error.
 
 1. On **OneDrive Settings**, choose **Disconnect This OneDrive…**, for every account.
 2. Remove the packages: `sudo apt remove konedrive konedrive-kde`, or the same with `zypper` or
-   `dnf`.
+   `dnf`. If you installed `konedrive` alone, name only `konedrive`.
 
 Your folders stay, with the downloaded files and your own. Previews stay in the desktop's
 thumbnail cache, `~/.cache/thumbnails/`. The settings, the service's state and the start-at-login
@@ -245,8 +245,9 @@ open for writing goes up once the program closes it.
 Environment=RUST_LOG=konedrived=debug,konedrive_graph=debug,konedrive_tree=debug
 ```
 
-Then run `systemctl --user restart konedrived`. To undo it, run
-`systemctl --user revert konedrived`, and restart the service again.
+Then run `systemctl --user restart konedrived`. To undo it, run `systemctl --user edit konedrived`
+again, delete the two lines, save, and restart the service. (`systemctl --user revert konedrived`
+also undoes it, but removes every other override of the service too.)
 
 **Every file fails with "Transport endpoint is not connected".** The service ended without taking
 its folder off. Run `systemctl --user start konedrived`. [F296](limitations/F296.md)

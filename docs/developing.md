@@ -115,6 +115,9 @@ scripts/build-deb.sh konedrive-kde
 sudo apt install ./target/deb/konedrive_*.deb ./target/deb/konedrive-kde_*.deb
 ```
 
+Debian 12 has no KDE Frameworks 6: build and install `konedrive` alone there
+(`scripts/build-deb.sh konedrive`, then `sudo apt install ./target/deb/konedrive_*.deb`).
+
 To build as the release does, run these in podman containers of `debian:12` and `debian:13`, then
 `scripts/build-rpm.sh --prebuilt target/deb/prebuilt` in one of `fedora:44`. As root in a clean
 container of a release, `scripts/check-packages.sh DIR` installs the packages in `DIR` and checks

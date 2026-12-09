@@ -148,8 +148,10 @@ never from the row at send time. OneDrive accepts an eTag or a cTag in `If-Match
 
 - **A move or a removal** (`decide_guard`): the planned eTag, else the synced cTag; with neither,
   wait for a listing.
-- **New content** (`decide_content_guard`): the cTag of OneDrive's content as the row knows it. Only
-  a content change breaks a cTag, so a rename in OneDrive does not hold the upload back.
+- **New content** (`decide_content_guard`): the cTag of OneDrive's content as the row knows it,
+  else the synced cTag, else the move's guard (the planned eTag). Only a content change breaks a
+  cTag, so a rename in OneDrive does not hold a cTag-guarded upload back; with the eTag fallback,
+  a rename gets `412`.
 - **A new item**: `conflictBehavior: fail`, so a taken name gets `409`.
 - **A directory's removal** is unguarded, so it is sent only under the condition in
   [sync.md](sync.md) §6.4.
@@ -337,7 +339,10 @@ has its own owner, and every change wakes the plan.
 | `FirstListingNotEnded` | the folder's start, until a listing ends | no |
 
 Every hold stops every step towards OneDrive. Steps towards the folder and of the rows are never
-held. The queue shows the first hold in this order.
+held. The queue's `Hold` property names the first hold in this order. Only two holds change an
+entry's own state: `FolderReadOnly` makes it `waiting`, and `Paused` makes it `paused`. Under any
+other hold, `Unreachable` for one, an entry keeps its own state (`ready`, for example), and the
+folder's state says the hold (`upload_queue/mod.rs`).
 
 ### 6.2 Throttling
 
