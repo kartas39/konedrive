@@ -1,6 +1,6 @@
 //! What the bus shows of the folder's state, worked out in one place: [`publish`] derives
-//! `Path`, `State`, the registration's part of `LastError`, `Writable` and the [`View`] from
-//! a [`Folder`], and nothing else writes them.
+//! `Path`, `Source`, `State`, the registration's part of `LastError`, `Writable` and the
+//! [`View`] from a [`Folder`], and nothing else writes them.
 //!
 //! What the folder's sync says of itself (its trouble, its notes, the counters) is beside
 //! this, in the snapshot, written by the parts that run; `status::snapshot` puts the two
@@ -19,6 +19,9 @@ use crate::status::sync_trouble::SyncTrouble;
 pub(super) struct Published {
     /// `Path`: the folder recorded, up or not; empty with none.
     pub(crate) path: String,
+    /// `Source`: `onedrive` while the view has a record, which is while the folder is acted
+    /// on; empty otherwise.
+    pub(crate) source: String,
     /// `State`, before the sync has its say (`published_state`).
     pub(crate) state: RootState,
     /// The registration's part of `LastError`: what it ran into.
@@ -39,6 +42,7 @@ pub(super) fn publish(folder: &Folder) -> Published {
     if let Standing::HeldBack(hold) = &folder.standing {
         return Published {
             path,
+            source: String::new(),
             state: RootState::Error,
             error: Some(FolderTrouble::HeldBack { hold: hold.clone() }),
             writable: false,
@@ -90,7 +94,8 @@ pub(super) fn publish(folder: &Folder) -> Published {
         _ => None,
     };
     let writable = folder.up().is_some() && folder.mount().is_some_and(|mount| mount.access_mode_switch().is_read_write());
-    Published { path, state, error, writable, cannot_start, view: view(down) }
+    let source = folder.acted_on().map(|_| super::persisted::ONEDRIVE.to_owned()).unwrap_or_default();
+    Published { path, source, state, error, writable, cannot_start, view: view(down) }
 }
 
 impl SyncService {
@@ -101,6 +106,7 @@ impl SyncService {
         self.view.send_replace(published.view);
         self.state.update_if_changed(|s| {
             s.folder.root_path = published.path;
+            s.folder.source = published.source;
             s.folder.root_state = published.state;
             s.folder.trouble = published.error;
             s.folder.writable = published.writable;

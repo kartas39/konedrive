@@ -196,7 +196,7 @@ fn a_node_whose_row_is_gone_is_answered_from_the_file_of_the_handle_the_request_
     let (writer, _) = fixture.item_handles.add_writer(written.local_item_id, open("written.txt"));
     let reader = fixture.item_handles.add_file(OpenItemFile::ReadingBackingFile { item: read.local_item_id, backing_file: open("read.txt") });
     let (others_writer, _) = fixture.item_handles.add_writer(other.local_item_id, open("other.txt"));
-    let not_on_disk = fixture.item_handles.add_file(OpenItemFile::ReadingNotOnDisk { item: written.local_item_id, content: written.local.clone().unwrap().content.unwrap() });
+    let not_on_disk = fixture.item_handles.add_file(OpenItemFile::ReadingNotOnDisk { item: written.local_item_id, content: written.local.clone().unwrap().content.unwrap(), bytes_read: Default::default() });
     let directory = fixture.item_handles.add_directory();
     // Removed while the programs hold them open: the rows are gone, the files are not.
     fixture.remove_here(written.local_item_id);
@@ -468,7 +468,7 @@ fn the_state_attribute_is_the_rows_sync_state_and_whether_it_is_downloading() {
     let key = DownloadKey { item: node, content: file.local.clone().unwrap().content.unwrap() };
     let crate::mount::item_download_states::ItemDownloadStart::Started { run, .. } = fixture.download_states.start_or_join(&key, &DownloadAsker::Read, None) else { panic!("the download starts") };
     assert_eq!(find_xattr(&fixture, &lookup, node, XATTR_STATE).unwrap(), "hydrating");
-    fixture.download_states.finish(&run, Ok(()));
+    fixture.download_states.finish(&run, Ok(())).answer();
     fixture.land_copy(node, b"hello");
     assert_eq!(find_xattr(&fixture, &lookup, node, XATTR_STATE).unwrap(), "hydrated");
     fixture.change_file_here(node, b"changed here");

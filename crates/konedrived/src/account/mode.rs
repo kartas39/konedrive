@@ -204,10 +204,11 @@ impl AccountService {
                         Ok(())
                     }
                 });
-                if written.is_ok() {
-                    self.state.update(|s| s.clear_error());
-                }
-                self.recompute_mode();
+                self.update_with_mode(|s| {
+                    if written.is_ok() {
+                        s.clear_error();
+                    }
+                });
                 written
             })
             .await;
@@ -254,13 +255,9 @@ impl AccountService {
                 Ok::<_, ConfigError>(())
             })
             .map_err(|e| ModeError::Failed(format!("cannot save the configuration: {e}")))?;
-        // Worked out again first, which shows the wish; then it is said with the count just read.
-        self.recompute_mode();
-        self.state.update(|s| {
-            if let Some(wish) = &mut s.read_only_wish {
-                wish.unsent = unsent;
-            }
-        });
+        // Said with the count just read; the mode worked out again keeps the wish while it
+        // stands.
+        self.update_with_mode(|s| s.read_only_wish = Some(state::ReadOnlyWish { unsent }));
         tracing::info!("the account {:?} switches to read-only once its {unsent} unsent change(s) are sent", self.id);
         Ok(())
     }

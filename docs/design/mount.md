@@ -241,19 +241,33 @@ A read through a handle opened not on disk is decided against the row as it is n
 An answer that starts elsewhere or ends early fails the read with `EIO`. A file read as ranges holds
 a transfer pool slot like an open, so what a program reads goes before background downloads.
 
-### 5.2 The threshold
+### 5.2 When the whole download is due
 
-Once the bytes read as ranges reach `[transfers] download_after` (1 MiB by default; 0 downloads at
-the first read), or the whole of a smaller file, the file is downloaded whole in the background.
-Reads continue as ranges, then from the download, then from the landed copy. A program that reads
-only a file's start downloads nothing more. Why: a peek costs a range, and a full read gets one
-checked download.
+The whole download is due once the bytes read as ranges through one open reach
+`[transfers] download_after` (1 MiB by default; 0 downloads at the first read), or the whole of a
+smaller file: the file is downloaded whole in the background. Reads continue as ranges, then from
+the download, then from the landed copy. A program that reads only a file's start downloads nothing
+more. Why: a peek costs a range, and a full read gets one checked download.
+
+The bytes are counted per open, in its handle (`item_handles::BytesReadAsRanges`), and the reads of
+separate opens never add up, whether one comes after another or two programs read at once. Why: the
+count lives exactly as long as the open, so nothing is left of it to clean up, and an open reads one
+content, so bytes of an old content never count toward a new one. The count starts over once it
+made the download due: a download that ends without landing is asked again after as many bytes
+again.
+
+The rule is asked at the open of a file that is not on disk and at every read of it
+(`item_download_states::is_whole_download_due`). An open reads nothing, so it downloads an empty file
+alone, whose reads never ask the mount for a byte. `download_after` 0
+downloads at the first read, not at the open. The download of an empty file asks OneDrive nothing:
+its 0 bytes are whole as they are, so it lands offline and signed out too, through the same landing
+and announcements as any other.
 
 ### 5.3 The whole download
 
-`ItemDownloader` downloads one item's given content for a `DownloadAsker`: a read past the
-threshold, an open for writing, `Files.Hydrate`, or the plan's step for a pinned file. A second ask
-for the same content joins the running download.
+`ItemDownloader` downloads one item's given content for a `DownloadAsker`: a read or an open that
+made its whole download due (§5.2), an open for writing, `Files.Hydrate`, or the plan's step for a
+pinned file. A second ask for the same content joins the running download.
 
 1. **Fetch** into a nameless file. Each fetch reads the item's metadata afresh and streams from
    where the bytes stop. A failed try's unfinished file of the same cTag is resumed.
@@ -264,7 +278,7 @@ for the same content joins the running download.
    matches. A file without one lands with a warning ([F34](../limitations/F34.md)).
 4. **Checkpoint** now and then: sync and write `user.konedrive.progress`.
 5. **Sync** the data, time and marks, with no lock held.
-6. **Land** (§5.4), announce (§9), answer the waiters.
+6. **Land** (§5.4), end the download in its states, announce (§9), answer the waiters.
 
 A pinned file of 100 MiB or more, which nothing waits to open, downloads in parallel parts
 (`content_source/source/parts.rs`). Extra streams take only large slots nothing else waits for.
@@ -458,6 +472,10 @@ kernel's cached pages are dropped first (`FUSE_NOTIFY_INVAL_INODE`).
 changes the sync mark, and on a directory when its counts below turn to or from zero, a download
 below it starts or ends, or an item below it becomes blocked. A program's own requests are never
 announced.
+
+A change is announced only once everything its attributes are answered from says it: the row is
+committed, and a download that ended runs no more in its states. A file manager reads the
+attributes again on the event, once; it must read the change's end, never `hydrating`.
 
 Why: file managers watch with inotify, and a row written by `konedrived` raises nothing. Cost: each
 announcement is extra requests through the mount.

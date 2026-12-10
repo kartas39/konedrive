@@ -14,7 +14,7 @@
 //! | getattr | mount | `ItemLookup::find_attributes` | — |
 //! | opendir, readdir, readdirplus, releasedir | mount | `ItemLookup::list_entries`, `describe` (`describe_listed_item`, an item at a time) | — |
 //! | getxattr, listxattr | mount | `ItemLookup::find_xattr`, `list_xattr_names` | — |
-//! | open (read) | mount | `decide_open_to_read`, `PlaceChanges::open_at_row_path` | — (a clean row over a missing copy is mended: `NotOnDisk`) |
+//! | open (read) | mount | `decide_open_to_read`, `PlaceChanges::open_at_row_path`, `is_whole_download_due` | — (a clean row over a missing copy is mended: `NotOnDisk`) |
 //! | read | mount, then runtime for a range | `decide_read`, `fetch_read_range` or `fetch_range_after_download` | — |
 //! | open (write) | mount, runtime, write | `find_file_to_fill`, `open_to_write` | `OpenedForWriting` (+ on disk) |
 //! | open (`O_TRUNC`) | mount, write | `open_to_overwrite` | `OpenedForWriting` (+ on disk) |
@@ -104,6 +104,7 @@
 // test: a_range_of_a_file_not_on_disk_per_case
 // test: a_removal_the_bridge_announces_per_case
 // test: a_read_of_a_small_file_not_on_disk_downloads_it_once_all_of_it_was_read
+// test: an_open_of_an_empty_file_not_on_disk_downloads_it
 // test: a_read_through_a_handle_whose_content_onedrive_changed_is_stale
 // test: a_file_not_on_disk_is_downloaded_before_it_is_opened_for_writing
 // test: a_download_that_fails_refuses_the_open_for_writing_and_the_truncation_with_its_errno
@@ -122,7 +123,7 @@
 // test: the_executable_bit_set_on_a_file_is_what_its_reply_and_the_next_getattr_say_through_a_rename
 // test: a_file_made_with_an_executable_mode_is_executable_and_a_directory_never
 // test: a_read_through_a_handle_is_never_answered_from_a_download_of_another_content
-// test: a_read_past_the_threshold_starts_no_download_again_while_downloads_end_without_landing
+// test: a_due_whole_download_is_not_started_again_while_downloads_end_without_landing
 // test: a_reader_whose_content_landed_reads_the_backing_file_beside_a_writer_that_opened_since
 // test: a_part_of_a_directory_reading_hands_out_the_kept_listing_and_copies_nothing
 // test: a_read_of_a_content_onedrive_answered_with_another_once_asks_anew_and_succeeds
@@ -148,10 +149,10 @@ use tokio::sync::oneshot;
 use super::access_mode_switch::AccessModeSwitch;
 use super::errno::{to_errno, THROTTLE_WAIT_ERRNO};
 use super::item_announcements::{find_announced_name, AnnouncedName, ItemAnnouncement};
-use super::item_download_states::{DownloadAsker, DownloadKey, ItemDownloadStates};
+use super::item_download_states::{is_whole_download_due, DownloadAsker, DownloadKey, FileReading, ItemDownloadStates};
 use super::item_downloader::{ItemDownloader, ItemToDownload};
 use super::item_free_up::ItemFreeUp;
-use super::item_handles::{ItemHandles, OpenItemFile};
+use super::item_handles::{BytesReadAsRanges, ItemHandles, OpenItemFile};
 use super::item_inotify_bridge::ItemInotifyBridge;
 use super::item_lookup::{to_node_row, ItemLookup, ShownEntry};
 use super::item_range_fetcher::{ItemRangeFetcher, RangeRefusal};
@@ -246,10 +247,12 @@ pub(super) struct RangeToFetch {
     pub(super) source: RangeSource,
     pub(super) from: u64,
     pub(super) end: u64,
-    /// The whole download of the content the range is of: started when this read reaches
-    /// the threshold of bytes read as ranges, and asked for before the range where no
-    /// range is trusted (`ReadAnswer::WholeDownload`).
-    pub(super) download_at_threshold: ItemToDownload,
+    /// The whole download of the content the range is of: started when this read makes it
+    /// due, and asked for before the range where no range is trusted
+    /// (`ReadAnswer::WholeDownload`).
+    pub(super) download_when_due: ItemToDownload,
+    /// The count of the handle the range is read through, which says when that is due.
+    pub(super) bytes_read: BytesReadAsRanges,
 }
 
 /// What the download states say of the content a read is of.
@@ -395,13 +398,16 @@ pub(crate) struct ItemKernelRequests {
     access_mode_switch: Arc<AccessModeSwitch>,
     reply_attributes: Arc<WriteReplyAttributes>,
     store: Store,
+    /// `[transfers] download_after`.
+    download_after: u64,
 }
 
 impl ItemKernelRequests {
     /// Made by the mount's build, last before the session. `store` is for the attributes
     /// a write operation's reply carries ([`WriteReplyAttributes`]) and for the sync of its
     /// log at fsyncdir; `access_mode_switch`
-    /// refuses a change of a read-only folder before it is queued.
+    /// refuses a change of a read-only folder before it is queued; `download_after` says
+    /// when the whole download of a file read as ranges is due.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         lookup: Arc<ItemLookup>,
@@ -417,9 +423,10 @@ impl ItemKernelRequests {
         free_up: Arc<ItemFreeUp>,
         access_mode_switch: Arc<AccessModeSwitch>,
         store: Store,
+        download_after: u64,
     ) -> Self {
         let reply_attributes = Arc::new(WriteReplyAttributes { store: store.clone(), lookup: Arc::clone(&lookup) });
-        Self { lookup, read_connections, place_changes, item_handles, write_operations, write_operation_thread, inotify_bridge, downloader, download_states, range_fetcher, free_up, access_mode_switch, reply_attributes, store }
+        Self { lookup, read_connections, place_changes, item_handles, write_operations, write_operation_thread, inotify_bridge, downloader, download_states, range_fetcher, free_up, access_mode_switch, reply_attributes, store, download_after }
     }
 
     /// lookup. For the inotify bridge's own thread (`ItemInotifyBridge::is_own_thread` of
@@ -510,10 +517,14 @@ impl ItemKernelRequests {
     /// open for reading. `decide_open_to_read` of the shown item; a file on disk is
     /// opened through `PlaceChanges::open_at_row_path` (the row and its path read in one
     /// closure of the thread's connection); a file that is not gets a handle that holds
-    /// the item and its content (`ItemHandles::add_file`). `ENOENT` from the disk for a
-    /// row that says on disk: `ItemFreeUp::mend_missing_copy` as a job of the
-    /// write-operation thread, waited for here, then decided once more; a second time it
-    /// is `ENOENT`. No local version is written. Opening downloads nothing.
+    /// the item, its content and a count of its own of the bytes read as ranges
+    /// (`ItemHandles::add_file`), and its whole download is asked for when the open makes
+    /// it due (`is_whole_download_due` with `FileReading::Opened` and nothing read, then
+    /// `ItemDownloader::download` as `DownloadAsker::Read`, with no waiter): an open reads
+    /// nothing, so it downloads an empty file alone. `ENOENT` from the disk for a row that says on disk:
+    /// `ItemFreeUp::mend_missing_copy` as a job of the write-operation thread, waited for
+    /// here, then decided once more; a second time it is `ENOENT`. No local version is
+    /// written.
     pub(super) fn answer_open_to_read(&self, node: LocalItemId) -> Result<OpenedFile, Errno> {
         let mut is_mended = false;
         for _try in 0..ROW_TRIES {
@@ -524,7 +535,13 @@ impl ItemKernelRequests {
                 // VM: `cat` said "Input/output error"). A handle opened before the wait is
                 // refused at its read all the same (`fetch_range`).
                 OpenToRead::NotOnDisk { .. } if self.downloader.throttle_wait().seconds_left() > 0 => return Err(Errno::from_i32(THROTTLE_WAIT_ERRNO)),
-                OpenToRead::NotOnDisk { item, content } => return Ok(OpenedFile { fh: self.item_handles.add_file(OpenItemFile::ReadingNotOnDisk { item, content }), keeps_cache: true }),
+                OpenToRead::NotOnDisk { file } => {
+                    let fh = self.item_handles.add_file(OpenItemFile::ReadingNotOnDisk { item: file.item, content: file.content.clone(), bytes_read: BytesReadAsRanges::default() });
+                    if is_whole_download_due(FileReading::Opened, 0, file.content.size(), self.download_after) {
+                        self.downloader.download(file, DownloadAsker::Read, None);
+                    }
+                    return Ok(OpenedFile { fh, keeps_cache: true });
+                }
                 OpenToRead::BackingFile => {}
             }
             let opened = self.place_changes.open_at_row_path(|| {
@@ -561,9 +578,9 @@ impl ItemKernelRequests {
     /// has no answer) — a range to fetch once the whole download was asked for anew
     /// ([`decide_range_origin`]). `EBADF` for an `fh` that holds no file.
     pub(super) fn decide_read(&self, fh: Fh, offset: u64, size: u32) -> Result<ReadAnswer, Errno> {
-        let (item, content) = match self.item_handles.find_file(fh).ok_or(Errno::EBADF)? {
+        let (item, content, bytes_read) = match self.item_handles.find_file(fh).ok_or(Errno::EBADF)? {
             OpenItemFile::ReadingBackingFile { backing_file, .. } | OpenItemFile::Writing { backing_file, .. } => return read_file_range(&backing_file, offset, size).map(ReadAnswer::Bytes),
-            OpenItemFile::ReadingNotOnDisk { item, content } => (item, content),
+            OpenItemFile::ReadingNotOnDisk { item, content, bytes_read } => (item, content, bytes_read),
         };
         for _try in 0..ROW_TRIES {
             let source = match decide_not_on_disk_read_origin(&self.lookup.find_node_row(item)?, &content) {
@@ -608,7 +625,7 @@ impl ItemKernelRequests {
                 Some(running) => ContentDownload::WrittenUpTo(running.written_up_to),
                 None => ContentDownload::None,
             };
-            let to_fetch = |from, end| RangeToFetch { item, from, end, download_at_threshold: ItemToDownload { item, onedrive_item: source.onedrive_item.clone(), content: content.clone() }, source: source.clone() };
+            let to_fetch = |from, end| RangeToFetch { item, from, end, download_when_due: ItemToDownload { item, onedrive_item: source.onedrive_item.clone(), content: content.clone() }, source: source.clone(), bytes_read: bytes_read.clone() };
             return match decide_range_origin(content.size(), download, offset, size) {
                 RangeOrigin::Nothing => Ok(ReadAnswer::Bytes(Vec::new())),
                 RangeOrigin::RunningDownload { from, end } => match running_download {
@@ -623,15 +640,16 @@ impl ItemKernelRequests {
     }
 
     /// The rest of a read as ranges, on the runtime: `ItemRangeFetcher::fetch_range`
-    /// (another content than the one opened is `ESTALE`), the bytes counted towards the
-    /// whole download (`count_bytes_read`, then `ItemDownloader::download` as
-    /// `DownloadAsker::Read`, with no waiter, at the threshold). No row is read here. The
-    /// caller keeps the task's abort handle for the kernel's interrupt
-    /// (`interruptible_reads`).
+    /// (another content than the one opened is `ESTALE`), the bytes counted by the handle
+    /// they were read through towards the whole download of its content
+    /// (`BytesReadAsRanges::is_whole_download_due_after`, then `ItemDownloader::download`
+    /// as `DownloadAsker::Read`, with no waiter, when it is due): the reads of separate
+    /// opens never add up. No row is read here. The caller keeps the task's abort handle for the
+    /// kernel's interrupt (`interruptible_reads`).
     pub(super) async fn fetch_read_range(&self, range: RangeToFetch) -> Result<Vec<u8>, Errno> {
         let bytes = self.fetch_range(&range).await?;
-        if self.download_states.count_bytes_read(range.item, bytes.len() as u64, range.source.content.size()) {
-            self.downloader.download(range.download_at_threshold, DownloadAsker::Read, None);
+        if range.bytes_read.is_whole_download_due_after(bytes.len() as u64, range.source.content.size(), self.download_after) {
+            self.downloader.download(range.download_when_due, DownloadAsker::Read, None);
         }
         Ok(bytes)
     }
@@ -660,7 +678,7 @@ impl ItemKernelRequests {
     /// program, and each is answered what OneDrive states then.
     pub(super) async fn fetch_range_after_download(&self, range: RangeToFetch) -> Result<Vec<u8>, Errno> {
         let (waiter, downloaded) = oneshot::channel();
-        self.downloader.download(range.download_at_threshold.clone(), DownloadAsker::Read, Some(waiter));
+        self.downloader.download(range.download_when_due.clone(), DownloadAsker::Read, Some(waiter));
         decide_read_after_download(downloaded.await.unwrap_or(Err(libc::EIO)))?;
         self.fetch_range(&range).await
     }

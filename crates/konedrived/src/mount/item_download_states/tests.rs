@@ -4,7 +4,7 @@ use super::*;
 
 /// Once 100 bytes of a file were read as ranges, it is downloaded whole.
 fn download_states() -> ItemDownloadStates {
-    ItemDownloadStates::new(100)
+    ItemDownloadStates::new()
 }
 
 fn key(item: i64, ctag: &str) -> DownloadKey {
@@ -56,7 +56,7 @@ fn fail_download(download_states: &ItemDownloadStates, key: &DownloadKey) -> Arc
     let (run, unfinished_file) = start(download_states, key).expect("no download of it runs");
     let file = unfinished_file.unwrap_or_else(unnamed_file);
     download_states.begin_writing(&run, Arc::clone(&file));
-    download_states.finish(&run, Err(libc::EIO));
+    download_states.finish(&run, Err(libc::EIO)).answer();
     file
 }
 
@@ -74,7 +74,7 @@ fn a_second_asking_for_the_same_item_and_content_joins_the_running_download() {
     assert_eq!(run.key(), &key(5, "c1"));
     assert!(download_states.is_downloading(item));
     assert!(start(&download_states, &key(5, "c1")).is_none(), "joined");
-    download_states.finish(&run, Ok(()));
+    download_states.finish(&run, Ok(())).answer();
     assert!(!download_states.is_downloading(item));
     start_anew(&download_states, &key(5, "c1"));
 }
@@ -86,9 +86,9 @@ fn an_asking_for_another_content_of_the_item_starts_another_download() {
     let second = start_anew(&download_states, &key(5, "c2"));
     let other = start_anew(&download_states, &key(6, "c1"));
     // The item is downloading while a download of any content of it runs.
-    download_states.finish(&first, Ok(()));
+    download_states.finish(&first, Ok(())).answer();
     assert!(download_states.is_downloading(LocalItemId::new(5)));
-    download_states.finish(&second, Err(libc::ESTALE));
+    download_states.finish(&second, Err(libc::ESTALE)).answer();
     assert!(!download_states.is_downloading(LocalItemId::new(5)) && download_states.is_downloading(LocalItemId::new(6)));
     // The file and the watermark a read is answered from are of the content asked.
     let file = unnamed_file();
@@ -106,12 +106,17 @@ fn every_waiter_is_answered_when_the_download_ends_however_it_ends() {
     let ((first, first_told), (second, second_told)) = (oneshot::channel(), oneshot::channel());
     let (run, _) = start_as(&download_states, &key(5, "c1"), DownloadAsker::Read, Some(first)).unwrap();
     assert!(start_as(&download_states, &key(5, "c1"), plan_pin(), Some(second)).is_none());
-    download_states.finish(&run, Ok(()));
+    let (mut first_told, mut second_told) = (first_told, second_told);
+    let waiters = download_states.finish(&run, Ok(()));
+    // Ended, and its waiters not answered yet: the downloader tells the end first.
+    assert!(!download_states.is_downloading(LocalItemId::new(5)));
+    assert_eq!((first_told.try_recv(), second_told.try_recv()), (Err(oneshot::error::TryRecvError::Empty), Err(oneshot::error::TryRecvError::Empty)));
+    waiters.answer();
     assert_eq!((first_told.blocking_recv(), second_told.blocking_recv()), (Ok(Ok(())), Ok(Ok(()))));
 
     let (waiter, told) = oneshot::channel();
     let (run, _) = start_as(&download_states, &key(5, "c1"), DownloadAsker::OpenForWriting, Some(waiter)).unwrap();
-    download_states.finish(&run, Err(libc::ENOSPC));
+    download_states.finish(&run, Err(libc::ENOSPC)).answer();
     assert_eq!(told.blocking_recv(), Ok(Err(libc::ENOSPC)));
 
     // Dropped without an end.
@@ -134,18 +139,18 @@ fn an_end_told_by_an_older_download_of_the_key_changes_nothing_of_the_newer() {
     assert_ne!(older, newer, "of one key, and not the same download");
     // The older task's guard, its late end, its late file.
     download_states.abandon(&older);
-    download_states.finish(&older, Err(libc::EIO));
-    download_states.finish(&older, Ok(()));
+    download_states.finish(&older, Err(libc::EIO)).answer();
+    download_states.finish(&older, Ok(())).answer();
     let late_file = unnamed_file();
     download_states.begin_writing(&older, Arc::clone(&late_file));
     assert!(download_states.is_downloading(LocalItemId::new(5)), "the newer download still runs");
     assert!(told.try_recv().is_err(), "and its waiter was told nothing");
     assert!(download_states.find_running_download(&key(5, "c1")).is_none(), "nor is it given the older one's file");
     assert_eq!(Arc::strong_count(&late_file), 1);
-    download_states.finish(&newer, Ok(()));
+    download_states.finish(&newer, Ok(())).answer();
     assert_eq!(told.blocking_recv(), Ok(Ok(())));
     // An end told twice changes nothing either.
-    download_states.finish(&newer, Err(libc::EIO));
+    download_states.finish(&newer, Err(libc::EIO)).answer();
     start_anew(&download_states, &key(5, "c1"));
 }
 
@@ -155,11 +160,11 @@ fn a_failed_download_keeps_its_unfinished_file_for_the_next_asking_of_that_conte
     let file = fail_download(&download_states, &key(5, "c1"));
     assert!(!download_states.is_downloading(LocalItemId::new(5)), "a failed download does not run");
     let other = start_anew(&download_states, &key(5, "c2"));
-    download_states.finish(&other, Ok(()));
+    download_states.finish(&other, Ok(())).answer();
     let (run, kept) = start(&download_states, &key(5, "c1")).unwrap();
     assert!(Arc::ptr_eq(&kept.unwrap(), &file));
     // One that failed before it had a file keeps nothing; nor does one that was abandoned.
-    download_states.finish(&run, Err(libc::EIO));
+    download_states.finish(&run, Err(libc::EIO)).answer();
     let run = start_anew(&download_states, &key(5, "c1"));
     download_states.begin_writing(&run, unnamed_file());
     download_states.abandon(&run);
@@ -174,23 +179,9 @@ fn a_failed_download_keeps_its_unfinished_file_for_the_next_asking_of_that_conte
 }
 
 #[test]
-fn the_bytes_read_as_ranges_reach_the_threshold_once_and_are_forgotten_with_the_item() {
-    let download_states = download_states();
-    let item = LocalItemId::new(5);
-    assert!(!download_states.count_bytes_read(item, 60, 1000));
-    assert!(!download_states.count_bytes_read(LocalItemId::new(6), 60, 1000), "each item has a count of its own");
-    assert!(download_states.count_bytes_read(item, 40, 1000), "100 bytes of it were read");
-    download_states.forget_item(item);
-    assert!(!download_states.count_bytes_read(item, 60, 1000), "counted from nothing again");
-    // A file smaller than the threshold reaches it once all of it was read.
-    assert!(download_states.count_bytes_read(LocalItemId::new(7), 30, 30));
-    // A download that ended well ends the count too.
-    let run = start_anew(&download_states, &key(5, "c1"));
-    download_states.finish(&run, Ok(()));
-    assert!(!download_states.count_bytes_read(item, 60, 1000));
-    // The unfinished files of the item go with it, whatever content they were of; a
-    // download of it that runs is left to its landing.
-    let download_states = self::download_states();
+fn the_unfinished_files_of_an_item_are_forgotten_with_it() {
+    let (download_states, item) = (download_states(), LocalItemId::new(5));
+    // Whatever content they were of; a download of it that runs is left to its landing.
     let (first, second) = (fail_download(&download_states, &key(5, "c1")), fail_download(&download_states, &key(5, "c2")));
     let other = fail_download(&download_states, &key(6, "c1"));
     start_anew(&download_states, &key(5, "c3"));
@@ -250,7 +241,7 @@ async fn a_download_anything_but_the_plan_asked_for_goes_on_when_the_plan_withdr
         assert!(!task.is_finished() && download_states.is_downloading(LocalItemId::new(item)), "{asker:?} wants it");
         assert!(!download_states.withdraw_plan(&key, false), "given up once");
         assert_eq!(download_states.begin_landing(&run), Some(decide_landing_condition(&key, None)), "it lands by the content alone");
-        download_states.finish(&run, Ok(()));
+        download_states.finish(&run, Ok(())).answer();
         task.abort();
     }
     // The other way round: a read began it, and the plan joined.
@@ -259,7 +250,7 @@ async fn a_download_anything_but_the_plan_asked_for_goes_on_when_the_plan_withdr
     assert!(download_states.is_landing_for_program(&run));
     assert!(download_states.withdraw_plan(&key(8, "c1"), false));
     assert!(download_states.is_downloading(LocalItemId::new(8)));
-    download_states.finish(&run, Ok(()));
+    download_states.finish(&run, Ok(())).answer();
     assert!(!download_states.is_landing_for_program(&run), "it runs no more");
 }
 
@@ -273,7 +264,7 @@ fn the_plans_asking_stands_once_the_landing_began() {
     assert!(!download_states.withdraw_plan(&key(5, "c1"), false), "the landing has begun");
     assert!(download_states.is_downloading(LocalItemId::new(5)));
     assert!(plan_told.try_recv().is_err(), "nothing is answered yet");
-    download_states.finish(&run, Ok(()));
+    download_states.finish(&run, Ok(())).answer();
     assert_eq!(plan_told.blocking_recv(), Ok(Ok(())));
     // A download that runs no more begins no landing: nothing lands.
     assert_eq!(download_states.begin_landing(&run), None);
@@ -297,7 +288,7 @@ fn a_landing_the_pin_left_closes_a_download_the_plan_alone_asked_for_and_leaves_
     assert_eq!(Arc::strong_count(&file), 1, "a whole file is not kept");
     let (waiter, mut told) = oneshot::channel();
     let (next, _) = start_as(&download_states, &key(5, "c1"), DownloadAsker::FilesInterface, Some(waiter)).expect("a program that asks now starts another download");
-    download_states.finish(&run, Err(libc::EIO));
+    download_states.finish(&run, Err(libc::EIO)).answer();
     assert!(told.try_recv().is_err(), "the closed download's late end is not the program's");
     assert!(download_states.close_unless_asked_beyond_plan(&run), "it runs no more");
     // One a program asked for too is not closed: it lands for the program.
@@ -306,7 +297,7 @@ fn a_landing_the_pin_left_closes_a_download_the_plan_alone_asked_for_and_leaves_
     assert!(download_states.begin_landing(&plan_run).is_some());
     assert!(!download_states.close_unless_asked_beyond_plan(&plan_run));
     assert!(download_states.is_downloading(LocalItemId::new(6)));
-    download_states.finish(&next, Ok(()));
+    download_states.finish(&next, Ok(())).answer();
     assert_eq!(told.blocking_recv(), Ok(Ok(())));
 }
 
@@ -339,13 +330,13 @@ fn an_unfinished_file_the_plan_alone_left_is_let_go_by_itself_and_one_a_program_
     let (run, _) = start_as(&download_states, &key(5, "c1"), plan_pin(), None).unwrap();
     let plans = unnamed_file();
     download_states.begin_writing(&run, Arc::clone(&plans));
-    download_states.finish(&run, Err(libc::EIO));
+    download_states.finish(&run, Err(libc::EIO)).answer();
     // A program asked too, or alone, of the same item.
     let (run, _) = start_as(&download_states, &key(6, "c1"), plan_pin(), None).unwrap();
     assert!(start_as(&download_states, &key(6, "c1"), DownloadAsker::Read, None).is_none());
     let joined = unnamed_file();
     download_states.begin_writing(&run, Arc::clone(&joined));
-    download_states.finish(&run, Err(libc::EIO));
+    download_states.finish(&run, Err(libc::EIO)).answer();
     let read = fail_download(&download_states, &key(5, "c2"));
     assert_eq!(download_states.list_plan_unfinished_items(), BTreeSet::from([LocalItemId::new(5)]));
     download_states.forget_plan_unfinished_files(&BTreeSet::from([LocalItemId::new(5), LocalItemId::new(6)]));
@@ -403,7 +394,7 @@ fn a_download_whose_file_is_whole_keeps_no_unfinished_file_however_it_ends() {
     download_states.begin_writing(&run, Arc::clone(&whole));
     download_states.end_writing(&run);
     assert!(download_states.find_running_download(&key(5, "c1")).is_some(), "a read is answered from it while the download runs");
-    download_states.finish(&run, Err(libc::ENOENT));
+    download_states.finish(&run, Err(libc::ENOENT)).answer();
     assert_eq!(Arc::strong_count(&whole), 1, "the file is let go");
     start_anew(&download_states, &key(5, "c1"));
     // The plan gave it up for a stop, on its way to its landing.
@@ -415,12 +406,12 @@ fn a_download_whose_file_is_whole_keeps_no_unfinished_file_however_it_ends() {
     start_anew(&download_states, &key(6, "c1"));
     // What an older download of the key says of its file changes nothing of the newer one's.
     let older = start_anew(&download_states, &key(7, "c1"));
-    download_states.finish(&older, Ok(()));
+    download_states.finish(&older, Ok(())).answer();
     let newer = start_anew(&download_states, &key(7, "c1"));
     let unfinished = unnamed_file();
     download_states.begin_writing(&newer, Arc::clone(&unfinished));
     download_states.end_writing(&older);
-    download_states.finish(&newer, Err(libc::EIO));
+    download_states.finish(&newer, Err(libc::EIO)).answer();
     assert!(Arc::ptr_eq(&start(&download_states, &key(7, "c1")).unwrap().1.unwrap(), &unfinished));
 }
 
@@ -434,7 +425,7 @@ fn a_download_onedrive_answered_with_another_content_is_remembered_until_the_nex
     download_states.begin_writing(&run, Arc::clone(&file));
     assert!(!download_states.is_another_content(&key(5, "c1")), "nothing is known while it runs");
 
-    download_states.finish_as_another_content(&run);
+    download_states.finish_as_another_content(&run).answer();
 
     assert_eq!(told.blocking_recv(), Ok(Err(libc::ESTALE)));
     assert!(download_states.is_another_content(&key(5, "c1")));
@@ -442,15 +433,15 @@ fn a_download_onedrive_answered_with_another_content_is_remembered_until_the_nex
     assert!(!download_states.is_downloading(LocalItemId::new(5)));
     assert_eq!(Arc::strong_count(&file), 1, "nothing of its file is kept");
     // Said twice, or by a download that runs no more: nothing.
-    download_states.finish_as_another_content(&run);
-    download_states.finish(&run, Ok(()));
+    download_states.finish_as_another_content(&run).answer();
+    download_states.finish(&run, Ok(())).answer();
     assert!(download_states.is_another_content(&key(5, "c1")));
     // Asked again: remembered until OneDrive has answered, not until it is asked.
     let older = start_anew(&download_states, &key(5, "c1"));
     assert!(download_states.is_another_content(&key(5, "c1")), "the download that asks anew has no answer yet");
     assert!(download_states.is_downloading(LocalItemId::new(5)));
     // It ends with no answer, however it ends: remembered as before.
-    download_states.finish(&older, Err(libc::EIO));
+    download_states.finish(&older, Err(libc::EIO)).answer();
     assert!(download_states.is_another_content(&key(5, "c1")), "a failure with no answer");
     let (run, unfinished_file) = start(&download_states, &key(5, "c1")).unwrap();
     assert!(unfinished_file.is_none(), "and no file is gone on from: no answer was written into one");
@@ -464,7 +455,7 @@ fn a_download_onedrive_answered_with_another_content_is_remembered_until_the_nex
     assert!(download_states.is_another_content(&key(5, "c1")), "what a download that runs no more accepted changes nothing");
     // An answer that states another content again: remembered still.
     let run = start_anew(&download_states, &key(5, "c1"));
-    download_states.finish_as_another_content(&run);
+    download_states.finish_as_another_content(&run).answer();
     assert!(download_states.is_another_content(&key(5, "c1")));
     // An answer of the key's content: void from that answer on, while the download runs.
     let run = start_anew(&download_states, &key(5, "c1"));
@@ -472,13 +463,13 @@ fn a_download_onedrive_answered_with_another_content_is_remembered_until_the_nex
     assert!(download_states.is_another_content(&key(5, "c1")), "an older download of the key says nothing of this one");
     download_states.forget_another_content(&run);
     assert!(!download_states.is_another_content(&key(5, "c1")));
-    download_states.finish(&run, Err(libc::EIO));
+    download_states.finish(&run, Err(libc::EIO)).answer();
     assert!(!download_states.is_another_content(&key(5, "c1")), "a failure after an answer of the key's content");
     // Forgotten with the item, also while the next download has no answer.
-    download_states.finish_as_another_content(&start_anew(&download_states, &key(5, "c1")));
+    download_states.finish_as_another_content(&start_anew(&download_states, &key(5, "c1"))).answer();
     download_states.forget_item(LocalItemId::new(5));
     assert!(!download_states.is_another_content(&key(5, "c1")));
-    download_states.finish_as_another_content(&start_anew(&download_states, &key(5, "c1")));
+    download_states.finish_as_another_content(&start_anew(&download_states, &key(5, "c1"))).answer();
     let _run = start_anew(&download_states, &key(5, "c1"));
     download_states.forget_item(LocalItemId::new(5));
     assert!(!download_states.is_another_content(&key(5, "c1")));
@@ -498,7 +489,7 @@ fn a_download_asked_for_after_the_stop_is_not_started() {
     assert!(matches!(download_states.start_or_join(&key(5, "c1"), &DownloadAsker::Read, None), ItemDownloadStart::Stopped));
     assert!(!download_states.is_downloading(LocalItemId::new(5)) && !download_states.is_downloading(LocalItemId::new(6)));
     // What the aborted download still says changes nothing.
-    download_states.finish(&running, Ok(()));
+    download_states.finish(&running, Ok(())).answer();
     assert!(!download_states.is_downloading(LocalItemId::new(5)));
 }
 
@@ -526,26 +517,32 @@ async fn a_download_of_the_plans_is_told_when_anything_else_asks_for_it() {
     let run = start_anew(&download_states, &key(9, "c1"));
     assert!(is_told(&run));
     // One that runs no more is never told: its task ends, or is aborted.
-    download_states.finish(&run, Ok(()));
+    download_states.finish(&run, Ok(())).answer();
     assert!(!is_told(&run));
 }
 
 #[test]
-fn the_count_of_bytes_read_as_ranges_starts_over_once_it_reached_the_threshold() {
-    let download_states = download_states();
-    let item = LocalItemId::new(5);
-    assert!(!download_states.count_bytes_read(item, 99, 1000));
-    assert!(download_states.count_bytes_read(item, 1, 1000), "100 bytes of it were read: a download is started");
-    // The download ended without landing, or still runs: the next reads start none.
-    assert!(!download_states.count_bytes_read(item, 4, 1000));
-    assert!(!download_states.count_bytes_read(item, 95, 1000));
-    assert!(download_states.count_bytes_read(item, 1, 1000), "as many bytes read again");
+fn the_whole_download_is_due_by_the_bytes_read_at_a_read_and_by_the_whole_file_at_an_open() {
+    const DOWNLOAD_AFTER: u64 = 100;
+    // (what happened, the bytes read by then, the file's size, `download_after`): whether the whole download is due.
+    let cases = [
+        ("an empty file at its open: 0 of 0 bytes is the whole file", FileReading::Opened, 0, 0, DOWNLOAD_AFTER, true),
+        ("a file that is not empty at its open", FileReading::Opened, 0, 30, DOWNLOAD_AFTER, false),
+        ("a small file read whole", FileReading::Read { bytes: 10 }, 30, 30, DOWNLOAD_AFTER, true),
+        ("a big file whose bytes read reach download_after", FileReading::Read { bytes: 40 }, 100, 1000, DOWNLOAD_AFTER, true),
+        ("a peek at a big file", FileReading::Read { bytes: 60 }, 60, 1000, DOWNLOAD_AFTER, false),
+        ("download_after 0, at the open", FileReading::Opened, 0, 1000, 0, false),
+        ("download_after 0, at the first read", FileReading::Read { bytes: 1 }, 1, 1000, 0, true),
+    ];
+    for (case, reading, bytes_read, file_size, download_after, is_due) in cases {
+        assert_eq!(is_whole_download_due(reading, bytes_read, file_size, download_after), is_due, "{case}");
+    }
 }
 
 #[test]
 fn no_more_than_the_latest_contents_onedrive_answered_with_another_are_remembered() {
     let download_states = download_states();
-    let answer_with_another_content = |item: i64| download_states.finish_as_another_content(&start_anew(&download_states, &key(item, "c1")));
+    let answer_with_another_content = |item: i64| download_states.finish_as_another_content(&start_anew(&download_states, &key(item, "c1"))).answer();
     let count_remembered = |items: std::ops::Range<i64>| items.filter(|item| download_states.is_another_content(&key(*item, "c1"))).count();
     let kept = ANOTHER_CONTENTS_REMEMBERED as i64;
     (0..kept).for_each(answer_with_another_content);
@@ -572,16 +569,16 @@ fn the_failure_of_a_download_onedrive_did_not_answer_is_kept_with_what_is_rememb
     let key = key(5, "c1");
     let failed_asking = || download_states.find_another_content(&key).map(|remembered| remembered.failed_asking);
     assert_eq!(failed_asking(), None, "nothing is remembered of the key");
-    download_states.finish_as_another_content(&start_anew(&download_states, &key));
+    download_states.finish_as_another_content(&start_anew(&download_states, &key)).answer();
     assert_eq!(failed_asking(), Some(None), "OneDrive answered its last download");
 
     // A download that fails with no answer: its errno stands for the key, also while
     // the next one runs and has no answer.
-    download_states.finish(&start_anew(&download_states, &key), Err(libc::EIO));
+    download_states.finish(&start_anew(&download_states, &key), Err(libc::EIO)).answer();
     assert_eq!(failed_asking(), Some(Some(libc::EIO)));
     let run = start_anew(&download_states, &key);
     assert_eq!(failed_asking(), Some(Some(libc::EIO)), "what the running download is held against at its end");
-    download_states.finish(&run, Err(libc::ESTALE));
+    download_states.finish(&run, Err(libc::ESTALE)).answer();
     assert_eq!(failed_asking(), Some(Some(libc::ESTALE)), "the last failure");
 
     // A download that was given up or dropped failed with nothing: as before it.
@@ -593,16 +590,16 @@ fn the_failure_of_a_download_onedrive_did_not_answer_is_kept_with_what_is_rememb
     assert_eq!(failed_asking(), Some(Some(libc::ESTALE)));
 
     // OneDrive answers with another content again: no failure stands.
-    download_states.finish_as_another_content(&start_anew(&download_states, &key));
+    download_states.finish_as_another_content(&start_anew(&download_states, &key)).answer();
     assert_eq!(failed_asking(), Some(None));
 
     // An answer of the key's content voids all of it; a failure after it is of a key
     // nothing is remembered of.
-    download_states.finish(&start_anew(&download_states, &key), Err(libc::EIO));
+    download_states.finish(&start_anew(&download_states, &key), Err(libc::EIO)).answer();
     let run = start_anew(&download_states, &key);
     download_states.forget_another_content(&run);
     assert_eq!(failed_asking(), None);
-    download_states.finish(&run, Err(libc::EIO));
+    download_states.finish(&run, Err(libc::EIO)).answer();
     assert_eq!(failed_asking(), None);
 }
 
@@ -634,13 +631,13 @@ fn the_unfinished_files_are_those_of_the_running_downloads_that_are_not_whole_an
     let another = start_anew(&download_states, &key(8, "c4"));
     let another_file = unnamed_file();
     download_states.begin_writing(&another, Arc::clone(&another_file));
-    download_states.finish_as_another_content(&another);
+    download_states.finish_as_another_content(&another).answer();
     let files = [(5, &running_file), (6, &failed_file), (7, &whole_file), (8, &another_file)];
     assert_eq!(list(&download_states, &files), [5, 6]);
 
     // The running one landed: gone. The failed one is gone on from: its file is the running download's.
     download_states.end_writing(&running);
-    download_states.finish(&running, Ok(()));
+    download_states.finish(&running, Ok(())).answer();
     let (again, unfinished_file) = start(&download_states, &key(6, "c2")).expect("no download of it runs");
     assert!(unfinished_file.is_some_and(|file| Arc::ptr_eq(&file, &failed_file)));
     assert_eq!(list(&download_states, &files), Vec::<i64>::new(), "a download that goes on has no file before it writes into it");
@@ -649,7 +646,7 @@ fn the_unfinished_files_are_those_of_the_running_downloads_that_are_not_whole_an
     // What is kept of an item goes with it: the file of a download that failed, not that of one that runs, which is left to its landing.
     download_states.forget_item(LocalItemId::new(6));
     assert_eq!(list(&download_states, &files), [6]);
-    download_states.finish(&again, Err(libc::EIO));
+    download_states.finish(&again, Err(libc::EIO)).answer();
     assert_eq!(list(&download_states, &files), [6]);
     download_states.forget_item(LocalItemId::new(6));
     assert_eq!(list(&download_states, &files), Vec::<i64>::new());

@@ -1,3 +1,4 @@
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;
 
 use konedrive_dbus::rows::Transfer;
@@ -5,7 +6,7 @@ use zbus::zvariant::Value;
 
 use super::*;
 use crate::status::transfers::Transfers as Downloads;
-use crate::status::snapshot::SyncStateHandle;
+use crate::status::snapshot::{RootState, SyncStateHandle};
 
 /// A download moves its `Downloads` entry on with every
 /// read, and a listing the counters with every page, but what goes on
@@ -68,13 +69,13 @@ async fn the_overall_state_is_sent_when_it_changes_and_not_again_when_it_does_no
     let log = Arc::clone(&sent);
     let (mut states, mut accounts, mut downloads) = (state.subscribe(), account.subscribe(), transfers.subscribe());
     let shown = seen(&mut states, &mut accounts, &mut downloads);
-    tokio::spawn(decide(states, accounts, downloads, shown, Sent::default(), move |changed| {
+    tokio::spawn(emit_at_once(states, accounts, downloads, shown, Sent::default(), move |changed| {
         log.lock().unwrap().push(changed);
         std::future::ready(())
     }));
     // The messages sent since the last call that say something of the whole: each the
-    // decided properties it carries. The counters sent ahead of an `Overall` are another
-    // test's.
+    // decided properties it carries. The counters sent ahead of an `Overall`, and what is
+    // sent at once with it, are other tests'.
     let mut read = 0;
     let mut since = |sent: &Mutex<Vec<Changed>>| -> Vec<Vec<(&'static str, Value<'static>)>> {
         let sent = sent.lock().unwrap();
@@ -82,8 +83,8 @@ async fn the_overall_state_is_sent_when_it_changes_and_not_again_when_it_does_no
             .iter()
             .filter(|message| message.get(FOLDER_INTERFACE_NAME).is_some_and(|folder| DECIDED.iter().any(|row| folder.contains_key(row.name()))))
             .map(|message| {
-                assert_eq!(message.keys().copied().collect::<Vec<_>>(), [FOLDER_INTERFACE_NAME]);
-                let mut properties: Vec<_> = message[FOLDER_INTERFACE_NAME].iter().map(|(name, value)| (*name, value.try_clone().unwrap())).collect();
+                let decided = message[FOLDER_INTERFACE_NAME].iter().filter(|(name, _)| DECIDED.iter().any(|row| row.name() == **name));
+                let mut properties: Vec<_> = decided.map(|(name, value)| (*name, value.try_clone().unwrap())).collect();
                 properties.sort_by_key(|(name, _)| *name);
                 properties
             })
@@ -151,7 +152,7 @@ async fn the_overall_state_is_sent_when_it_changes_and_not_again_when_it_does_no
 }
 
 /// The reason never arrives ahead of its count: a first conflict while the coalescing task
-/// waits out its 250 ms is announced with its count first, and the reason after it. The
+/// waits out its 250 ms is emitted with its count first, and the reason after it. The
 /// count is not sent a second time when the wait is over.
 #[tokio::test(start_paused = true)]
 async fn a_reason_is_not_sent_ahead_of_the_count_it_speaks_of() {
@@ -175,7 +176,7 @@ async fn a_reason_is_not_sent_ahead_of_the_count_it_speaks_of() {
     let from = seen(&mut states, &mut accounts, &mut downloads);
     let counters: Sent = Arc::new(tokio::sync::Mutex::new(from.clone()));
     let log = Arc::clone(&sent);
-    tokio::spawn(decide(states, accounts, downloads, from, Arc::clone(&counters), move |changed| {
+    tokio::spawn(emit_at_once(states, accounts, downloads, from, Arc::clone(&counters), move |changed| {
         log.lock().unwrap().push(changed);
         std::future::ready(())
     }));
@@ -211,4 +212,55 @@ async fn a_reason_is_not_sent_ahead_of_the_count_it_speaks_of() {
     settle().await;
     assert_eq!(carrying(CONFLICTS_INTERFACE_NAME, "Count").last(), Some(&(3, Value::from(2u32))));
     assert_eq!(carrying(FOLDER_INTERFACE_NAME, "Overall").len(), 1);
+}
+
+/// What one change says of the folder and of the account as a whole goes out in one message:
+/// a pause's `Paused` with the `Overall` it gives, an error's `LastError` with its `Trouble`.
+/// A client never reads the one without the other.
+#[tokio::test(start_paused = true)]
+async fn what_a_change_says_of_the_folder_and_of_the_whole_goes_out_in_one_message() {
+    use konedrive_dbus::overall::{Overall, Reason};
+    use konedrive_dbus::FOLDER_INTERFACE_NAME;
+
+    use crate::account::state::{SignInState, StateHandle};
+    use crate::status::sync_trouble::{CycleError, SyncTrouble};
+
+    let state = SyncStateHandle::new(SyncSnapshot::default());
+    state.update(|s| {
+        s.folder.root_path = "/home/u/OneDrive".into();
+        s.folder.root_state = RootState::Ready;
+    });
+    let account = StateHandle::new(AccountSnapshot::default());
+    account.update(|s| s.state = SignInState::SignedIn);
+    let transfers = Downloads::default();
+    let sent: Arc<Mutex<Vec<Changed>>> = Arc::default();
+    let log = Arc::clone(&sent);
+    let (mut states, mut accounts, mut downloads) = (state.subscribe(), account.subscribe(), transfers.subscribe());
+    let shown = seen(&mut states, &mut accounts, &mut downloads);
+    tokio::spawn(emit_at_once(states, accounts, downloads, shown, Sent::default(), move |changed| {
+        log.lock().unwrap().push(changed);
+        std::future::ready(())
+    }));
+    let settle = || tokio::time::sleep(Duration::from_millis(10));
+    // The folder's part of each message sent since the last call.
+    let taken = || -> Vec<HashMap<&'static str, Value<'static>>> {
+        std::mem::take(&mut *sent.lock().unwrap()).into_iter().map(|mut message| message.remove(FOLDER_INTERFACE_NAME).unwrap_or_default()).collect()
+    };
+    let names = |message: &HashMap<&'static str, Value<'static>>| message.keys().copied().collect::<BTreeSet<_>>();
+
+    state.update(|s| s.pause.paused_until = Some(0));
+    settle().await;
+    let paused = taken();
+    assert_eq!(paused.len(), 1, "{paused:?}");
+    assert_eq!((&paused[0]["Paused"], &paused[0]["Overall"]), (&Value::from(true), &Value::from(Overall::from(Reason::Paused))));
+
+    state.update(|s| {
+        s.pause.paused_until = None;
+        s.cycle.sync_trouble = Some(SyncTrouble::Cycle(CycleError::Offline("timed out".into())));
+    });
+    settle().await;
+    let failed = taken();
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(names(&failed[0]).is_superset(&BTreeSet::from(["Paused", "LastError", "Overall", "Trouble"])), "{failed:?}");
+    assert_eq!(failed[0]["Overall"], Value::from(Overall::from(Reason::Unreachable)));
 }

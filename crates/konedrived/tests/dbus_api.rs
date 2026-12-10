@@ -115,6 +115,33 @@ async fn sign_in_and_out_over_dbus() {
     assert_eq!(s.wallet.current(&item), None);
 }
 
+/// One change of the account's state is one `PropertiesChanged`, carrying every property it
+/// changed with the value the daemon answers: a client never reads `signed-out` with the
+/// name of the account that signed out, nor a name without its email, nor half a quota
+/// (#363). Changes that come close together may go out as one; one is never split.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_of_the_account_is_one_properties_changed() {
+    let s = setup(Duration::from_secs(10)).await;
+    let properties = account_properties(&s.client, s.proxy.inner().path()).await;
+    let mut changes = properties.receive_properties_changed().await.unwrap();
+
+    let url = s.proxy.begin_sign_in().await.unwrap();
+    assert_eq!(simulate_browser(&url, "code=good-code").await.status(), 200);
+    // The profile is one change, and the quota read after it another.
+    let named = receive_carrying(&mut changes, "DisplayName", "Test User".into()).await;
+    assert_carried(&properties, &named, &["DisplayName", "Email"]).await;
+    let quota = match named.contains_key("QuotaTotal") {
+        true => named,
+        false => receive_carrying(&mut changes, "QuotaTotal", 5368709120u64.into()).await,
+    };
+    assert_carried(&properties, &quota, &["QuotaTotal", "QuotaUsed"]).await;
+
+    s.proxy.sign_out().await.unwrap();
+    let signed_out = receive_carrying(&mut changes, "State", "signed-out".into()).await;
+    assert_carried(&properties, &signed_out, &["State", "DisplayName", "Email", "QuotaTotal", "QuotaUsed"]).await;
+    assert_eq!(signed_out["DisplayName"], zbus::zvariant::Value::from("").try_to_owned().unwrap(), "the name goes with the state");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn introspection_matches_the_checked_in_xml() {
     let s = setup(Duration::from_secs(5)).await;

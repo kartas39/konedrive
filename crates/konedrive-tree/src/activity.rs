@@ -125,7 +125,7 @@ impl TreeStore {
     /// Appends `events` to the activity log and drops all but
     /// the newest [`ACTIVITY_KEPT`], in one transaction.
     pub fn add_activity(&mut self, events: &[ActivityRow]) -> Result<(), TreeError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.begin_write()?;
         for event in events {
             tx.execute(
                 "INSERT INTO activity (at, kind, path, detail) VALUES (?1, ?2, ?3, ?4)",

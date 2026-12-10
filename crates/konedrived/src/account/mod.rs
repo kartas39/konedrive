@@ -442,6 +442,14 @@ impl AccountService {
     /// account may not write included ([`FolderAccount::recheck_mode`]). The folder follows
     /// `Mode` (`crate::account_folder::mode::watch_account`).
     fn recompute_mode(&self) {
+        self.update_with_mode(|_| {});
+    }
+
+    /// `change` made to the account's state and the mode worked out again after it
+    /// ([`recompute_mode`](Self::recompute_mode)), in ONE update: a client never reads the
+    /// change with the mode, or the `LastError`, from before it — a sign-out's `signed-out`
+    /// with `read-write`, say.
+    fn update_with_mode(&self, change: impl FnOnce(&mut state::AccountSnapshot)) {
         // The mode and the recorded drive, from one reading of the file. A
         // file that cannot be read now fails closed: read-only, and `LastError` says why when
         // the file last read said read-write.
@@ -451,6 +459,7 @@ impl AccountService {
         let WriteStanding { mode: configured, recorded_drive: recorded } =
             standing.unwrap_or(WriteStanding { mode: Mode::ReadOnly, recorded_drive: None });
         self.state.update(|s| {
+            change(s);
             let granted = grants_writes(&s.granted_scopes);
             let same_drive = recorded.as_ref().is_some_and(|drive| *drive == s.live_drive);
             s.mode = if configured == Mode::ReadWrite && same_drive && granted { Mode::ReadWrite } else { Mode::ReadOnly };
@@ -566,7 +575,7 @@ impl AccountService {
                 // name and this call (D-Bus activation) must not be clobbered back to
                 // `SignedIn` by a wallet check that predates it. The cached info is still
                 // published either way, atomically with the (possibly no-op) transition.
-                self.state.update(|s| {
+                self.update_with_mode(|s| {
                     if s.state == SignInState::SignedOut {
                         s.state = SignInState::SignedIn;
                     }
@@ -581,7 +590,6 @@ impl AccountService {
                         s.live_drive = info.drive_id.clone();
                     }
                 });
-                self.recompute_mode();
                 let this = Arc::clone(self);
                 tokio::spawn(async move { this.refresh_account_info().await });
             }

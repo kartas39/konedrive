@@ -5,7 +5,8 @@
 //! directory — the folder on disk — holds only the downloaded copies and what the user made
 //! here, and is reached through the descriptor opened before the mount, never through the
 //! mount. A file with no downloaded copy is read by fetching the bytes asked for from OneDrive
-//! as a range, and once more than a threshold of it was read it is downloaded whole.
+//! as a range, and it is downloaded whole once its whole download is due: once `download_after`
+//! bytes of it were read through one open, or the whole of a smaller file.
 //!
 //! The mount is built of parts that own their state, each usable and tested without a mount;
 //! [`ItemMount`] holds them (`item_mount/build_order.rs` has the order they are built in).

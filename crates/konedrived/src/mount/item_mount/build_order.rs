@@ -16,7 +16,7 @@
 //!    `PlaceChanges::remove_aside_entries`: what is still set aside then goes (before
 //!    it, the entry the check is to put back would be deleted);
 //! 4. `ReadConnections::new(store_path)`; `ItemHandles::new`;
-//!    `ItemDownloadStates::new(download_after)`;
+//!    `ItemDownloadStates::new`;
 //! 5. `ItemInotifyBridge::new` (its queue; its thread starts when the mount is served),
 //!    and the store's watcher of the counts below each directory given to it
 //!    (`TreeStore::watch_counts_below`: a folder whose emblem may have changed is
@@ -109,7 +109,7 @@ fn build_over(backing_directory: Arc<BackingDirectory>, setup: ItemMountSetup, r
 
     let read_connections = Arc::new(ReadConnections::new(store_path.clone()));
     let item_handles = Arc::new(ItemHandles::new());
-    let download_states = Arc::new(ItemDownloadStates::new(download_after));
+    let download_states = Arc::new(ItemDownloadStates::new());
 
     let inotify_bridge = Arc::new(ItemInotifyBridge::new(folder.clone()));
     watch_counts_below(&store, &inotify_bridge, &mount_take_down)?;
@@ -202,6 +202,7 @@ fn build_over(backing_directory: Arc<BackingDirectory>, setup: ItemMountSetup, r
         free_up,
         Arc::clone(&access_mode_switch),
         store.clone(),
+        download_after,
     );
     let mount = ItemMount {
         backing_directory,

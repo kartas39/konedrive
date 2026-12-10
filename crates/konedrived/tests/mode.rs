@@ -846,6 +846,25 @@ async fn a_read_write_account_signing_in_again_is_pinned_to_its_email() {
     s.account.cancel_sign_in().await.unwrap();
 }
 
+/// A read-write account that signs out is read-only from then on, and says so in the
+/// message that says it signed out: a client never reads `signed-out` with `read-write`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_write_account_signing_out_says_its_mode_with_its_state() {
+    let s = signed_in(&[]).await;
+    let url = s.account.set_mode("read-write", false).await.unwrap();
+    simulate_browser(&url, "code=rw-code").await;
+    let account = &s.account;
+    eventually("read-write", || async move { account.mode().await.unwrap() == "read-write" }).await;
+    let client = s.account.inner().connection().clone();
+    let properties = account_properties(&client, s.account.inner().path()).await;
+    let mut changes = properties.receive_properties_changed().await.unwrap();
+
+    s.account.sign_out().await.unwrap();
+    let signed_out = receive_carrying(&mut changes, "State", "signed-out".into()).await;
+    assert_carried(&properties, &signed_out, &["State", "Mode"]).await;
+    assert_eq!(signed_out["Mode"], zbus::zvariant::Value::from("read-only").try_to_owned().unwrap());
+}
+
 /// The mode and the recorded drive come from one reading of `config.toml`,
 /// taken again each time. A file that cannot be read fails closed — read-only, and
 /// `LastError` says why — and a hand edit of the mode counts at the next look.

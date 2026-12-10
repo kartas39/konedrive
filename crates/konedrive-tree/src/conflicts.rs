@@ -30,7 +30,7 @@ impl TreeStore {
     /// Records the copies kept: `(at, original, kept_copy)`, full paths. A copy kept at
     /// a path again replaces its row.
     pub fn add_conflicts(&mut self, conflicts: &[ConflictRow]) -> Result<(), TreeError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.begin_write()?;
         for c in conflicts {
             tx.execute(
                 "INSERT INTO conflicts (kept_copy, at, original) VALUES (?1, ?2, ?3)
@@ -67,7 +67,7 @@ impl TreeStore {
     /// Deletes the conflicts whose kept copies are at `kept_copies`, in one
     /// transaction; how many there were.
     pub fn remove_conflicts(&mut self, kept_copies: &[String]) -> Result<usize, TreeError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.begin_write()?;
         let mut removed = 0;
         {
             let mut delete = tx.prepare_cached("DELETE FROM conflicts WHERE kept_copy = ?1")?;

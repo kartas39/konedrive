@@ -8,9 +8,9 @@
 //! download of its key it is, whether anything but the plan asked for it, whether the
 //! plan asks for it — and from which versions, where the plan started it —, and whether
 //! its landing has begun; of an unfinished file kept, whether the plan alone left it;
-//! whether the mount stopped; and how many bytes of each item were read as ranges since
-//! the last download a read started. Changed by the downloader, by read and by the
-//! plan's steps towards the folder alone, through the functions here; no I/O.
+//! and whether the mount stopped. Changed by the downloader, by read and by the plan's
+//! steps towards the folder alone, through the functions here; no I/O. The bytes read as
+//! ranges are counted by each reader's handle (`item_handles::BytesReadAsRanges`), not here.
 //!
 //! **Answers for:** who dedups (a download of the same
 //! item and content that runs is joined, whoever asks: a read, an open for writing,
@@ -54,7 +54,7 @@
 // test: an_asking_for_another_content_of_the_item_starts_another_download
 // test: every_waiter_is_answered_when_the_download_ends_however_it_ends
 // test: a_failed_download_keeps_its_unfinished_file_for_the_next_asking_of_that_content
-// test: the_bytes_read_as_ranges_reach_the_threshold_once_and_are_forgotten_with_the_item
+// test: the_unfinished_files_of_an_item_are_forgotten_with_it
 // test: every_download_is_aborted_and_its_waiters_answered_when_the_mount_stops
 // test: a_download_only_the_plan_asked_for_is_aborted_when_the_plan_withdraws_and_an_asking_after_it_starts_another
 // test: a_download_anything_but_the_plan_asked_for_goes_on_when_the_plan_withdraws_and_lands_by_the_content_alone
@@ -67,7 +67,7 @@
 // test: a_download_onedrive_answered_with_another_content_is_remembered_until_the_next_download_of_the_key_is_answered
 // test: a_download_asked_for_after_the_stop_is_not_started
 // test: a_download_of_the_plans_is_told_when_anything_else_asks_for_it
-// test: the_count_of_bytes_read_as_ranges_starts_over_once_it_reached_the_threshold
+// test: the_whole_download_is_due_by_the_bytes_read_at_a_read_and_by_the_whole_file_at_an_open
 // test: no_more_than_the_latest_contents_onedrive_answered_with_another_are_remembered
 // test: the_failure_of_a_download_onedrive_did_not_answer_is_kept_with_what_is_remembered_of_its_key
 // test: a_handle_kept_after_the_abort_aborts_its_own_task_and_leaves_the_next_download_of_the_key
@@ -107,8 +107,9 @@ pub(crate) struct DownloadKey {
 /// download is the plan's, and from which versions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum DownloadAsker {
-    /// A read: at the threshold of bytes read as ranges, with no waiter; and of a content
-    /// OneDrive stated another one for in its answer to the last download, with one.
+    /// A read: when the whole download is due, at a read as ranges or at an open
+    /// ([`is_whole_download_due`]), with no waiter; and of a content OneDrive stated
+    /// another one for in its answer to the last download, with one.
     Read,
     /// An open for writing, or a truncation, of a file that is not on disk.
     OpenForWriting,
@@ -331,17 +332,14 @@ pub(super) fn decide_landing_condition(key: &DownloadKey, planned_from: Option<&
 /// The download states of one mount.
 pub(crate) struct ItemDownloadStates {
     states: std::sync::Mutex<States>,
-    bytes_read_as_ranges: std::sync::Mutex<HashMap<LocalItemId, u64>>,
-    /// `[transfers] download_after`.
-    download_after: u64,
     /// The number of the download started last.
     last_run_number: AtomicU64,
 }
 
 impl ItemDownloadStates {
     /// No download runs. Made by the mount's build.
-    pub(super) fn new(download_after: u64) -> Self {
-        ItemDownloadStates { states: std::sync::Mutex::default(), bytes_read_as_ranges: std::sync::Mutex::default(), download_after, last_run_number: AtomicU64::new(0) }
+    pub(super) fn new() -> Self {
+        ItemDownloadStates { states: std::sync::Mutex::default(), last_run_number: AtomicU64::new(0) }
     }
 
     /// A download of `key` is asked for by `asker`: joined when one runs, started
@@ -591,56 +589,50 @@ impl ItemDownloadStates {
         }
     }
 
-    /// The download `run` ended: its waiters are answered `outcome` (the errno of a
-    /// failure); a failure keeps the unfinished file, unless it is whole
-    /// ([`end_writing`](Self::end_writing)) — or, where the download accepted no answer
-    /// of OneDrive, what was remembered of the key before it
-    /// ([`is_another_content`](Self::is_another_content)), with this failure's errno as
-    /// the failure that stands for the key
+    /// The download `run` ended: from here on it runs no more
+    /// ([`is_downloading`](Self::is_downloading) says so), and its waiters are to hear
+    /// `outcome` (the errno of a failure) — answered by the caller once it told the end
+    /// to whoever watches the folder ([`WaitersToAnswer::answer`]). A failure keeps the
+    /// unfinished file, unless it is whole ([`end_writing`](Self::end_writing)) — or,
+    /// where the download accepted no answer of OneDrive, what was remembered of the key
+    /// before it ([`is_another_content`](Self::is_another_content)), with this failure's
+    /// errno as the failure that stands for the key
     /// ([`find_another_content`](Self::find_another_content)). Nothing for a download
-    /// that runs no more — it was aborted, or this is said twice.
-    pub(super) fn finish(&self, run: &DownloadRun, outcome: Result<(), i32>) {
+    /// that runs no more — it was aborted, or this is said twice: no waiter to answer.
+    pub(super) fn finish(&self, run: &DownloadRun, outcome: Result<(), i32>) -> WaitersToAnswer {
         let key = &run.key;
+        let nobody = WaitersToAnswer { waiters: Vec::new(), outcome };
         let waiters = {
             let mut states = crate::panic::lock(&self.states);
             if !is_running(&states.by_key, run) {
-                return;
+                return nobody;
             }
-            let Some(taken) = take_running(&mut states.by_key, key) else { return };
+            let Some(taken) = take_running(&mut states.by_key, key) else { return nobody };
             if let Err(errno) = outcome {
                 keep_left_by_download(&mut states.by_key, key, &taken, Some(errno));
             }
             taken.waiters
         };
-        if outcome.is_ok() {
-            // Downloaded: what was read of it as ranges counts no more.
-            crate::panic::lock(&self.bytes_read_as_ranges).remove(&key.item);
-        }
-        for waiter in waiters {
-            let _ = waiter.send(outcome);
-        }
+        WaitersToAnswer { waiters, outcome }
     }
 
     /// The download `run` ended because OneDrive stated another content of the item than
-    /// the key's in an answer to it: its waiters are answered `ESTALE`, nothing of its
-    /// file is kept, and the key is remembered as such
+    /// the key's in an answer to it: from here on it runs no more, its waiters are to
+    /// hear `ESTALE` ([`WaitersToAnswer::answer`], as for [`finish`](Self::finish)),
+    /// nothing of its file is kept, and the key is remembered as such
     /// ([`is_another_content`](Self::is_another_content)), among the latest
     /// [`ANOTHER_CONTENTS_REMEMBERED`]. Nothing for a download that runs no more. A
     /// download OneDrive answered with no such file, or with nothing to tell the content
     /// by, did not end so: it failed ([`finish`](Self::finish)).
-    pub(super) fn finish_as_another_content(&self, run: &DownloadRun) {
-        let waiters = {
-            let mut states = crate::panic::lock(&self.states);
-            if !is_running(&states.by_key, run) {
-                return;
-            }
-            let Some(taken) = take_running(&mut states.by_key, &run.key) else { return };
-            remember_another_content(&mut states.by_key, &run.key, AnotherContentFact { number: run.number, failed_asking: None });
-            taken.waiters
-        };
-        for waiter in waiters {
-            let _ = waiter.send(Err(libc::ESTALE));
+    pub(super) fn finish_as_another_content(&self, run: &DownloadRun) -> WaitersToAnswer {
+        let nobody = WaitersToAnswer { waiters: Vec::new(), outcome: Err(libc::ESTALE) };
+        let mut states = crate::panic::lock(&self.states);
+        if !is_running(&states.by_key, run) {
+            return nobody;
         }
+        let Some(taken) = take_running(&mut states.by_key, &run.key) else { return nobody };
+        remember_another_content(&mut states.by_key, &run.key, AnotherContentFact { number: run.number, failed_asking: None });
+        WaitersToAnswer { waiters: taken.waiters, ..nobody }
     }
 
     /// Whether OneDrive stated another content than the key's in the last answer it
@@ -732,24 +724,9 @@ impl ItemDownloadStates {
         crate::panic::lock(&self.states).by_key.iter().any(|(key, state)| key.item == item && matches!(state, State::Running { .. }))
     }
 
-    /// `bytes` more of `item` were read as ranges; whether that reaches the threshold at
-    /// which the file is downloaded whole ([`reaches_download_threshold`]).
-    /// The count starts over once it answered yes: a download that ends without landing
-    /// is not started again by the next read, but by as many bytes read again.
-    pub(super) fn count_bytes_read(&self, item: LocalItemId, bytes: u64, file_size: u64) -> bool {
-        let mut bytes_read_as_ranges = crate::panic::lock(&self.bytes_read_as_ranges);
-        let bytes_read = bytes_read_as_ranges.entry(item).or_default();
-        *bytes_read += bytes;
-        let is_reached = reaches_download_threshold(*bytes_read, self.download_after, file_size);
-        if is_reached {
-            bytes_read_as_ranges.remove(&item);
-        }
-        is_reached
-    }
-
     /// Nothing is kept of `item` any more: its row is gone, or it shows another content.
     /// Called by the steps towards the folder that remove an item or take OneDrive's
-    /// content: no count of bytes read outlives its item.
+    /// content.
     pub(crate) fn forget_item(&self, item: LocalItemId) {
         // The unfinished files of every content of it, and what was remembered of each; a
         // download of it that runs is left to its landing, which finds the row changed.
@@ -762,7 +739,6 @@ impl ItemDownloadStates {
             }
             State::Failed { .. } | State::AnotherContent { .. } => key.item != item,
         });
-        crate::panic::lock(&self.bytes_read_as_ranges).remove(&item);
     }
 
     /// The items of the unfinished files kept that the plan alone left: by a download the
@@ -796,6 +772,26 @@ impl ItemDownloadStates {
 /// errno it failed with.
 pub(super) type Waiter = oneshot::Sender<Result<(), i32>>;
 
+/// The waiters of a download that ended, with what they hear: answered by
+/// [`answer`](Self::answer), which the downloader calls once it told the end to whoever
+/// watches the folder — a waiter hears the end after everything else was told of it.
+/// Made by [`ItemDownloadStates::finish`] and
+/// [`ItemDownloadStates::finish_as_another_content`].
+#[must_use = "the waiters hear nothing until `answer` is called"]
+pub(super) struct WaitersToAnswer {
+    waiters: Vec<Waiter>,
+    outcome: Result<(), i32>,
+}
+
+impl WaitersToAnswer {
+    /// Each waiter hears the download's end.
+    pub(super) fn answer(self) {
+        for waiter in self.waiters {
+            let _ = waiter.send(self.outcome);
+        }
+    }
+}
+
 /// The file a running download writes into, and how far it is written in order.
 #[derive(Debug, Clone)]
 pub(super) struct RunningDownloadFile {
@@ -803,11 +799,32 @@ pub(super) struct RunningDownloadFile {
     pub(super) written_up_to: u64,
 }
 
-/// Whether `bytes_read` bytes of a file `file_size` long, read as ranges, are enough for the
-/// whole file to be downloaded. A file smaller than `download_after` is downloaded once all
-/// of it was read: it would be fetched again at every read otherwise.
-pub(super) fn reaches_download_threshold(bytes_read: u64, download_after: u64, file_size: u64) -> bool {
-    bytes_read >= download_after.min(file_size)
+/// What a program did with a file that is not on disk, as the rule of its whole download
+/// counts it (`docs/design/mount.md` §5.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FileReading {
+    /// The file was opened to be read.
+    Opened,
+    /// `bytes` of it were read as ranges.
+    Read { bytes: u64 },
+}
+
+/// Whether the whole of a file `file_size` long is to be downloaded after `reading`,
+/// `bytes_read` bytes of it having been read as ranges through the open by then, this
+/// reading's counted in (`item_handles::BytesReadAsRanges`). Pure.
+///
+/// - At a read: once the bytes read reach `download_after`, or the whole file when it is
+///   smaller — it would be fetched again at every read otherwise. `download_after` 0
+///   downloads at the first read.
+/// - At an open, through which nothing was read yet: once the whole file was read, which
+///   is so of an empty file alone, whose reads never ask for a byte: its open is all a
+///   program does with it. An open reads nothing, so `download_after` 0 does not download
+///   at it: a program that opens a file and reads none of it downloads nothing.
+pub(super) fn is_whole_download_due(reading: FileReading, bytes_read: u64, file_size: u64, download_after: u64) -> bool {
+    match reading {
+        FileReading::Opened => bytes_read >= file_size,
+        FileReading::Read { .. } => bytes_read >= download_after.min(file_size),
+    }
 }
 
 #[cfg(test)]
