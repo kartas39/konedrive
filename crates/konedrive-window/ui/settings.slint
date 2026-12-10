@@ -68,6 +68,36 @@ component FreeSpaceReserve inherits VerticalLayout {
     }
 }
 
+// The manual proxy's address: given at Enter, or as the field loses the focus. A refused one
+// stays in the field, and the page's line at the top says why.
+component ProxyAddressField inherits VerticalLayout {
+    property <string> kept: Store.app-settings.proxy-address;
+    changed kept => {
+        field.text = root.kept;
+    }
+    spacing: K.small;
+    field := LineEdit {
+        enabled: Store.app-settings.available;
+        placeholder-text: "http://proxy.example:3128";
+        accessible-label: "Proxy address";
+        init => {
+            self.text = root.kept;
+        }
+        accepted(text) => {
+            Store.give-proxy-address(text);
+        }
+        changed has-focus => {
+            if !self.has-focus {
+                Store.give-proxy-address(self.text);
+            }
+        }
+    }
+    DimLabel {
+        text: "http://, https:// or socks5://, with a host and a port. A proxy that asks for a login is not supported.";
+        wrap: word-wrap;
+    }
+}
+
 // The settings of the account chosen in the sidebar — its folder and how it
 // syncs, as one: its name and Microsoft account, two-way sync, its folder (or another one), its
 // previews and the free space its downloads leave, what is never uploaded, signing out, and
@@ -360,11 +390,15 @@ export component AccountSettingsPage inherits Rectangle {
 
 // The whole app's settings: start at login, download progress, Places, the tray icons, the
 // check for new versions, when every account pauses by itself (metered connections,
-// battery), and Quit. Each account's own things are in its Account Settings.
+// battery), the proxy, and Quit. Each account's own things are in its Account Settings.
 export component SettingsPage inherits Rectangle {
     property <int> battery: Store.app-settings.on-battery;
     changed battery => {
         battery-box.current-index = root.battery;
+    }
+    property <int> proxy: Store.app-settings.proxy;
+    changed proxy => {
+        proxy-box.current-index = root.proxy;
     }
     background: K.page;
     ScrollView {
@@ -422,6 +456,8 @@ export component SettingsPage inherits Rectangle {
                     text: "Check for new versions once a day";
                     description: "KOneDrive asks GitHub for its latest release, and says when a newer one is out. Nothing is downloaded or installed.";
                     checked: Store.app-settings.check-versions;
+                    // The service's setting, as the ones below.
+                    enabled: Store.app-settings.available;
                     toggled(on) => {
                         Store.set-check-versions(on);
                     }
@@ -465,6 +501,37 @@ export component SettingsPage inherits Rectangle {
                             self.current-index = root.battery;
                         }
                     }
+                }
+            }
+            // Which proxy every connection goes through, the check for a new version included:
+            // the daemon's setting too, as above.
+            FormHeader {
+                title: "Network";
+            }
+            FormCard {
+                VerticalLayout {
+                    padding-left: K.grid;
+                    padding-right: K.grid;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: K.small;
+                    Label {
+                        text: "Proxy";
+                        color: Store.app-settings.available ? K.text : K.disabled-text;
+                    }
+                    proxy-box := ComboBox {
+                        enabled: Store.app-settings.available;
+                        accessible-label: "Proxy";
+                        model: ["System settings", "No proxy", "Manual"];
+                        init => {
+                            self.current-index = root.proxy;
+                        }
+                        selected => {
+                            Store.choose-proxy(self.current-index);
+                            self.current-index = root.proxy;
+                        }
+                    }
+                    if root.proxy == 2: ProxyAddressField { }
                 }
             }
             FormCard {

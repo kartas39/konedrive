@@ -8,7 +8,7 @@ use crate::account_connection::AccountEvent;
 use crate::account_record::{AccountRecord, Effects};
 use crate::app_registration::AppRegistration;
 use crate::daemon_connection::{Call, DaemonCall, DaemonEvent};
-use crate::properties::{take, Properties};
+use crate::properties::{get, take, Properties};
 use crate::sign_in_wait::{FailedSignIn, ServiceBuild, SignInEnd, SignInRequest, SignInStep, SignInWait};
 
 /// What a change of the list asks for.
@@ -60,6 +60,18 @@ pub struct AccountList {
 
     pub pause_on_metered: bool,
     pub on_battery: String,
+    /// `Accounts.Proxy`: `system`, `none` or `manual`.
+    pub proxy: String,
+    /// `Accounts.ProxyAddress`: the manual proxy's address kept; empty for none.
+    pub proxy_address: String,
+    /// Manual was chosen with no address kept: Settings shows Manual and its empty field,
+    /// whatever `proxy` says, until the service goes through an address given.
+    pub manual_proxy_wanted: bool,
+    /// `Accounts.CheckVersions`; `None` until the service says.
+    pub check_versions: Option<bool>,
+    /// `Accounts.NewerRelease`: a release newer than the service, its version and its page;
+    /// both empty for none.
+    pub newer_release: (String, String),
     /// Trouble that belongs to no account.
     pub last_error: String,
     /// What the last change of a setting could not do.
@@ -97,6 +109,11 @@ impl AccountList {
             commit: commit.to_owned(),
             pause_on_metered: true,
             on_battery: "power-saver".to_owned(),
+            proxy: "system".to_owned(),
+            proxy_address: String::new(),
+            manual_proxy_wanted: false,
+            check_versions: None,
+            newer_release: Default::default(),
             last_error: String::new(),
             action_error: String::new(),
             records: Vec::new(),
@@ -274,6 +291,15 @@ impl AccountList {
         take(properties, "LastError", &mut self.last_error);
         take(properties, "OnBattery", &mut self.on_battery);
         take(properties, "PauseOnMetered", &mut self.pause_on_metered);
+        take(properties, "Proxy", &mut self.proxy);
+        take(properties, "ProxyAddress", &mut self.proxy_address);
+        if self.proxy == "manual" {
+            self.manual_proxy_wanted = false;
+        }
+        if let Some(on) = get(properties, "CheckVersions") {
+            self.check_versions = Some(on);
+        }
+        take(properties, "NewerRelease", &mut self.newer_release);
         let mut list: Option<Vec<OwnedObjectPath>> = None;
         if let Some(value) = properties.get("List").and_then(|value| value.try_clone().ok()) {
             list = Vec::<OwnedObjectPath>::try_from(value).ok();
@@ -417,6 +443,43 @@ impl AccountList {
     pub fn set_on_battery(&mut self, choice: &str) -> ListEffects {
         self.action_error.clear();
         ListEffects::call(DaemonCall::SetOnBattery(choice.to_owned()))
+    }
+
+    pub fn set_check_versions(&mut self, on: bool) -> ListEffects {
+        self.action_error.clear();
+        ListEffects::call(DaemonCall::SetCheckVersions(on))
+    }
+
+    /// `system`, `none` or `manual`, chosen in Settings. Manual with no address kept asks the
+    /// service nothing: Settings waits for an address ([`give_proxy_address`](Self::give_proxy_address)).
+    pub fn choose_proxy(&mut self, choice: &str) -> ListEffects {
+        self.action_error.clear();
+        self.manual_proxy_wanted = choice == "manual" && self.proxy_address.is_empty();
+        if self.manual_proxy_wanted {
+            return ListEffects::default();
+        }
+        ListEffects::call(DaemonCall::SetProxy(choice.to_owned()))
+    }
+
+    /// The manual proxy's address as typed, at Enter or as its field loses the focus: given
+    /// to the service, unless it is empty or the one gone through already.
+    pub fn give_proxy_address(&mut self, typed: &str) -> ListEffects {
+        let typed = typed.trim();
+        if typed.is_empty() || (self.proxy == "manual" && typed == self.proxy_address) {
+            return ListEffects::default();
+        }
+        self.action_error.clear();
+        ListEffects::call(DaemonCall::SetProxy(typed.to_owned()))
+    }
+
+    /// The choice Settings shows: Manual while it waits for an address, the service's
+    /// otherwise.
+    pub fn shown_proxy(&self) -> &str {
+        if self.manual_proxy_wanted {
+            "manual"
+        } else {
+            &self.proxy
+        }
     }
 
     /// Why `label` cannot be the name of an account (the one at `except` aside); empty when it

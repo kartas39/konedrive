@@ -318,6 +318,8 @@ fn the_window_waits_for_the_open_folder_dialog() {
         Action::SetCheckVersions(false),
         Action::SetPauseOnMetered(true),
         Action::SetOnBattery(1),
+        Action::ChooseProxy(1),
+        Action::GiveProxyAddress(text()),
         Action::Quit,
         Action::CancelAdd,
         Action::CopyAddLink,
@@ -601,6 +603,51 @@ fn the_windows_own_settings_are_kept() {
     assert_eq!(app.action(Action::SetStartAtLogin(true), Instant::now()), vec![Command::SetAutostart(true)]);
     app.message(Message::Autostart(Err("read-only".into())), Instant::now());
     assert_eq!(app.desktop.autostart_error, "read-only");
+}
+
+fn check_said(on: bool, version: &str, page: &str) -> Message {
+    let newer = Value::from(zbus::zvariant::Structure::from((version, page)));
+    let properties = of([("CheckVersions", Value::from(on)), ("NewerRelease", newer)]);
+    Message::Bus(Event::Daemon(DaemonEvent::Changed { properties, invalidated: false }))
+}
+
+/// A newer release the service found is told once, with its page, and kept as told; the
+/// check is turned on and off through the service.
+#[test]
+fn a_newer_release_is_told_once() {
+    let mut app = app(&[FIRST]);
+    let page = "https://github.com/kartas39/konedrive/releases/tag/v0.4.0";
+    let commands = app.message(check_said(true, "0.4.0", page), Instant::now());
+    let told: Vec<&Notice> = commands.iter().filter_map(|command| if let Command::Notify(notice) = command { Some(notice) } else { None }).collect();
+    assert_eq!(told.len(), 1, "{commands:?}");
+    assert_eq!((told[0].title.as_str(), told[0].link.as_str()), ("KOneDrive 0.4.0 is out", page));
+    assert!(commands.contains(&Command::Save(DesktopSettings { notified_release: "0.4.0".into(), ..DesktopSettings::default() })));
+    assert!(app.message(check_said(true, "0.4.0", page), Instant::now()).is_empty(), "told once");
+
+    let commands = app.action(Action::SetCheckVersions(false), Instant::now());
+    assert_eq!(commands, vec![Command::Call(Call::Daemon(DaemonCall::SetCheckVersions(false)))]);
+}
+
+/// The check turned off in konedriverc, as the window kept it before, is turned off in the
+/// service once it says its own setting; turned off or on, it is then taken out of konedriverc.
+#[test]
+fn the_check_turned_off_in_konedriverc_goes_to_the_service() {
+    let app_with = |old| {
+        let desktop = DesktopSettings { old_check_versions: Some(old), ..DesktopSettings::default() };
+        App::new(AccountList::new(String::new(), "1", "c"), desktop, "/home/u".into())
+    };
+    let mut app = app_with(false);
+    assert!(app.message(listed(&[]), Instant::now()).iter().all(|command| !matches!(command, Command::Call(_))), "an older service, which does not say it");
+    let commands = app.message(check_said(true, "", ""), Instant::now());
+    assert_eq!(
+        commands,
+        vec![Command::Call(Call::Daemon(DaemonCall::SetCheckVersions(false))), Command::Save(DesktopSettings::default())]
+    );
+    assert!(app.message(check_said(true, "", ""), Instant::now()).is_empty(), "once");
+
+    let mut app = app_with(true);
+    app.message(listed(&[]), Instant::now());
+    assert_eq!(app.message(check_said(true, "", ""), Instant::now()), vec![Command::Save(DesktopSettings::default())]);
 }
 
 fn jobs(commands: &[Command]) -> Vec<JobCommand> {

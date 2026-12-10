@@ -174,6 +174,46 @@ fn a_switch_on_settings_asks_for_the_other_setting() {
     assert_eq!(switch(&window, "Show in Places").accessible_checked(), Some(false));
 }
 
+/// The proxy's drop-down shows the service's choice, and Manual while it waits for an
+/// address; the address field is there only with Manual, with the address kept.
+#[test]
+fn the_proxy_address_field_comes_with_manual() {
+    let proxy_box = |window: &MainWindow| {
+        let found = labelled(window, "Proxy").into_iter().find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Combobox));
+        found.expect("the proxy's drop-down").accessible_value().unwrap_or_default().to_string()
+    };
+    let field = |window: &MainWindow| -> Vec<String> {
+        labelled(window, "Proxy address").iter().map(|field| field.accessible_value().unwrap_or_default().to_string()).collect()
+    };
+    let mut app = one_account();
+    app.show_page("settings");
+    app.list.proxy_address = "http://proxy.example:3128".into();
+    app.list.proxy = "none".into();
+    let (window, _) = show(&app);
+    // Tall enough for the whole page: what the page scrolls away is not found.
+    window.window().set_size(slint::LogicalSize::new(900.0, 3000.0));
+    let mut shown = Shown::new(&window);
+    shown.show(&window, View::of(&app, 0));
+    // The page's `changed` handlers run at the event loop's next turn.
+    slint::platform::update_timers_and_animations();
+    assert_eq!(proxy_box(&window), "No proxy");
+    assert!(field(&window).is_empty());
+
+    app.list.proxy = "manual".into();
+    shown.show(&window, View::of(&app, 0));
+    // The page's `changed` handlers run at the event loop's next turn.
+    slint::platform::update_timers_and_animations();
+    assert_eq!(proxy_box(&window), "Manual");
+    assert_eq!(field(&window), ["http://proxy.example:3128"]);
+
+    (app.list.proxy, app.list.proxy_address, app.list.manual_proxy_wanted) = ("system".into(), String::new(), true);
+    shown.show(&window, View::of(&app, 0));
+    // The page's `changed` handlers run at the event loop's next turn.
+    slint::platform::update_timers_and_animations();
+    assert_eq!(proxy_box(&window), "Manual");
+    assert_eq!(field(&window), [""]);
+}
+
 #[test]
 fn with_no_account_the_page_that_adds_one_signs_in() {
     let mut list = AccountList::new(String::new(), "1", "c");

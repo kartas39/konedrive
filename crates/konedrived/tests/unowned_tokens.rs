@@ -248,6 +248,8 @@ async fn an_adding_whose_token_stays_leaves_it_for_the_next_start() {
         thumbnails: None,
         drive: konedrived::daemon::manager::no_drive(),
         bus: Arc::new(LockingExports { wallet: wallet.clone() }),
+        proxy_environment: Default::default(),
+        latest_release: None,
     };
     let daemon = start_daemon_with(&bus, dir.path(), options).await;
     let client = bus.connect().await;

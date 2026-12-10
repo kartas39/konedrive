@@ -47,6 +47,7 @@ konedrived
  ├─ ConfigStore ────── config.toml: one owner, one lock, every change through it
  ├─ Registry ───────── the accounts' folders as they see each other; the hold's settings
  │                     and the machine's conditions, told to every account
+ ├─ ProxyResolver ──── the proxy every connection of every account goes through (§12)
  ├─ AccountManager ─── /org/konedrive/Accounts: Accounts, Files, ObjectManager
  │    └─ Account <id> ── /org/konedrive/Accounts/<id>: Account and the folder's interfaces
  │         ├─ AccountService  sign-in, tokens, its Secret Service item, its drive, its mode
@@ -55,7 +56,7 @@ konedrived
 ```
 
 `AccountManager` (`daemon/manager.rs`) alone adds and removes accounts. Its lock `changing` runs
-the making of an account, `Remove` and the hold's settings one at a time. Each account has its own
+the making of an account, `Remove`, the hold's settings and the proxy one at a time. Each account has its own
 mount, store, transfer pool, listing and plan's task, so a fault in one account takes down only
 its own folder ([sync.md](sync.md) §9).
 
@@ -118,7 +119,8 @@ baloo_excluded = true
 The other keys are absent until set (`config/model.rs`), and each is described where it is used:
 
 - at the top: the automatic hold, `pause_on_metered` and `on_battery` ([writes.md](writes.md)
-  §6.3); `[transfers]` ([mount.md](mount.md) §5); `write_test_drive_ids` (§10);
+  §6.3); the proxy, `proxy` and `proxy_address` (§12); `[transfers]` ([mount.md](mount.md) §5);
+  `write_test_drive_ids` (§10);
 - in an account: `ignore` and `machine_name` ([writes.md](writes.md) §3, §5), `thumbnails`,
   `free_space_reserve_gb` ([pinning.md](pinning.md) §3), `paused_until`, `read_only_wanted`
   ([writes.md](writes.md) §2.3), and `legacy_token` and `migrate_files` during a migration (§9);
@@ -447,7 +449,68 @@ The account's side (`account/mode.rs`):
 The window, the tray and `konedrivectl`'s choice of account are in [desktop.md](desktop.md) §3 to
 §5.
 
-## 12. Known limits
+## 12. The proxy
+
+One setting for the whole app, beside the hold's, set in the window's Settings and with
+`konedrivectl settings proxy`:
+
+- `system`, the default: what the system's settings say for each host;
+- `none`: every connection goes direct;
+- `manual`: every connection goes through one address of the user's: `http://`, `https://` (TLS to
+  the proxy) or `socks5://` (the proxy resolves the names), with a host and a port and nothing
+  else.
+
+`config.toml` keeps `proxy` (`system`, `none` or `manual`) and `proxy_address`, which stays while
+another choice is made, so that Manual takes it again. A value that cannot be read, or `manual`
+with no usable address, reads as `system`, with a warning. `Accounts.SetProxy` takes `system`,
+`none`, `manual`, or an address, which is gone through and kept; `Accounts.Proxy` and
+`ProxyAddress` say what is set. An address with a login is refused without being repeated, in the
+answer or in the log: a proxy that asks for one, NTLM and Kerberos included, is not supported.
+
+The crate `konedrive-proxy` holds the parts. The daemon has one of each, made at the start; every
+connection of the daemon is made through them, and the window makes none to the network.
+
+- **`ProxyResolver`**: the setting, and what the system said for each host lately; it answers
+  whether a URL goes direct or through which proxy. A change is written to `config.toml` first,
+  under `changing`, then taken by the resolver.
+- **`HttpClient`**: the one client of every account's drive and notification socket, every
+  sign-in, and the check for a new version (§13). It holds one `reqwest::Client` for each answer,
+  each with its own pool, so a connection made through one proxy never carries a request meant for
+  another route. Each try of a request asks the resolver first: a change counts from the next
+  request, and one under way ends on its own connection. They are built alike, with a bound on
+  making a connection only: each request sets its own bound, on the whole request for a call and on
+  each piece of the body for a download. No redirect is followed: a request's token never goes on
+  to where one leads. Downloads and thumbnails follow theirs in their own code, through the new
+  host's answer.
+
+**The system's settings.** The desktop portal is asked, on the session bus, with
+`org.freedesktop.portal.ProxyResolver.Lookup` for `scheme://host:port/` only: a path or a query
+may hold a token. The question waits at most 5 s. The answer for a host is kept 60 s, and
+forgotten at a change of setting. The first entry KOneDrive can use is taken: `direct://`,
+`http://`, `https://`, `socks://`, `socks5://` or `socks5h://`, with the scheme's own port when it
+names none. `socks4://`, another scheme and an entry with a login are skipped. Where the portal
+does not answer (no session bus, no portal, an error, or nothing in 5 s), `https_proxy`,
+`http_proxy`, `all_proxy` and `no_proxy` of the process stand for the system's settings, read as
+curl reads them. Nothing usable from either goes direct, with a warning once per host. No desktop's
+own files are read, and no libproxy is linked: what the portal reads on each desktop is in
+[the user guide](../user-guide.md#connect-through-a-proxy).
+
+**The notification socket** ([sync.md](sync.md) §5.2) is opened with the drive's client: its
+handshake is an HTTP request, upgraded to a websocket, so it takes the same proxy as every other
+request to its host (#209). A change of setting renews it at once, the new socket first.
+
+## 13. The check for a new version
+
+While it is on, the daemon asks GitHub for KOneDrive's latest release once a day, and an hour
+later when it did not answer, through its `HttpClient` and so through the proxy set; nothing is
+downloaded. A release newer than the daemon's own version is `Accounts.NewerRelease` (its version
+and its page), emptied when the check is turned off. `config.toml` keeps `check_versions`, absent
+for on; `Accounts.SetCheckVersions` sets it, `Accounts.CheckVersions` says it, in the window's
+Settings and with `konedrivectl settings check-versions`. The window tells a newer release once as
+a notification and in its sidebar ([desktop.md](desktop.md) §4); `konedrivectl status` says it on
+a line of its own. The daemon of a test asks nothing (`Options::latest_release`).
+
+## 14. Known limits
 
 Recorded in [`../limitations/`](../limitations/README.md):
 

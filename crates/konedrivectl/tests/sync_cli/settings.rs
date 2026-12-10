@@ -112,6 +112,58 @@ async fn binary_shows_and_changes_the_settings_every_account_shares() {
     assert!(err_text(&out).contains("one for every account"), "{}", err_text(&out));
 }
 
+/// `settings proxy` prints the proxy every account connects through, and the manual address
+/// kept for later; with an argument it changes it, written to `config.toml` and taken at once.
+/// A refusal says why, on stderr, with exit status 1.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn binary_shows_and_changes_the_proxy() {
+    let f = harness().await;
+    let addr = f._bus.address();
+    let config = || std::fs::read_to_string(f._config_dir.path().join("config.toml")).unwrap();
+    let shown = |args: &[&str]| {
+        let out = run(addr, args);
+        assert!(out.status.success(), "{out:?}");
+        out_text(&out).trim_end().to_owned()
+    };
+
+    assert_eq!(shown(&["settings", "proxy"]), "Proxy: the system's settings.");
+    let out = run(addr, &["settings", "proxy", "manual"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(
+        err_text(&out).trim(),
+        "Error: the setting was not changed: no proxy address is kept; give one, such as http://proxy.example:3128"
+    );
+    assert_eq!(shown(&["settings", "proxy", "HTTP://Proxy.Example:3128"]), "Proxy: http://proxy.example:3128");
+    assert!(config().contains("proxy = \"manual\"") && config().contains("proxy_address = \"http://proxy.example:3128\""), "{}", config());
+    assert_eq!(shown(&["settings", "proxy", "none"]), "Proxy: none.\nManual proxy, kept for later: http://proxy.example:3128");
+    assert_eq!(shown(&["settings", "proxy", "system"]), "Proxy: the system's settings.\nManual proxy, kept for later: http://proxy.example:3128");
+    assert_eq!(shown(&["settings", "proxy", "manual"]), "Proxy: http://proxy.example:3128");
+
+    let out = run(addr, &["settings", "proxy", "http://proxy.example"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(err_text(&out).trim(), "Error: the setting was not changed: http://proxy.example has no port, such as :3128");
+    assert_eq!(shown(&["settings", "proxy"]), "Proxy: http://proxy.example:3128", "a refusal changes nothing");
+}
+
+/// `settings check-versions` prints whether the service checks for a new version; with an
+/// argument it changes it, written to `config.toml`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn binary_shows_and_changes_the_check_for_new_versions() {
+    let f = harness().await;
+    let addr = f._bus.address();
+    let shown = |args: &[&str]| {
+        let out = run(addr, args);
+        assert!(out.status.success(), "{out:?}");
+        out_text(&out).trim_end().to_owned()
+    };
+
+    assert_eq!(shown(&["settings", "check-versions"]), "Check for new versions: on.");
+    assert_eq!(shown(&["settings", "check-versions", "off"]), "Check for new versions: off.");
+    let config = std::fs::read_to_string(f._config_dir.path().join("config.toml")).unwrap();
+    assert!(config.contains("check_versions = false"), "{config}");
+    assert_eq!(shown(&["settings", "check-versions"]), "Check for new versions: off.");
+}
+
 /// While the account holds back by itself, `sync status` says why; `sync anyway`
 /// lifts the hold, and the line goes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

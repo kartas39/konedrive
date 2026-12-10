@@ -2864,11 +2864,12 @@ dependencies = [
 name = "konedrive-graph"
 version = "0.3.1"
 dependencies = [
- "anyhow",
  "async-trait",
  "base64 0.22.1",
  "futures-util",
  "getrandom 0.2.17",
+ "http",
+ "konedrive-proxy",
  "reqwest",
  "serde",
  "serde_json",
@@ -2880,6 +2881,22 @@ dependencies = [
  "tracing",
  "url",
  "wiremock",
+]
+
+[[package]]
+name = "konedrive-proxy"
+version = "0.3.1"
+dependencies = [
+ "http",
+ "hyper-util",
+ "konedrive-dbus",
+ "konedrive-proxy",
+ "reqwest",
+ "tokio",
+ "tracing",
+ "url",
+ "wiremock",
+ "zbus",
 ]
 
 [[package]]
@@ -2922,10 +2939,8 @@ dependencies = [
  "konedrive-tree",
  "ksni",
  "libc",
- "reqwest",
  "roxmltree",
  "serde",
- "serde_json",
  "slint",
  "slint-build",
  "tempfile",
@@ -2933,7 +2948,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
- "wiremock",
  "zbus",
 ]
 
@@ -2947,6 +2961,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "konedrive-graph",
+ "konedrive-proxy",
  "konedrived",
  "libc",
  "percent-encoding",
@@ -2968,6 +2983,7 @@ dependencies = [
  "futures-util",
  "konedrive-dbus",
  "konedrive-graph",
+ "konedrive-proxy",
  "konedrive-reason",
  "konedrive-text",
  "konedrive-tree",
@@ -2997,6 +3013,7 @@ dependencies = [
  "konedrive-dbus",
  "konedrive-fs",
  "konedrive-graph",
+ "konedrive-proxy",
  "konedrive-tree",
  "konedrived",
  "libc",
@@ -5767,11 +5784,7 @@ checksum = "d25a406cddcc431a75d3d9afc6a7c0f7428d4891dd973e4d54c56b46127bf857"
 dependencies = [
  "futures-util",
  "log",
- "rustls",
- "rustls-native-certs",
- "rustls-pki-types",
  "tokio",
- "tokio-rustls",
  "tungstenite",
 ]
 
@@ -6013,8 +6026,6 @@ dependencies = [
  "httparse",
  "log",
  "rand 0.9.5",
- "rustls",
- "rustls-pki-types",
  "sha1",
  "thiserror 2.0.20",
  "utf-8",

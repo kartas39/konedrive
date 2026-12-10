@@ -24,7 +24,7 @@ holds between them, and why. How one function works is in its module doc.
 
 ```mermaid
 flowchart LR
-    daemon["konedrived<br/>konedrived, konedrive-tree,<br/>konedrive-graph, konedrive-fs"]
+    daemon["konedrived<br/>konedrived, konedrive-tree,<br/>konedrive-graph, konedrive-fs,<br/>konedrive-proxy"]
     program["Any program"] -- "open, read, write" --> kernel["Linux kernel<br/>FUSE"]
     dolphin["Dolphin plugins<br/>dolphin/, C++"] -- "lstat, getxattr" --> kernel
     kernel -- "FUSE requests" --> daemon
@@ -37,7 +37,7 @@ flowchart LR
     ctl -- "D-Bus" --> daemon
     dolphin -- "D-Bus: menu and actions" --> daemon
 
-    daemon -- "HTTPS" --> msgraph["Microsoft Graph"]
+    daemon -- "HTTPS, through<br/>the proxy set" --> msgraph["Microsoft Graph"]
     backing[("Backing directory<br/>the folder on disk")]
     daemon -- "descriptor opened<br/>before the mount" --> backing
     daemon --> store[("Store, per account<br/>fuse.sqlite")]
@@ -52,8 +52,10 @@ flowchart LR
 - **The Dolphin plugins** draw emblems from the attributes the mount answers, and add three
   entries to the context menu.
 
-The clients share `konedrive-dbus` (the bus names) and `konedrive-text` (the sentences). The
-contract is `dbus/*.xml`. Each source file opens with a `//!` comment that says what it holds.
+The clients share `konedrive-dbus` (the bus names) and `konedrive-text` (the sentences). Every
+connection to the network is the daemon's, through `konedrive-proxy` ([accounts.md](accounts.md)
+§12): the clients make none. The contract is `dbus/*.xml`. Each source file opens with a `//!`
+comment that says what it holds.
 
 The mount is put on with `fusermount3`, as any user's FUSE filesystem is: `nosuid`, `nodev`,
 without `allow_other`. There is no privileged helper.

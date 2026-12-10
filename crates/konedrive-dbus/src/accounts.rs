@@ -66,6 +66,12 @@ pub trait Accounts {
     /// What every account does on battery: `sync`, `power-saver` or `pause`; refused
     /// `org.freedesktop.DBus.Error.InvalidArgs` otherwise.
     fn set_on_battery(&self, choice: &str) -> zbus::Result<()>;
+    /// Which proxy every connection goes through: `system`, `none`, `manual` for the address
+    /// kept, or an address, which is kept from then on; refused
+    /// `org.freedesktop.DBus.Error.InvalidArgs` with the reason otherwise.
+    fn set_proxy(&self, proxy: &str) -> zbus::Result<()>;
+    /// Whether the service asks GitHub once a day for a newer release.
+    fn set_check_versions(&self, on: bool) -> zbus::Result<()>;
 
     /// Every account's object path, in the order the accounts were added.
     #[zbus(property)]
@@ -76,6 +82,20 @@ pub trait Accounts {
     /// What every account does on battery: `sync`, `power-saver` or `pause`.
     #[zbus(property)]
     fn on_battery(&self) -> zbus::Result<String>;
+    /// Which proxy every connection goes through: `system`, `none` or `manual`.
+    #[zbus(property)]
+    fn proxy(&self) -> zbus::Result<String>;
+    /// The manual proxy's address, kept whatever [`proxy`](Self::proxy) says; empty when none
+    /// was given.
+    #[zbus(property)]
+    fn proxy_address(&self) -> zbus::Result<String>;
+    /// Whether the service asks GitHub once a day for a newer release.
+    #[zbus(property)]
+    fn check_versions(&self) -> zbus::Result<bool>;
+    /// A release newer than the running service: its version and its page; both empty when
+    /// there is none, or the check is off.
+    #[zbus(property)]
+    fn newer_release(&self) -> zbus::Result<(String, String)>;
     /// Trouble that belongs to no account; empty when there is none.
     #[zbus(property)]
     fn last_error(&self) -> zbus::Result<String>;

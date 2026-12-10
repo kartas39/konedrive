@@ -266,6 +266,10 @@ export struct AppSettingsData {
     pause-on-metered: bool,
     // sync, power-saver, pause: 0, 1, 2.
     on-battery: int,
+    // system, none, manual: 0, 1, 2; manual too while it waits for an address.
+    proxy: int,
+    // The manual proxy's address kept; empty for none.
+    proxy-address: string,
 }
 
 export struct SignInData {
@@ -377,6 +381,8 @@ export global Store {
     callback set-check-versions(bool);
     callback set-pause-on-metered(bool);
     callback set-on-battery(int);
+    callback choose-proxy(int);
+    callback give-proxy-address(string);
     callback quit();
 
     // Adding an account.

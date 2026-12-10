@@ -16,11 +16,19 @@ pub struct DesktopSettings {
     pub show_progress: bool,
     pub show_in_places: bool,
     pub tray_per_account: bool,
-    pub check_versions: bool,
+    /// The newer release last told in a notification: told once.
+    pub notified_release: String,
+    /// `CheckForNewVersions` of konedriverc, where the window kept the check's setting before
+    /// the service did: turned off, it is given to the service once the service says its own;
+    /// then it is taken out.
+    pub old_check_versions: Option<bool>,
 }
 
 /// The choices of On battery, in the order the box lists them.
 pub const ON_BATTERY: [&str; 3] = ["sync", "power-saver", "pause"];
+
+/// The choices of Proxy, in the order the box lists them.
+pub const PROXY: [&str; 3] = ["system", "none", "manual"];
 
 /// Account Settings of `record`.
 pub fn account_settings(list: &AccountList, record: Option<&AccountRecord>, home: &str) -> AccountSettingsData {
@@ -121,9 +129,11 @@ pub fn app_settings(list: &AccountList, desktop: &DesktopSettings) -> AppSetting
         show_progress: desktop.show_progress,
         show_in_places: desktop.show_in_places,
         tray_per_account: desktop.tray_per_account,
-        check_versions: desktop.check_versions,
+        check_versions: list.check_versions.unwrap_or(true),
         pause_on_metered: list.pause_on_metered,
         on_battery: ON_BATTERY.iter().position(|choice| *choice == list.on_battery).unwrap_or(0) as i32,
+        proxy: PROXY.iter().position(|choice| *choice == list.shown_proxy()).unwrap_or(0) as i32,
+        proxy_address: list.proxy_address.as_str().into(),
     }
 }
 

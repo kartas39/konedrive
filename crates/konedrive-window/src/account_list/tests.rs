@@ -1,5 +1,6 @@
 use zbus::zvariant::{OwnedObjectPath, Value};
 
+
 use super::*;
 use crate::account_connection::AccountCall;
 use crate::account_record::{READ_ONLY, READ_WRITE};
@@ -203,6 +204,63 @@ fn a_label_breaking_a_rule_says_which() {
     assert!(list.label_problem("0123456789AB", SECOND).starts_with("A name cannot be 12 hexadecimal digits"));
     assert_eq!(list.label_problem("WORK", SECOND), "Another account is already called Work.");
     assert_eq!(list.label_problem("WORK", FIRST), "");
+}
+
+fn proxy_said(proxy: &str, address: &str) -> DaemonEvent {
+    DaemonEvent::Changed { properties: of([("Proxy", Value::from(proxy)), ("ProxyAddress", Value::from(address))]), invalidated: false }
+}
+
+/// System and No proxy go to the service at once; so does Manual with an address kept.
+#[test]
+fn a_proxy_chosen_goes_to_the_service() {
+    let mut list = running(&[]);
+    assert_eq!(list.shown_proxy(), "system", "until the service says");
+    assert_eq!(list.choose_proxy("none").calls, vec![Call::Daemon(DaemonCall::SetProxy("none".into()))]);
+    list.apply_daemon(proxy_said("none", "http://proxy.example:3128"));
+    assert_eq!(list.shown_proxy(), "none");
+    assert_eq!(list.choose_proxy("manual").calls, vec![Call::Daemon(DaemonCall::SetProxy("manual".into()))]);
+    assert_eq!(list.shown_proxy(), "none", "until the service says");
+    list.apply_daemon(proxy_said("manual", "http://proxy.example:3128"));
+    assert_eq!((list.shown_proxy(), list.proxy_address.as_str()), ("manual", "http://proxy.example:3128"));
+}
+
+/// The check for a new version is the service's: turning it on or off goes to it, and what it
+/// says is kept: the setting, unknown until it is said, and the newer release it found.
+#[test]
+fn the_check_for_new_versions_is_the_services() {
+    let mut list = running(&[]);
+    assert_eq!((list.check_versions, list.newer_release.clone()), (None, Default::default()));
+    assert_eq!(list.set_check_versions(false).calls, vec![Call::Daemon(DaemonCall::SetCheckVersions(false))]);
+    let page = "https://github.com/kartas39/konedrive/releases/tag/v0.4.0";
+    let newer = Value::from(zbus::zvariant::Structure::from(("0.4.0", page)));
+    list.apply_daemon(DaemonEvent::Changed { properties: of([("CheckVersions", Value::from(true)), ("NewerRelease", newer)]), invalidated: false });
+    assert_eq!((list.check_versions, list.newer_release.clone()), (Some(true), ("0.4.0".into(), page.into())));
+}
+
+/// Manual with no address kept asks nothing, and stays shown while the service still says
+/// `system`, until an address given goes through; an address is given only when typed and new.
+#[test]
+fn manual_without_an_address_waits_for_one() {
+    let mut list = running(&[]);
+    assert!(list.choose_proxy("manual").calls.is_empty());
+    assert_eq!(list.shown_proxy(), "manual");
+    list.apply_daemon(proxy_said("system", ""));
+    assert_eq!(list.shown_proxy(), "manual", "the service saying system does not take it back");
+    assert!(list.give_proxy_address("  ").calls.is_empty());
+    assert_eq!(list.give_proxy_address(" ftp://x:1 ").calls, vec![Call::Daemon(DaemonCall::SetProxy("ftp://x:1".into()))]);
+    list.apply_daemon(DaemonEvent::SettingSet(Err("ftp:// proxies are not supported".into())));
+    assert_eq!((list.shown_proxy(), list.action_error.as_str()), ("manual", "ftp:// proxies are not supported"));
+    assert_eq!(list.give_proxy_address("http://proxy.example:3128").calls.len(), 1);
+    assert!(list.action_error.is_empty());
+    list.apply_daemon(proxy_said("manual", "http://proxy.example:3128"));
+    assert!(!list.manual_proxy_wanted);
+    assert!(list.give_proxy_address("http://proxy.example:3128").calls.is_empty(), "the one gone through already");
+
+    assert_eq!(list.choose_proxy("system").calls.len(), 1);
+    assert!(!list.manual_proxy_wanted, "an address is kept: none is waited for");
+    list.manual_proxy_wanted = true;
+    list.choose_proxy("none");
+    assert!(!list.manual_proxy_wanted, "another choice ends the wait");
 }
 
 #[test]

@@ -85,8 +85,19 @@ impl Bus for OnBus {
         // The `ObjectManager` is there already: the connection is built with it
         // (`crate::daemon::startup::connect`).
         let server = connection.object_server();
+        // Captured before the interface is on the bus, so that no change is missed.
+        let mut newer_release = manager.newer_release_changes();
         server.at(ACCOUNTS_PATH, Accounts { manager: Arc::clone(manager) }).await?;
         server.at(ACCOUNTS_PATH, Files { manager: Arc::clone(manager) }).await?;
+        // What `Accounts` says by itself: a newer release, found or gone.
+        let accounts = server.interface::<_, Accounts>(ACCOUNTS_PATH).await?;
+        tokio::spawn(async move {
+            while newer_release.changed().await.is_ok() {
+                if let Err(e) = accounts.get().await.newer_release_changed(accounts.signal_emitter()).await {
+                    tracing::warn!("cannot emit PropertiesChanged: {e}");
+                }
+            }
+        });
         #[cfg(feature = "dev-tools")]
         server.at(ACCOUNTS_PATH, crate::dbus::dev_tools::DevTools { manager: Arc::clone(manager) }).await?;
         Ok(())

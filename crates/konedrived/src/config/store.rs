@@ -4,6 +4,8 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
+use konedrive_proxy::proxy_setting::ProxySetting;
+
 use crate::config::atomic::write_atomic;
 use crate::config::migrate::V1Config;
 use crate::config::{
@@ -257,6 +259,26 @@ impl ConfigStore {
         self.update(|config| {
             config.take_old_hold_settings();
             config.on_battery = Some(choice.as_str().to_owned());
+            Ok(())
+        })
+    }
+
+    /// `Accounts.SetProxy`'s write: `proxy`, and for a manual proxy its address, which is
+    /// kept when `proxy` says `system` or `none` again.
+    pub fn set_proxy(&self, setting: &ProxySetting) -> Result<(), ConfigError> {
+        self.update(|config| {
+            config.proxy = Some(setting.choice().to_owned());
+            if let ProxySetting::Manual(address) = setting {
+                config.proxy_address = Some(address.to_string());
+            }
+            Ok(())
+        })
+    }
+
+    /// `Accounts.SetCheckVersions`'s write.
+    pub fn set_check_versions(&self, on: bool) -> Result<(), ConfigError> {
+        self.update(|config| {
+            config.check_versions = Some(on);
             Ok(())
         })
     }

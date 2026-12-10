@@ -169,6 +169,8 @@ pub async fn start_daemon(
         thumbnails: None,
         drive: konedrived::daemon::manager::no_drive(),
         bus: Arc::new(konedrived::dbus::export::OnBus),
+        proxy_environment: Default::default(),
+        latest_release: None,
     };
     start_daemon_with(bus, dir, options).await
 }

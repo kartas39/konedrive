@@ -159,8 +159,8 @@ Above the page are the account's **Sync Now**, **Pause** and **Open Folder**, an
   space to keep.
 
 **Settings**, at the foot of the sidebar, is for the whole app: start at login, the tray, the
-folder in the file manager's places, the check for new versions, and pausing on a metered
-connection or on battery. Notifications come from the window, so they stop when you choose
+folder in the file manager's places, the check for new versions, pausing on a metered
+connection or on battery, and the proxy. Notifications come from the window, so they stop when you choose
 **Quit KOneDrive**. The foot of the sidebar also shows the version, and says **New version
 available** when one is out.
 
@@ -183,6 +183,24 @@ Choose **Pause** on Status, or **Pause Syncing** in the tray: for 2, 8 or 24 hou
 resume. Nothing uploads, and OneDrive is not asked for changes. Opening a file still downloads it.
 By default, syncing also pauses by itself on a metered connection, and on battery in power-saver
 mode. **Sync Anyway** syncs until the connection or the power changes.
+
+### Connect through a proxy
+
+**Settings → Network → Proxy** sets how every account connects, the check for new versions too:
+
+- **System settings**, at first: KOneDrive asks the desktop portal which proxy each server is
+  reached through, as Flatpak apps do. On GNOME, the answer is what **Settings → Network → Proxy**
+  says. On KDE Plasma and other desktops, the portal answers through libproxy, which follows
+  Plasma's **System Settings → Network → Proxy** only where the system has libproxy's KDE module.
+  Where the answer is not what your desktop says, choose **Manual**. With no portal, the variables
+  `https_proxy`, `http_proxy`, `all_proxy` and `no_proxy` count as the system's settings.
+- **No proxy**: every connection goes direct.
+- **Manual**: every connection goes through one proxy: `http://`, `https://` or `socks5://`, with
+  a host and a port, such as `http://proxy.example:3128`. Type it and press Enter. It is kept when
+  you choose another setting, and comes back with **Manual**.
+
+A change applies at once, with no restart. A proxy that asks for a user name and password is not
+supported, and neither are NTLM and Kerberos.
 
 ### Use another folder, or disconnect
 

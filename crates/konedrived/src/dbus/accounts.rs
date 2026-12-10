@@ -94,6 +94,24 @@ impl Accounts {
         Ok(())
     }
 
+    /// Which proxy every connection goes through: `system`, `none`, `manual` for the address
+    /// kept, or an address, which is kept from then on; refused `InvalidArgs` with the reason
+    /// otherwise. Written to `config.toml`, and taken at once.
+    async fn set_proxy(&self, proxy: &str, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> Result<(), Fault> {
+        self.manager.set_proxy(proxy).await?;
+        self.proxy_changed(&emitter).await?;
+        self.proxy_address_changed(&emitter).await?;
+        Ok(())
+    }
+
+    /// Whether the service asks GitHub once a day for a newer release: written to
+    /// `config.toml`, and taken at once. Turned off, `NewerRelease` is emptied.
+    async fn set_check_versions(&self, on: bool, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> Result<(), Fault> {
+        self.manager.set_check_versions(on).await?;
+        self.check_versions_changed(&emitter).await?;
+        Ok(())
+    }
+
     #[zbus(property)]
     async fn list(&self) -> Vec<OwnedObjectPath> {
         self.manager.paths()
@@ -107,6 +125,31 @@ impl Accounts {
     #[zbus(property)]
     async fn on_battery(&self) -> String {
         self.manager.hold_settings().on_battery.as_str().to_owned()
+    }
+
+    /// `system`, `none` or `manual`.
+    #[zbus(property)]
+    async fn proxy(&self) -> String {
+        self.manager.proxy().setting().choice().to_owned()
+    }
+
+    /// The manual proxy's address, kept while `Proxy` is `system` or `none` too; empty when
+    /// none was given.
+    #[zbus(property)]
+    async fn proxy_address(&self) -> String {
+        self.manager.kept_proxy_address().map(|address| address.to_string()).unwrap_or_default()
+    }
+
+    #[zbus(property)]
+    async fn check_versions(&self) -> bool {
+        self.manager.check_versions()
+    }
+
+    /// A release newer than the running service: its version and its page; both empty when
+    /// there is none, or the check is off.
+    #[zbus(property)]
+    async fn newer_release(&self) -> (String, String) {
+        self.manager.newer_release().map(|newer| (newer.version, newer.page)).unwrap_or_default()
     }
 
     #[zbus(property)]
