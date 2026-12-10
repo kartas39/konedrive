@@ -6,6 +6,7 @@ use zbus::interface;
 use zbus::zvariant::Value;
 
 use konedrive_dbus::Refusal;
+use konedrive_dbus::rows::{FileHistory, FileVersion};
 
 use crate::dbus::fault::Fault;
 use crate::daemon::manager::{AccountManager, Outside};
@@ -101,14 +102,18 @@ impl Files {
     #[zbus(out_args("menu"))]
     async fn menu(&self, paths: Vec<String>) -> HashMap<&'static str, Value<'static>> {
         let menu = self.manager.menu(&paths).await;
-        HashMap::from([
+        let mut answer = HashMap::from([
             ("paths", Value::from(menu.paths)),
             ("always-keep", Value::from(menu.always_keep.as_str())),
             ("free-up", Value::from(menu.free_up.as_str())),
             ("free-up-why", Value::from(menu.free_up_why.map_or("", |why| why.as_str()))),
             ("open-online", Value::from(menu.open_online.as_str())),
             ("open-online-path", Value::from(menu.open_online_path)),
-        ])
+        ]);
+        if let Some(path) = menu.version_history_path {
+            answer.insert("version-history-path", Value::from(path));
+        }
+        answer
     }
 
     /// The address of the page OneDrive's web interface has for the file or folder at
@@ -121,5 +126,22 @@ impl Files {
         }
         let account = self.manager.route(Path::new(path)).await.ok_or_else(|| outside(path))?;
         Ok(account.sync.web_url(Path::new(path)).await?)
+    }
+
+    #[zbus(out_args("drive_id", "item_id", "etag", "restore_blocked", "versions", "restore_hold"))]
+    async fn versions(&self, path: &str) -> Result<(String, String, String, String, Vec<FileVersion>, String), Fault> {
+        let account = self.manager.route(Path::new(path)).await.ok_or_else(|| outside(path))?;
+        let FileHistory { drive_id, item_id, etag, restore_blocked, versions, restore_hold } = account.sync.versions(Path::new(path)).await?;
+        Ok((drive_id, item_id, etag, restore_blocked, versions, restore_hold))
+    }
+
+    async fn clear_restore_hold(&self, path: &str, drive_id: &str, item_id: &str, etag: &str, token: &str) -> Result<(), Fault> {
+        let account = self.manager.route(Path::new(path)).await.ok_or_else(|| outside(path))?;
+        Ok(account.sync.clear_restore_hold(Path::new(path), drive_id, item_id, etag, token).await?)
+    }
+
+    async fn restore_version(&self, path: &str, drive_id: &str, item_id: &str, etag: &str, version_id: &str) -> Result<(), Fault> {
+        let account = self.manager.route(Path::new(path)).await.ok_or_else(|| outside(path))?;
+        Ok(account.sync.restore_version(Path::new(path), drive_id, item_id, etag, version_id).await?)
     }
 }

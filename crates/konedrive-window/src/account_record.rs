@@ -37,11 +37,11 @@ pub struct Effects {
 }
 
 impl Effects {
-    fn call(call: AccountCall) -> Self {
+    pub(crate) fn call(call: AccountCall) -> Self {
         Self { calls: vec![call], open: None }
     }
 
-    fn none() -> Self {
+    pub(crate) fn none() -> Self {
         Self::default()
     }
 }
@@ -268,6 +268,7 @@ pub struct AccountRecord {
     /// Can't Be Shown in the Folder, as last read.
     pub skipped: Vec<SkippedRow>,
     pub not_uploaded: NotUploaded,
+    pub restore_holds: crate::restore_holds::RestoreHolds,
     pub freeing_up: bool,
     pub free_up_result: String,
     /// How many changes made here are not uploaded, read for the question and for the card of a
@@ -309,6 +310,7 @@ impl AccountRecord {
             conflicts_total: 0,
             skipped: Vec::new(),
             not_uploaded: NotUploaded::default(),
+            restore_holds: Default::default(),
             freeing_up: false,
             free_up_result: String::new(),
             unsent: HashMap::new(),
@@ -384,6 +386,7 @@ impl AccountRecord {
         let large_stream_limit = self.transfers.large_stream_limit;
         self.transfers = TransfersProperties { pool_size, pool_ceiling, large_stream_limit, ..TransfersProperties::default() };
         self.not_uploaded.known = false;
+        self.restore_holds.reset();
     }
 
     fn end_mode_switch(&mut self) {
@@ -612,6 +615,20 @@ impl AccountRecord {
                     self.sync_error = error;
                 }
                 Effects::call(AccountCall::Conflicts)
+            }
+            AccountEvent::RestoreHolds(answer) => {
+                if let Ok(rows) = answer {
+                    self.restore_holds.rows = rows;
+                }
+                Effects::none()
+            }
+            AccountEvent::RestoreHoldReviewed { request, answer } => {
+                self.restore_holds.reviewed(request, answer);
+                Effects::none()
+            }
+            AccountEvent::RestoreHoldRecovered(answer) => {
+                self.restore_holds.recovered(answer);
+                Effects::none()
             }
             AccountEvent::FreedUp(answer) => {
                 self.freeing_up = false;

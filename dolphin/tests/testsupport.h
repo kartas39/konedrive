@@ -226,6 +226,7 @@ public:
     std::atomic<int> delayedAnswersSent = 0;
     /// WebUrl's `url`, when `defaultAnswer` is not a refusal.
     QString webUrl = QStringLiteral("https://onedrive.example/item");
+    konedrive::FileHistory history;
     /// Menu's answer. Unset, the stand-in takes every path it is given:
     /// "Always keep" unchecked, "Free up space" enabled, and "Open in
     /// OneDrive" enabled when it is given one path.
@@ -325,6 +326,23 @@ public Q_SLOTS:
     void WebUrl(const QString &path, const QDBusMessage &message)
     {
         answer(QStringLiteral("WebUrl"), {path}, message, {QVariant::fromValue(webUrl)});
+    }
+
+    void Versions(const QString &path, const QDBusMessage &message)
+    {
+        konedrive::registerVersionTypes();
+        answer(QStringLiteral("Versions"), {path}, message,
+               {history.driveId, history.itemId, history.etag, history.restoreBlocked, QVariant::fromValue(history.versions), history.restoreHold});
+    }
+
+    void ClearRestoreHold(const QString &path, const QString &drive, const QString &item, const QString &etag, const QString &token, const QDBusMessage &message)
+    {
+        answer(QStringLiteral("ClearRestoreHold"), {path, drive, item, etag, token}, message, {});
+    }
+
+    void RestoreVersion(const QString &path, const QString &drive, const QString &item, const QString &etag, const QString &version, const QDBusMessage &message)
+    {
+        answer(QStringLiteral("RestoreVersion"), {path, drive, item, etag, version}, message, {});
     }
 
     void Menu(const QStringList &paths, const QDBusMessage &message)

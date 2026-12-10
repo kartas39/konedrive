@@ -213,12 +213,37 @@ Right-click a file or folder. Under **OneDrive**:
 - **Always Keep on This Device** downloads it and keeps it, with what comes into a folder later.
   Untick it to stop keeping the item. What is downloaded stays.
 - **Free Up Space** makes it online-only again, and stops keeping it.
-- **Open in OneDrive** opens its page on the web, to share it or see its versions.
+- **Open in OneDrive** opens its page on the web.
+- **Version History** shows the versions OneDrive kept for one file, even if it is online-only.
 
 Previews of images, videos, PDFs, office documents and EPUB books come from OneDrive, and download
 nothing. This needs **Previews without downloading** on Account Settings, which is on at first.
 Other previews, and any at the largest zoom, download the file. To avoid that, turn previews off
 in the folder: **View → Show Previews**.
+
+### Restoring an earlier version
+
+Choose **Version History** in Dolphin, select a version, and choose **Restore**. This makes its
+contents current in OneDrive and keeps the existing versions in the history. You need two-way
+sync and no local changes waiting to upload for that file. The folder updates through sync.
+
+From a terminal, run `konedrivectl sync versions <path>` to find the version ID, then
+`konedrivectl sync restore-version <path> <version-id>`. Pass `--yes` to skip confirmation.
+
+If OneDrive does not confirm the restore, or sync cannot verify the result, the file stays on
+hold, even after a restart. In the KOneDrive window, open **Issues → Restore Holds** and select
+the file to review it. This works even if you have already deleted the local file. From a
+terminal, run `konedrivectl sync upload-queue` for the hold ID, then
+`konedrivectl sync review-restore-hold <id>`.
+
+- **Clear Restore Hold** accepts the reviewed OneDrive state, including a verified deletion.
+  Sync waits for a fresh listing. Clearing an unconfirmed hold does not stop a restore that
+  OneDrive may still apply. The review tells you if clearing lets a queued deletion go ahead.
+  In Dolphin, you can also clear a hold from **Version History** when it offers that action.
+- If the live revision and sync disagree, **Use OneDrive Copy** takes the live copy. It cancels
+  a queued deletion if there is one. Move unsynced local edits outside the sync folder first.
+  You can instead restore a retained version if there is no queued deletion; that makes the
+  selected version current for all devices.
 
 ## GNOME and other desktops
 

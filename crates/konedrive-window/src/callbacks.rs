@@ -78,6 +78,18 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
     store.on_toggle_reason({ let h = handler.clone(); move |reason| h.act(Action::ToggleReason(reason.into())) });
     store.on_open_on_web({ let h = handler.clone(); move || h.act(Action::OpenOnWeb) });
     store.on_show_both({ let h = handler.clone(); move |original, copy| h.act(Action::ShowBoth(original.into(), copy.into())) });
+    store.on_review_restore_hold({ let h = handler.clone(); move |id| h.act(Action::ReviewRestoreHold(id.into())) });
+    store.on_close_restore_review({ let h = handler.clone(); move || h.act(Action::CloseRestoreReview) });
+    store.on_clear_restore_hold({ let h = handler.clone(); move || h.act(Action::RecoverRestoreHold(crate::restore_holds::Recovery::Clear)) });
+    store.on_use_live_restore_copy({ let h = handler.clone(); move || h.act(Action::RecoverRestoreHold(crate::restore_holds::Recovery::UseLive)) });
+    store.on_restore_held_version({
+        let h = handler.clone();
+        move |index| {
+            if let Ok(index) = usize::try_from(index) {
+                h.act(Action::RecoverRestoreHold(crate::restore_holds::Recovery::Replace(index)));
+            }
+        }
+    });
     store.on_dismiss_conflict({ let h = handler.clone(); move |id| h.act(Action::DismissConflict(id.into())) });
 
     store.on_refresh_account_info({ let h = handler.clone(); move || h.act(Action::RefreshAccountInfo) });

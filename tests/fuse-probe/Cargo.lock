@@ -1045,6 +1045,7 @@ dependencies = [
  "konedrive-reason",
  "rusqlite",
  "serde",
+ "serde_json",
  "thiserror",
  "tokio",
  "tracing",

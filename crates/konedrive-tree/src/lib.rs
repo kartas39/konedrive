@@ -27,11 +27,13 @@ mod shared;
 /// What a step remembers of an item beyond the versions.
 mod step_memory;
 mod sync_plan;
+mod version_restores;
+pub use version_restores::{RemoteRevision, RestoreOutcome, VersionRestore};
 
 pub use activity::{ActivityKind, ActivityRow, ACTIVITY_KEPT};
 pub use conflicts::ConflictRow;
 pub use folded_name::FoldedName;
-pub use item_store::{ConfirmedItem, ConfirmedOneDriveVersion, ItemStore, ListedChangeOutcome, ListedChangeRefusal, ListedPageOutcome, ListingId, ListingKind, ListingLink, ListingUnderWay, StepCommitOutcome};
+pub use item_store::{ConfirmedItem, ConfirmedOneDriveVersion, ItemStore, ListedChangeOutcome, ListedChangeRefusal, ListedPageOutcome, ListingId, ListingKind, ListingLink, ListingUnderWay, StepCommitOutcome, RestorePageChecks};
 pub use step_memory::{
     is_content_of, EmptyFileSession, FactStanding, FailedTries, FailedTryStanding, ItemMemory, ItemMemoryParts, ItemRefusalReason, ItemTakenName, MismatchedItem, MismatchedItemStanding, MismatchedItemUpload, OpeningTry, OpeningWindow, RecordedRequest, Refusal, RefusedVersion, RequestRecord,
     SpaceFit, SpaceRefusal, StepMemory, TakenName, TemporaryName, TimedWait, UploadSession, UploadSessionAddress, UploadSessionStanding, UploadTag,

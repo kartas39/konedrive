@@ -14,6 +14,8 @@ pub(crate) const DELTA_LINK: &str = "delta_link";
 pub(crate) const ROOT_ITEM_ID: &str = "root_item_id";
 /// The drive the tree is a listing of.
 pub(crate) const DRIVE_ID: &str = "drive_id";
+/// Outstanding native version restores for this drive.
+pub(crate) const VERSION_RESTORES: &str = "version_restores";
 /// When a cycle last ended, unix seconds.
 const LAST_CHECKED: &str = "last_checked";
 /// The count of confirmations: how many times OneDrive confirmed something to a step of

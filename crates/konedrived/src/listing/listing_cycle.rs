@@ -31,8 +31,8 @@
 //!    begin a full listing in the same cycle; a delta link refused otherwise fails the
 //!    cycle and is kept;
 //! 5. the page with the delta link ends the listing: the plan woken with `ListingEnded`,
-//!    the thumbnail filler nudged, `last_checked` written. The folder's counts on the bus
-//!    are not the cycle's: the plan's task, woken after every page, is their one writer.
+//!    reconciliation acknowledged, the thumbnail filler nudged, `last_checked` written.
+//!    The plan's task owns the folder's counts on the bus.
 //!
 //! A page the store refuses because its listing is not the one under way any more is
 //! dropped, and the cycle ends there with no fault ([`is_listing_given_up`]). A full
@@ -45,6 +45,8 @@
 //! (`mount/item_fixture.rs`), with no mount and nothing of the folder but its rows:
 // test: a_store_with_no_delta_link_begins_a_full_listing
 // test: a_store_with_a_delta_link_lists_the_changes_since_it
+// test: a_restore_survives_the_end_of_a_resumed_full_enumeration
+// test: choosing_the_live_restore_copy_cancels_the_queued_deletion_and_checks_stale_delta
 // test: a_full_listing_that_was_stopped_goes_on_from_the_link_the_store_kept
 // test: a_listing_of_changes_that_was_stopped_is_asked_again_from_the_delta_link
 // test: a_full_listing_asked_for_is_begun_though_the_store_has_a_delta_link
@@ -75,7 +77,7 @@
 use std::sync::Arc;
 
 use konedrive_graph::drive::{DeltaFrom, DeltaNext, DriveClient, DriveError};
-use konedrive_tree::{Change, ListedChangeOutcome, ListedPageOutcome, ListingId, ListingKind, ListingLink, ListingUnderWay, OneDriveItemId, Store, TreeError};
+use konedrive_tree::{Change, ListedChangeOutcome, ListedPageOutcome, ListingId, ListingKind, ListingLink, ListingUnderWay, OneDriveItemId, RestorePageChecks, Store, TreeError};
 use tokio_util::sync::CancellationToken;
 
 use crate::listing::classify::classify;
@@ -175,6 +177,8 @@ impl Drop for FullListingShown<'_> {
 /// What one cycle did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ListingCycleReport {
+    pub(crate) ended: bool,
+    pub(crate) resumed: bool,
     pub(crate) kind: ListingKind,
     pub(crate) pages: usize,
     /// How many changes the pages named.
@@ -233,9 +237,10 @@ impl ListingCycle {
     /// One cycle, from the check of the account to the listing's end or the first
     /// failure, and what came of it published (the folder's trouble, `LastChecked`).
     /// Called by `ListingPoller`, on its schedule, on a refresh and when the live socket
-    /// says so. `cancel` ends it between two
-    /// requests; the page being written is written whole. A page the store refuses because
-    /// its listing was given up ends the cycle with what it did until then, and no fault.
+    /// says so. The final delta page reconciles outstanding restores before the
+    /// last-checked write. `cancel` ends the cycle between requests; the page being
+    /// written is written whole. A page the store refuses because its listing was given
+    /// up ends the cycle with what it did until then, and no fault.
     pub(crate) async fn run(&self, cancel: &CancellationToken) -> Result<ListingCycleReport, CycleError> {
         let result = self.run_in_turn(cancel).await;
         self.state.update(|state| match &result {
@@ -251,8 +256,9 @@ impl ListingCycle {
         let _turn = cancellable(cancel, self.turn.lock()).await?;
         self.check_account(cancel).await?;
         let (mut listing, mut from, mut origin) = self.begin(false).await?;
+        self.observe_confirmed_restores(listing.id, cancel).await?;
         let _shown = FullListingShown(&self.state);
-        let mut report = ListingCycleReport { kind: listing.kind, pages: 0, changes: 0, read_again: 0 };
+        let mut report = ListingCycleReport { ended: false, resumed: origin == PageLinkOrigin::KeptNextLink, kind: listing.kind, pages: 0, changes: 0, read_again: 0 };
         let mut allowance = FullListingAllowance::Unused;
         loop {
             self.state.update_if_changed(|state| state.cycle.listing = listing.kind == ListingKind::Full);
@@ -266,6 +272,8 @@ impl ListingCycle {
                         allowance = FullListingAllowance::Used;
                         (listing, from, origin) = self.begin(true).await?;
                         report.kind = listing.kind;
+                        report.resumed = false;
+                        self.observe_confirmed_restores(listing.id, cancel).await?;
                         continue;
                     }
                     AfterPageRefusal::FailCycle => return Err(describe_drive_error(error)),
@@ -285,14 +293,32 @@ impl ListingCycle {
                 ListingLink::NextLink(next) => {
                     (from, origin) = (DeltaFrom::Link(next), PageLinkOrigin::GivenInThisCycle);
                 }
-                // The listing ended in the store with this page: that is told before
-                // anything that may fail is read.
                 ListingLink::DeltaLink(_) => {
+                    report.ended = true;
+                    self.sync_plan_wake.wake(WakeCause::ListingEnded);
                     self.end_cycle(&report).await?;
                     return Ok(report);
                 }
             }
         }
+    }
+
+    /// A 204 confirms the POST but carries no eTag. Read the item's current revision
+    /// after confirmation so a stale delta with an unrelated eTag cannot release it.
+    async fn observe_confirmed_restores(&self, listing: ListingId, cancel: &CancellationToken) -> Result<(), CycleError> {
+        use konedrive_tree::RemoteRevision;
+
+        let pending = self.store.read_items(move |items| items.confirmed_restores(listing)).await?;
+        for (item, token) in pending {
+            let revision = match cancellable(cancel, self.drive.item(&item)).await? {
+                Ok(row) if row.id == item && row.deleted.is_none() => Some(RemoteRevision::Present(row.e_tag.unwrap_or_default())),
+                Ok(row) if row.id == item => Some(RemoteRevision::Removed),
+                Err(DriveError::NotFound) => Some(RemoteRevision::Removed),
+                _ => None,
+            };
+            self.store.call(move |store| store.observe_confirmed_restore(&item, &token, listing, revision)).await?;
+        }
+        Ok(())
     }
 
     /// The drive the token reaches is the folder's (`docs/design/accounts.md` §6.1), with
@@ -404,15 +430,20 @@ impl ListingCycle {
         let mut read_again = 0;
         for round in 0..=READ_AGAIN_ROUNDS {
             let (given, link_given) = (std::mem::take(&mut changes), link.clone());
+            let final_page = matches!(link_given, ListingLink::DeltaLink(_));
+            let (given, live, unchecked) = self.live_restore_checks(listing, final_page, given, cancel).await?;
             let written: Option<ListedPageOutcome> = self
                 .store
-                .call(move |store| match store.item_store().write_listed_changes(listing, &given, fetch_began_at_count, &link_given) {
-                    Ok(outcome) => Ok(Some(outcome)),
-                    Err(TreeError::Refused(refusal)) => match is_listing_given_up(listing, store.item_store().find_listing_under_way()?.map(|under_way| under_way.id)) {
-                        true => Ok(None),
-                        false => Err(TreeError::Refused(refusal)),
-                    },
-                    Err(error) => Err(error),
+                .call(move |store| {
+                    let checks = RestorePageChecks { verified: &live, unchecked: &unchecked, from_delta: round == 0 };
+                    match store.item_store().write_restore_checked_page(listing, &given, fetch_began_at_count, &link_given, checks) {
+                        Ok(outcome) => Ok(Some(outcome)),
+                        Err(TreeError::Refused(refusal)) => match is_listing_given_up(listing, store.item_store().find_listing_under_way()?.map(|under_way| under_way.id)) {
+                            true => Ok(None),
+                            false => Err(TreeError::Refused(refusal)),
+                        },
+                        Err(error) => Err(error),
+                    }
                 })
                 .await?;
             let Some(outcome) = written else { return Ok(PageWrite::ListingGivenUp) };
@@ -429,6 +460,32 @@ impl ListingCycle {
             (changes, fetch_began_at_count) = self.read_items_again(&outcome.outdated_items, cancel).await?;
         }
         Err(CycleError::Apply(format!("what OneDrive has of some items changed {READ_AGAIN_ROUNDS} times while they were read again")))
+    }
+
+    /// Once the user chooses the live revision, resolve that one item from the
+    /// point read until the listing agrees. Other files still use the delta page.
+    async fn live_restore_checks(&self, listing: ListingId, final_page: bool, changes: Vec<Change>, cancel: &CancellationToken) -> Result<(Vec<Change>, Vec<Change>, Vec<String>), CycleError> {
+        let (changes, items) = self.store.read_items(move |reader| {
+            let items = reader.live_restore_checks(listing, final_page, &changes)?;
+            Ok((changes, items))
+        }).await?;
+        let mut verified = Vec::new();
+        let mut unchecked = Vec::new();
+        for item in items {
+            let change = match cancellable(cancel, self.drive.item(&item)).await? {
+                Ok(row) if row.id == item => Some(classify(&row)),
+                Err(DriveError::NotFound) => Some(Change::Delete(item.clone())),
+                _ => None,
+            };
+            if let Some(change) = change.filter(|change| konedrive_tree::RemoteRevision::from_change(change).is_some()) {
+                verified.push(change);
+            } else {
+                // A failed check is not evidence that the listing is right. Keep
+                // the held file as it was; unrelated items may still reconcile.
+                unchecked.push(item);
+            }
+        }
+        Ok((changes, verified, unchecked))
     }
 
     /// Each of `items` as OneDrive has it now: an upsert, or a removal for one that is
@@ -449,14 +506,9 @@ impl ListingCycle {
         Ok((changes, read_began_at_count))
     }
 
-    /// The listing ended: the plan woken with `WakeCause::ListingEnded`, the thumbnail
-    /// filler nudged (`after_listing`), `last_checked` written
-    /// (`TreeStore::set_last_checked`), the conflicts on record looked over (through
-    /// `report`). Called as soon as the store ended the listing.
-    /// The wake and the nudge come first, and nothing that can fail stands before them:
-    /// the listing ended in the store whatever becomes of the rest.
+    /// Finishes a committed listing: nudges the thumbnail filler, writes
+    /// `last_checked`, and looks over the conflicts on record.
     async fn end_cycle(&self, report: &ListingCycleReport) -> Result<(), CycleError> {
-        self.sync_plan_wake.wake(WakeCause::ListingEnded);
         if let Some(after_listing) = &self.after_listing {
             after_listing.notify_one();
         }

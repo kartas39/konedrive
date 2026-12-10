@@ -35,12 +35,15 @@
 // test: a_stop_aborts_a_request_in_flight_of_every_class_but_the_one_towards_the_folder_and_the_download
 // test: the_downloads_of_the_items_named_are_withdrawn_once_and_every_other_step_is_left
 // test: the_directories_the_running_steps_send_into_are_listed_once_each
+// test: a_restore_reservation_blocks_the_row_and_its_drive_item
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use konedrive_tree::{LocalItemId, OneDriveItemReference};
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
+
+use super::sync_plan_wake::{SyncPlanWake, WakeCause};
 
 /// What kind of step it is: what bounds how many run at once, and what a stop does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -111,6 +114,7 @@ pub(crate) fn decide_is_aborted_at_stop(class: StepClass, phase: StepPhase) -> b
 
 struct Running {
     step: RunningStep,
+    remote_items: Vec<OneDriveItemReference>,
     abort: Option<AbortHandle>,
     phase: StepPhase,
     /// Why the plan gave the step's download up, once it did; `None` before. Watched by
@@ -136,6 +140,27 @@ pub(crate) struct RunningSteps {
 struct Steps {
     by_item: BTreeMap<LocalItemId, Running>,
     step_items_by_row: BTreeMap<LocalItemId, LocalItemId>,
+    // A plan read before a reservation changed must be made again before admission.
+    restore_generation: u64,
+    plan_generation: u64,
+    restoring: BTreeMap<LocalItemId, OneDriveItemReference>,
+}
+
+/// Keeps the plan off a file until the restore's result has been listed.
+pub(crate) struct Restoring {
+    running: std::sync::Arc<RunningSteps>,
+    item: LocalItemId,
+    wake: std::sync::Arc<SyncPlanWake>,
+}
+
+impl Drop for Restoring {
+    fn drop(&mut self) {
+        let mut steps = crate::panic::lock(&self.running.steps);
+        steps.restoring.remove(&self.item);
+        steps.restore_generation += 1;
+        drop(steps);
+        self.wake.wake(WakeCause::UserAnswered);
+    }
 }
 
 impl Steps {
@@ -159,15 +184,34 @@ impl RunningSteps {
     /// `step` runs from now on; `false`, and nothing begun, when one of its rows has a
     /// running step already. Called by the plan's task before it spawns the step's task.
     pub(crate) fn begin(&self, step: RunningStep) -> bool {
+        self.begin_with_remote_items(step, Vec::new())
+    }
+
+    pub(crate) fn begin_with_remote_items(&self, step: RunningStep, remote_items: Vec<OneDriveItemReference>) -> bool {
         let mut steps = crate::panic::lock(&self.steps);
-        if step.list_rows().any(|row| steps.step_items_by_row.contains_key(&row)) {
+        if steps.plan_generation != steps.restore_generation || step.list_rows().any(|row| steps.step_items_by_row.contains_key(&row) || steps.restoring.contains_key(&row))
+            || steps.restoring.values().any(|reference| remote_items.contains(reference))
+        {
             return false;
         }
         for row in step.list_rows() {
             steps.step_items_by_row.insert(row, step.item);
         }
-        steps.by_item.insert(step.item, Running { step, abort: None, phase: StepPhase::RequestInFlight, withdrawal: watch::Sender::new(None) });
+        steps.by_item.insert(step.item, Running { step, remote_items, abort: None, phase: StepPhase::RequestInFlight, withdrawal: watch::Sender::new(None) });
         true
+    }
+
+    pub(crate) fn reserve_restore(self: &std::sync::Arc<Self>, item: LocalItemId, remote: OneDriveItemReference, wake: std::sync::Arc<SyncPlanWake>) -> Option<Restoring> {
+        let mut steps = crate::panic::lock(&self.steps);
+        if steps.step_items_by_row.contains_key(&item)
+            || steps.restoring.contains_key(&item)
+            || steps.restoring.values().any(|reference| reference == &remote)
+            || steps.by_item.values().any(|running| running.remote_items.contains(&remote))
+        {
+            return None;
+        }
+        steps.restoring.insert(item, remote);
+        Some(Restoring { running: std::sync::Arc::clone(self), item, wake })
     }
 
     /// What the download of the step of `item` watches for the plan giving it up
@@ -191,14 +235,26 @@ impl RunningSteps {
         crate::panic::lock(&self.steps).remove(item);
     }
 
+    pub(crate) fn begin_plan(&self) {
+        let mut steps = crate::panic::lock(&self.steps);
+        steps.plan_generation = steps.restore_generation;
+    }
+
+    /// A removed file retains its binding until an actual sync step takes it.
+    pub(crate) fn has_dispatched_step(&self, item: LocalItemId) -> bool {
+        crate::panic::lock(&self.steps).step_items_by_row.contains_key(&item)
+    }
+
     /// Every row a step runs for: the plan's `items_with_running_step`.
     pub(crate) fn list_items(&self) -> BTreeSet<LocalItemId> {
-        crate::panic::lock(&self.steps).step_items_by_row.keys().copied().collect()
+        let steps = crate::panic::lock(&self.steps);
+        steps.step_items_by_row.keys().chain(steps.restoring.keys()).copied().collect()
     }
 
     /// Whether a step runs for `item`. Called by the mount's `make` and its sync mark.
     pub(crate) fn has_running_step(&self, item: LocalItemId) -> bool {
-        crate::panic::lock(&self.steps).step_items_by_row.contains_key(&item)
+        let steps = crate::panic::lock(&self.steps);
+        steps.step_items_by_row.contains_key(&item) || steps.restoring.contains_key(&item)
     }
 
     /// The directories the running steps send into: for the plan's input.

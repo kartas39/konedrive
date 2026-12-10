@@ -123,6 +123,9 @@ pub trait Files {
     /// `NotUploaded` for an item OneDrive does not have yet, `NotSignedIn`,
     /// and `Unreachable` when OneDrive does not answer.
     fn web_url(&self, path: &str) -> zbus::Result<String>;
+    fn versions(&self, path: &str) -> zbus::Result<crate::rows::FileHistory>;
+    fn clear_restore_hold(&self, path: &str, drive_id: &str, item_id: &str, etag: &str, token: &str) -> zbus::Result<()>;
+    fn restore_version(&self, path: &str, drive_id: &str, item_id: &str, etag: &str, version_id: &str) -> zbus::Result<()>;
     /// What a context menu may offer for the selection `paths`, under the keys of
     /// `dbus/org.konedrive.Files.xml`: `paths`, `always-keep`, `free-up`, `free-up-why`,
     /// `open-online` and `open-online-path`. Changes nothing, opens no file, and is
@@ -388,6 +391,11 @@ pub trait Transfers {
 pub trait UploadQueue {
     /// The changes waiting to be uploaded, oldest first, at most `limit` (0 for all).
     fn changes(&self, limit: u32) -> zbus::Result<Vec<Change>>;
+    fn restore_holds(&self) -> zbus::Result<Vec<crate::rows::RestoreHold>>;
+    fn review_restore_hold(&self, id: &str) -> zbus::Result<crate::rows::RestoreReview>;
+    fn clear_restore_hold(&self, id: &str, etag: &str, removing: bool) -> zbus::Result<()>;
+    fn use_live_restore_copy(&self, id: &str, etag: &str, removing: bool) -> zbus::Result<()>;
+    fn restore_held_version(&self, id: &str, etag: &str, version_id: &str) -> zbus::Result<()>;
     /// How many changes made here are not sent, whatever holds them: for the warning
     /// before a Forget and a removal of the account. Answered for a folder in any state.
     fn unsent_count(&self) -> zbus::Result<u64>;

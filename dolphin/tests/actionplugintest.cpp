@@ -17,10 +17,13 @@
 #include <QDBusConnectionInterface>
 #include <QElapsedTimer>
 #include <QMenu>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTest>
+#include <QTreeWidget>
 #include <QWidget>
 
 #include <memory>
@@ -35,6 +38,7 @@ const QString AlwaysKeep = QStringLiteral("konedrive_always_keep");
 const QString FreeUp = QStringLiteral("konedrive_free_up_space");
 const QString Section = QStringLiteral("konedrive_section");
 const QString OpenOnline = QStringLiteral("konedrive_open_online");
+const QString VersionHistory = QStringLiteral("konedrive_version_history");
 const QString SectionEnd = QStringLiteral("konedrive_section_end");
 const QString DaemonService = QStringLiteral("org.konedrive.Daemon");
 } // namespace
@@ -215,7 +219,7 @@ private Q_SLOTS:
         const qint64 took = clock.elapsed();
         QVERIFY2(took < m_fake->menuDelayMs / 2, qPrintable(QStringLiteral("actions() took %1 ms").arg(took)));
 
-        QCOMPARE(names(actions), (QStringList{Section, AlwaysKeep, FreeUp, OpenOnline, SectionEnd}));
+        QCOMPARE(names(actions), (QStringList{Section, AlwaysKeep, FreeUp, OpenOnline, VersionHistory, SectionEnd}));
         QVERIFY(waiting(actions));
         QVERIFY(actions.first()->isSeparator() && actions.first()->isVisible());
         QCOMPARE(actions.first()->text(), QStringLiteral("OneDrive"));
@@ -316,7 +320,7 @@ private Q_SLOTS:
         QElapsedTimer clock;
         clock.start();
         const QList<QAction *> actions = plugin->actions(selection({doc}), nullptr);
-        QCOMPARE(actions.size(), 5);
+        QCOMPARE(actions.size(), 6);
         QCOMPARE(names(answered(actions)), QStringList());
         const qint64 took = clock.elapsed();
         for (QAction *action : actions) {
@@ -462,7 +466,7 @@ private Q_SLOTS:
                 ours.append(action);
             }
         }
-        QCOMPARE(names(ours), (QStringList{Section, AlwaysKeep, FreeUp, OpenOnline, SectionEnd}));
+        QCOMPARE(names(ours), (QStringList{Section, AlwaysKeep, FreeUp, OpenOnline, VersionHistory, SectionEnd}));
         QVERIFY(waiting(ours));
         QCOMPARE(names(answered(ours)), expected);
         QAction *heading = menu.findChild<QAction *>(Section);
@@ -473,6 +477,73 @@ private Q_SLOTS:
         QVERIFY(heading->isSeparator());
         QCOMPARE(heading->text(), QStringLiteral("OneDrive"));
         QVERIFY(find(actions, SectionEnd)->isSeparator());
+    }
+
+    void anOnlineOnlyFileShowsVersionsAndRestoresOnlyAfterConfirmation()
+    {
+        Tree tree;
+        QVERIFY(tree.root(QStringLiteral("OneDrive")));
+        QVERIFY(tree.file(QStringLiteral("OneDrive/notes.txt"), "online-only"));
+        const QString path = tree.path(QStringLiteral("OneDrive/notes.txt"));
+        QVERIFY(startFake());
+        m_fake->menuAnswer = QVariantMap{{QStringLiteral("version-history-path"), path}};
+        m_fake->history = {QStringLiteral("D"), QStringLiteral("F"), QStringLiteral("revision"), {},
+                           {{QStringLiteral("2.0"), QStringLiteral("2026-03-01T10:00:00Z"), QStringLiteral("Ada"), 5},
+                            {QStringLiteral("1.0"), {}, {}, -1}}, {}};
+        QWidget window;
+        auto *plugin = createPlugin();
+        QVERIFY(plugin);
+        const auto actions = plugin->actions(selection({path}), &window);
+        QCOMPARE(names(answered(actions)), (QStringList{Section, VersionHistory, SectionEnd}));
+        QVERIFY(m_fake->calls().isEmpty());
+        auto *history = find(actions, VersionHistory);
+        QVERIFY(history);
+        QCOMPARE(history->text(), QStringLiteral("Version History"));
+        history->trigger();
+
+        auto *dialog = window.findChild<QDialog *>(QStringLiteral("konedrive_version_dialog"));
+        QVERIFY(dialog);
+        auto *versions = dialog->findChild<QTreeWidget *>(QStringLiteral("konedrive_versions"));
+        auto *restore = dialog->findChild<QPushButton *>(QStringLiteral("konedrive_restore_version"));
+        QVERIFY(versions);
+        QVERIFY(restore);
+        QCOMPARE(restore->text(), QStringLiteral("Restore"));
+        QTRY_COMPARE(versions->topLevelItemCount(), 2);
+        QCOMPARE(versions->topLevelItem(0)->text(0), QStringLiteral("2.0"));
+        QCOMPARE(versions->topLevelItem(0)->text(2), QStringLiteral("Ada"));
+        versions->setCurrentItem(versions->topLevelItem(1));
+        QVERIFY(restore->isEnabled());
+        restore->click();
+        auto *question = dialog->findChild<QMessageBox *>();
+        QVERIFY(question);
+        question->button(QMessageBox::Cancel)->click();
+        QTRY_VERIFY(!dialog->findChild<QMessageBox *>());
+        QCOMPARE(m_fake->calls(), QStringList{QStringLiteral("Versions ") + path});
+        restore->click();
+        question = dialog->findChild<QMessageBox *>();
+        QVERIFY(question);
+        m_fake->history.restoreBlocked = QStringLiteral("This file is gone from OneDrive.");
+        m_fake->history.etag.clear();
+        m_fake->history.versions.clear();
+        m_fake->history.restoreHold = QStringLiteral("pending");
+        question->button(QMessageBox::Yes)->click();
+        QTRY_COMPARE(m_fake->calls(), (QStringList{
+            QStringLiteral("Versions ") + path,
+            QStringLiteral("RestoreVersion ") + path + QStringLiteral(",D,F,revision,1.0"),
+            QStringLiteral("Versions ") + path,
+        }));
+        auto *clear = dialog->findChild<QPushButton *>(QStringLiteral("konedrive_clear_restore_hold"));
+        QVERIFY(clear);
+        QTRY_VERIFY(!clear->isHidden() && clear->isEnabled());
+        QCOMPARE(versions->topLevelItemCount(), 0);
+        QVERIFY(!restore->isEnabled());
+        QTRY_VERIFY(!dialog->findChild<QMessageBox *>());
+        clear->click();
+        question = dialog->findChild<QMessageBox *>();
+        QVERIFY(question);
+        QVERIFY(question->text().contains(QStringLiteral("may still complete")));
+        question->button(QMessageBox::Yes)->click();
+        QTRY_VERIFY(m_fake->calls().contains(QStringLiteral("ClearRestoreHold ") + path + QStringLiteral(",D,F,,pending")));
     }
 
     /// The account's folder itself, as the daemon answers about it: the

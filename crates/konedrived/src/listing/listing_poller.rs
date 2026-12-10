@@ -26,6 +26,7 @@
 // test: a_stop_cancels_the_cycle_between_two_requests_and_waits_for_the_page_being_written
 // test: no_cycle_runs_while_the_accounts_work_is_stopped
 // test: a_handle_with_no_poller_counts_the_cycles_it_is_asked_for
+// test: a_restore_refresh_acknowledges_the_final_commit_even_when_last_checked_fails
 
 use std::time::Duration;
 use std::sync::Arc;
@@ -189,7 +190,11 @@ async fn run_cycles(cycle: Arc<ListingCycle>, schedule: Schedule, running: Arc<R
             continue;
         }
         let last_cycle = match cycle.run(&cancel).await {
-            Ok(_) => {
+            Ok(report) => {
+                // Pick up changes made while an older full enumeration was stopped.
+                if report.ended && report.resumed {
+                    refresh.notify_one();
+                }
                 failure_count = 0;
                 LastCycle::Ended
             }

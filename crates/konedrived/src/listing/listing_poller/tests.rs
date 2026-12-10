@@ -10,6 +10,7 @@ use konedrive_tree::FullListingCause;
 use super::*;
 use crate::conditions::running::{Settings, SystemClock};
 use crate::listing::listing_cycle::tests::ListedFolder;
+use crate::status::sync_trouble::SyncTrouble;
 
 const LONG: Duration = Duration::from_secs(3600);
 
@@ -29,8 +30,8 @@ async fn wait_until(what: &str, mut is_so: impl FnMut() -> bool) {
     .unwrap_or_else(|_| panic!("never: {what}"));
 }
 
-/// Waits until a cycle's listing ended: `LastChecked` is written. The cycle itself may be
-/// reading the counts still, and has not said yet how it ended.
+/// Waits until the first listing writes `LastChecked`. The cycle may still be pruning
+/// conflict records.
 async fn wait_for_first_cycle(folder: &ListedFolder) {
     wait_until("a first cycle ended", || folder.state.get().cycle.last_checked > 0).await;
 }
@@ -82,6 +83,61 @@ async fn a_refresh_given_while_a_cycle_runs_runs_another_after_it() {
     wait_until("it ended", || folder.fixture.read_rows(|reader| reader.find_listing_under_way()).is_none()).await;
     poller.stop().await;
     assert_eq!(count_page_requests(&folder), 1);
+}
+
+#[tokio::test]
+async fn a_restore_refresh_acknowledges_the_final_commit_even_when_last_checked_fails() {
+    let folder = ListedFolder::start().await;
+    let poller = start(&folder, Schedule::polled(LONG, Vec::new()));
+    wait_for_first_cycle(&folder).await;
+    let listed_etag = || {
+        folder.fixture.list_items().into_iter()
+            .find(|item| item.onedrive_item.as_ref().is_some_and(|remote| remote.item_id.as_str() == "a.txt"))
+            .expect("the listed file").onedrive_etag.expect("its revision")
+    };
+    let before = listed_etag();
+    let restored = folder.graph.with(|cloud| {
+        cloud.edit("a.txt", b"restored content");
+        cloud.item("a.txt").unwrap().etag.clone()
+    });
+    let db = rusqlite::Connection::open(&folder.fixture.store_path).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER reject_delta_link BEFORE INSERT ON meta
+         WHEN NEW.key = 'delta_link' BEGIN SELECT RAISE(ABORT, 'delta link rejected'); END;"
+    ).unwrap();
+    let state = &folder.state;
+    let wait_for_store_error = |message: &'static str| {
+        wait_until(message, move || matches!(
+            state.get().cycle.sync_trouble,
+            Some(SyncTrouble::Cycle(CycleError::Store(error))) if error.contains(message)
+        ))
+    };
+
+    let handle = poller.handle();
+    let row = folder.fixture.list_items().into_iter().find(|row| row.onedrive_etag.as_ref() == Some(&before)).unwrap().local_item_id;
+    let baseline = before.clone();
+    folder.fixture.write_rows(move |store| {
+        assert!(store.begin_version_restore(row, "a.txt", &baseline)?);
+        store.finish_version_restore("a.txt", konedrive_tree::RestoreOutcome::Confirmed)
+    });
+    let reserved = || folder.fixture.read_rows(|reader| reader.version_restore_hold("a.txt", &konedrive_tree::RemoteRevision::Removed)).is_some();
+    handle.refresh();
+    wait_for_store_error("delta link rejected").await;
+    assert_eq!(listed_etag(), before);
+    assert!(reserved(), "a rolled-back page cannot release the restore");
+
+    db.execute_batch(
+        "DROP TRIGGER reject_delta_link;
+         CREATE TRIGGER reject_last_checked BEFORE INSERT ON meta
+         WHEN NEW.key = 'last_checked' BEGIN SELECT RAISE(ABORT, 'last checked rejected'); END;"
+    ).unwrap();
+    handle.refresh();
+    wait_for_store_error("last checked rejected").await;
+
+    assert_eq!(listed_etag(), restored);
+    assert!(folder.fixture.read_rows(|reader| reader.find_listing_under_way()).is_none());
+    assert!(!reserved(), "the committed listing releases the restore");
+    poller.stop().await;
 }
 
 #[tokio::test]

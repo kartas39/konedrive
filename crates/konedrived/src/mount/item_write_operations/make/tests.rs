@@ -124,6 +124,8 @@ fn remove_synced_file(operations: &OperationsFixture, path: &str) -> LocalItemId
 fn a_file_made_where_a_file_was_removed_and_not_sent_takes_its_binding_over() {
     let operations = OperationsFixture::new();
     let removed = remove_synced_file(&operations, "doc.txt");
+    let fixture = &operations.fixture;
+    let _hold = fixture.running_steps.reserve_restore(removed, ItemFixture::onedrive_reference_of("doc.txt"), fixture.sync_plan_wake.clone()).unwrap();
     let made = operations.make("doc.txt", MadeKind::File).unwrap();
     assert_ne!(made.item.local_item_id, removed, "the made file is another item");
     assert_eq!(operations.fixture.find_item(removed), None, "the row of the removed file went");

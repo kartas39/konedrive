@@ -15,6 +15,7 @@ use crate::daemon_connection::{Call, Event};
 use crate::folder_choice::FolderRefusal;
 use crate::settings_view::{DesktopSettings, ON_BATTERY};
 use crate::notifier::{Notice, Notifier};
+use crate::restore_holds::Recovery;
 use crate::transfer_jobs::{Direction, JobCommand, JobIds, TransferJobs};
 use crate::tray_icons::TrayDeed;
 use crate::window_view::{
@@ -95,6 +96,9 @@ pub enum Action {
     OpenOnWeb,
     ShowBoth(String, String),
     DismissConflict(String),
+    ReviewRestoreHold(String),
+    CloseRestoreReview,
+    RecoverRestoreHold(Recovery),
 
     RefreshAccountInfo,
     SetTwoWay(bool),
@@ -444,6 +448,9 @@ impl App {
             let effects = record.tick(now);
             commands.extend(AccountList::effects_of(&path, effects).calls.into_iter().map(Command::Call));
         }
+        if self.page == ISSUES && self.list.service_available {
+            self.on_current(&mut commands, |record| record.restore_holds.load(now));
+        }
         commands.extend(self.notifier.due(&self.list, now).into_iter().map(Command::Notify));
         self.track_jobs(None, now, &mut commands);
         if self.skipped_reload.is_some_and(|at| now >= at) {
@@ -545,6 +552,7 @@ impl App {
     /// pressed, and a click in the tray or on a notification only brings the window forward.
     pub fn dialog_over_window(&self) -> bool {
         self.dialog.is_some() || self.folder_dialog_open()
+            || self.page == ISSUES && self.current().is_some_and(|record| record.restore_holds.review.is_some())
     }
 
     fn effects(&mut self, path: &OwnedObjectPath, effects: Effects, commands: &mut Vec<Command>) {
@@ -724,6 +732,16 @@ impl App {
             Action::OpenOnWeb => self.on_current(&mut commands, AccountRecord::open_on_web),
             Action::ShowBoth(original, copy) => commands.push(Command::ShowItems(vec![original, copy])),
             Action::DismissConflict(copy) => self.on_current(&mut commands, |record| record.dismiss_conflict(&copy)),
+
+            Action::ReviewRestoreHold(id) => self.on_current(&mut commands, |record| record.restore_holds.read(&id)),
+            Action::CloseRestoreReview => {
+                if let Some(record) = self.list.current_mut() {
+                    record.restore_holds.close();
+                }
+            }
+            Action::RecoverRestoreHold(action) => self.on_current(&mut commands, |record| {
+                record.restore_holds.recover(action, record.account.mode == READ_WRITE)
+            }),
 
             Action::RefreshAccountInfo => self.on_current(&mut commands, AccountRecord::refresh_account_info),
             Action::SetTwoWay(on) => self.on_current(&mut commands, |record| record.set_mode(if on { READ_WRITE } else { READ_ONLY }, false)),
@@ -925,6 +943,11 @@ impl App {
             }
         }
         let page_changed = before.is_none_or(|before| before.page != loads.page);
+        if (page_changed || account_changed) && before.is_some_and(|before| before.page == ISSUES) {
+            if let Some(record) = before.and_then(|before| before.account.as_ref()).and_then(|path| self.list.record_mut(path.as_str())) {
+                record.restore_holds.close();
+            }
+        }
         if page_changed {
             // A dialog is a question about the page it was asked on, and a part brought into
             // sight belongs to the showing of the page it was asked for: another page ends both.
@@ -951,6 +974,7 @@ impl App {
         if shown(ISSUES) {
             if page_changed || account_changed {
                 self.load_skipped(commands);
+                self.on_current(commands, |record| record.restore_holds.load(now));
             } else if Some(loads.skipped_count) != self.shown_skipped && self.skipped_reload.is_none() {
                 self.skipped_reload = Some(now + SKIPPED_RELOAD);
             }

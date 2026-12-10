@@ -7,7 +7,7 @@
 //! `FreeUpSpace`, `SetIgnorePatterns`), as the Qt window made them without a timeout.
 
 use konedrive_dbus::accounts::{AccountProxy, ActivityLogProxy, ConflictsProxy, FilesProxy, FolderProxy, UploadQueueProxy};
-use konedrive_dbus::rows::{Conflict, Event, FreedSpace, KeptBackFiles, KeptBackReason, NotInFolder};
+use konedrive_dbus::rows::{Conflict, Event, FreedSpace, KeptBackFiles, KeptBackReason, NotInFolder, RestoreHold, RestoreReview};
 use zbus::proxy::CacheProperties;
 use zbus::zvariant::OwnedObjectPath;
 
@@ -70,6 +70,11 @@ pub enum AccountCall {
     Recent,
     Conflicts,
     Dismiss(String),
+    RestoreHolds,
+    ReviewRestoreHold { id: String, request: u64 },
+    ClearRestoreHold { id: String, etag: String, removing: bool },
+    UseLiveRestoreCopy { id: String, etag: String, removing: bool },
+    RestoreHeldVersion { id: String, etag: String, version: String },
     FreeUpSpace,
     NotUploadedSummary,
     NotUploadedFiles(String),
@@ -118,6 +123,9 @@ pub enum AccountEvent {
     Recent(Result<Vec<Event>, String>),
     Conflicts(Result<Vec<Conflict>, String>),
     Dismissed(Result<(), String>),
+    RestoreHolds(Result<Vec<RestoreHold>, String>),
+    RestoreHoldReviewed { request: u64, answer: Result<RestoreReview, String> },
+    RestoreHoldRecovered(Result<(), String>),
     FreedUp(Result<FreedSpace, String>),
     NotUploadedSummary(Result<Vec<KeptBackReason>, String>),
     NotUploadedFiles(String, Result<KeptBackFiles, String>),
@@ -225,6 +233,20 @@ impl AccountCall {
             Self::Recent => AccountEvent::Recent(text(async { activity(limited, path).await?.recent(ACTIVITY_ROWS).await }.await)),
             Self::Conflicts => AccountEvent::Conflicts(text(async { conflicts(limited, path).await?.list().await }.await)),
             Self::Dismiss(copy) => AccountEvent::Dismissed(text(async { conflicts(limited, path).await?.dismiss(&copy).await }.await)),
+            Self::RestoreHolds => AccountEvent::RestoreHolds(text(async { queue(limited, path).await?.restore_holds().await }.await)),
+            Self::ReviewRestoreHold { id, request } => AccountEvent::RestoreHoldReviewed {
+                request,
+                answer: text(async { queue(unlimited, path).await?.review_restore_hold(&id).await }.await),
+            },
+            Self::ClearRestoreHold { id, etag, removing } => {
+                AccountEvent::RestoreHoldRecovered(text(async { queue(unlimited, path).await?.clear_restore_hold(&id, &etag, removing).await }.await))
+            }
+            Self::UseLiveRestoreCopy { id, etag, removing } => {
+                AccountEvent::RestoreHoldRecovered(text(async { queue(unlimited, path).await?.use_live_restore_copy(&id, &etag, removing).await }.await))
+            }
+            Self::RestoreHeldVersion { id, etag, version } => {
+                AccountEvent::RestoreHoldRecovered(text(async { queue(unlimited, path).await?.restore_held_version(&id, &etag, &version).await }.await))
+            }
             Self::FreeUpSpace => AccountEvent::FreedUp(text(async { folder(unlimited, path).await?.free_up_space().await }.await)),
             Self::NotUploadedSummary => {
                 AccountEvent::NotUploadedSummary(text(async { queue(limited, path).await?.not_uploaded_summary().await }.await))

@@ -27,6 +27,7 @@ mod plasma_job_view;
 mod program;
 mod properties;
 mod release_check;
+mod restore_holds;
 mod self_restart;
 mod service_unit;
 mod settings_view;

@@ -87,6 +87,37 @@
       <arg name="path" type="s" direction="in"/>
       <arg name="url" type="s" direction="out"/>
     </method>
+    <!-- A file's current drive ID, item ID and eTag, why restore is unavailable
+         (empty when offered), and its versions newest first. Each version has
+         its ID, timestamp, author and size (-1 when unknown). -->
+    <method name="Versions">
+      <arg name="path" type="s" direction="in"/>
+      <arg name="drive_id" type="s" direction="out"/>
+      <arg name="item_id" type="s" direction="out"/>
+      <arg name="etag" type="s" direction="out"/>
+      <arg name="restore_blocked" type="s" direction="out"/>
+      <arg name="versions" type="a(sssx)" direction="out"/>
+      <arg name="restore_hold" type="s" direction="out"/>
+    </method>
+    <!-- Accept the displayed revision for this unconfirmed restore. An empty
+         eTag with a hold token acknowledges that Graph reported the item missing.
+         A fresh listing must still reconcile the revision or removal. -->
+    <method name="ClearRestoreHold">
+      <arg name="path" type="s" direction="in"/>
+      <arg name="drive_id" type="s" direction="in"/>
+      <arg name="item_id" type="s" direction="in"/>
+      <arg name="etag" type="s" direction="in"/>
+      <arg name="token" type="s" direction="in"/>
+    </method>
+    <!-- Rechecks the identity and revision read by Versions before making the
+         chosen version current in OneDrive. Local sync may still be catching up. -->
+    <method name="RestoreVersion">
+      <arg name="path" type="s" direction="in"/>
+      <arg name="drive_id" type="s" direction="in"/>
+      <arg name="item_id" type="s" direction="in"/>
+      <arg name="etag" type="s" direction="in"/>
+      <arg name="version_id" type="s" direction="in"/>
+    </method>
     <!-- What a file manager's context menu may offer for a selection: one
          call per menu, so that the rules of Pin, Unpin, FreeUp and WebUrl are
          decided here and nowhere else. Nothing is changed and no file is
@@ -112,6 +143,8 @@
              "enabled"; "disabled" (the item is not in OneDrive yet).
            open-online-path (s): the path WebUrl is then called with; empty
              when open-online is "hidden".
+           version-history-path (s): present for a single file already in
+             OneDrive, and the path Versions is then called with.
          Never refused for a path it does not take. The answer is about the
          moment it was asked: a call made after it can still be refused. -->
     <method name="Menu">

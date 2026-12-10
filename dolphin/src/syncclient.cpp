@@ -2,6 +2,7 @@
 
 #include <QDBusArgument>
 #include <QDBusMessage>
+#include <QDBusMetaType>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QTimer>
@@ -76,7 +77,71 @@ MenuAnswer menuAnswerFrom(const QVariantMap &answer)
     if (!result.openOnlinePath.isEmpty()) {
         result.openOnline = offerFrom(answer.value(QStringLiteral("open-online")).toString());
     }
+    result.versionHistoryPath = answer.value(QStringLiteral("version-history-path")).toString();
     return result;
+}
+
+QDBusArgument &operator<<(QDBusArgument &argument, const FileVersion &version)
+{
+    argument.beginStructure();
+    argument << version.id << version.modifiedAt << version.modifiedBy << version.size;
+    argument.endStructure();
+    return argument;
+}
+
+const QDBusArgument &operator>>(const QDBusArgument &argument, FileVersion &version)
+{
+    argument.beginStructure();
+    argument >> version.id >> version.modifiedAt >> version.modifiedBy >> version.size;
+    argument.endStructure();
+    return argument;
+}
+
+void registerVersionTypes()
+{
+    qDBusRegisterMetaType<FileVersion>();
+    qDBusRegisterMetaType<QList<FileVersion>>();
+}
+
+void SyncClient::askVersions(const QString &path, QObject *context, const std::function<void(const FileHistory &, const QString &)> &answered)
+{
+    registerVersionTypes();
+    QDBusMessage call = QDBusMessage::createMethodCall(ServiceName, ObjectPath, InterfaceName, QStringLiteral("Versions"));
+    call << path;
+    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(call, CallTimeout), context);
+    connect(watcher, &QDBusPendingCallWatcher::finished, context, [answered](QDBusPendingCallWatcher *finished) {
+        finished->deleteLater();
+        const QDBusPendingReply<QString, QString, QString, QString, QList<FileVersion>, QString> reply = *finished;
+        if (reply.isError()) {
+            answered({}, reply.error().message());
+        } else {
+            answered({reply.argumentAt<0>(), reply.argumentAt<1>(), reply.argumentAt<2>(), reply.argumentAt<3>(), reply.argumentAt<4>(), reply.argumentAt<5>()}, {});
+        }
+    });
+}
+
+void SyncClient::clearRestoreHold(const QString &path, const FileHistory &history, QObject *context, const std::function<void(const QString &)> &answered)
+{
+    QDBusMessage call = QDBusMessage::createMethodCall(ServiceName, ObjectPath, InterfaceName, QStringLiteral("ClearRestoreHold"));
+    call << path << history.driveId << history.itemId << history.etag << history.restoreHold;
+    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(call, CallTimeout), context);
+    connect(watcher, &QDBusPendingCallWatcher::finished, context, [answered](QDBusPendingCallWatcher *finished) {
+        finished->deleteLater();
+        const QDBusPendingReply<> reply = *finished;
+        answered(reply.isError() ? reply.error().message() : QString());
+    });
+}
+
+void SyncClient::restoreVersion(const QString &path, const FileHistory &history, const QString &id, QObject *context, const std::function<void(const QString &)> &answered)
+{
+    QDBusMessage call = QDBusMessage::createMethodCall(ServiceName, ObjectPath, InterfaceName, QStringLiteral("RestoreVersion"));
+    call << path << history.driveId << history.itemId << history.etag << id;
+    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(call, CallTimeout), context);
+    connect(watcher, &QDBusPendingCallWatcher::finished, context, [answered](QDBusPendingCallWatcher *finished) {
+        finished->deleteLater();
+        const QDBusPendingReply<> reply = *finished;
+        answered(reply.isError() ? reply.error().message() : QString());
+    });
 }
 
 void SyncClient::askMenu(const QStringList &paths, QObject *context, const std::function<void(const std::optional<MenuAnswer> &)> &answered)

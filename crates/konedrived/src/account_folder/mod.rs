@@ -19,6 +19,7 @@ pub mod registry;
 pub(crate) mod settings;
 pub(crate) mod start_stop;
 pub(crate) mod take_down;
+mod versions;
 #[cfg(any(test, feature = "fault-injection"))]
 pub mod testing;
 pub mod wiring;

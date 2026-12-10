@@ -159,6 +159,10 @@ fn read_count(conn: &Connection, key: &str) -> Result<u64, TreeError> {
     Ok(meta::get(conn, key)?.and_then(|count| count.parse().ok()).unwrap_or(0))
 }
 
+pub(crate) fn latest_listing_id(conn: &Connection) -> Result<ListingId, TreeError> {
+    Ok(ListingId(read_count(conn, meta::LISTING_COUNT)?))
+}
+
 impl ListingUnderWay {
     /// [`ItemStore::find_listing_under_way`]: a listing is under way while the store keeps
     /// its id.

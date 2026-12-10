@@ -82,6 +82,17 @@ exceptions: `ItemState` answers `not-managed`, and `Menu` leaves the path out.
 `Files.Menu` decides in one place what the calls behind it would do (`account_folder/menu.rs`). It
 changes nothing, opens no file, and never waits for the store's writer.
 
+For one cloud-backed file, `Menu` supplies `version-history-path`. `Files.Versions` returns the
+file's drive, item ID and eTag, any reason it cannot be restored, its versions and any review
+token. `Files.RestoreVersion` rechecks the selection before calling Graph. The daemon keeps a
+restore hold until it can reconcile the result with a fresh listing. See
+[F305](../limitations/F305.md) for the limit of the revision check.
+
+`Files.ClearRestoreHold` reviews by path. The window and CLI also use
+`UploadQueue.RestoreHolds` and `ReviewRestoreHold` to review by ID, even after a local unlink.
+`ClearRestoreHold`, `UseLiveRestoreCopy` and `RestoreHeldVersion` on that interface recheck
+what was reviewed before acting.
+
 ### 2.4 Errors
 
 A refusal is an error name under `org.konedrive.Error` (`konedrive_dbus::Refusal`). The mapping is

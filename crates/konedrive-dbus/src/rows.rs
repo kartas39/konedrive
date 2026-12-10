@@ -125,5 +125,51 @@ pub struct FreedSpace {
     pub bytes: u64,
 }
 
+/// One version retained in OneDrive (`Files.Versions`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct FileVersion {
+    pub id: String,
+    /// Graph's ISO 8601 timestamp, empty when absent.
+    pub modified_at: String,
+    /// Display name, empty when absent.
+    pub modified_by: String,
+    /// Bytes, or -1 when Graph did not give a size.
+    pub size: i64,
+}
+
+/// An account's outstanding restore, reachable even after a local unlink.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct RestoreHold {
+    pub id: String,
+    pub path: String,
+    pub removing: bool,
+}
+
+/// The state of the original OneDrive item that the user is asked to review.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct RestoreReview {
+    pub path: String,
+    /// Empty if the original item is missing or there is no usable revision.
+    pub etag: String,
+    pub removing: bool,
+    pub versions: Vec<FileVersion>,
+    /// unconfirmed, confirmed, removed, listing, mismatch, or unavailable.
+    pub kind: String,
+}
+
+/// File identity and history together so a restore can check what was first shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct FileHistory {
+    pub drive_id: String,
+    pub item_id: String,
+    /// Empty with a nonempty hold token when OneDrive verified the item is missing.
+    pub etag: String,
+    /// Why restoring is unavailable, or empty when it is offered.
+    pub restore_blocked: String,
+    pub versions: Vec<FileVersion>,
+    /// Opaque token for explicit review of this outstanding restore, empty otherwise.
+    pub restore_hold: String,
+}
+
 #[cfg(test)]
 mod tests;

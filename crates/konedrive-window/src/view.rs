@@ -12,7 +12,7 @@ use crate::status_view::{self, StatusInput};
 use crate::window_view::{self, Presence};
 use crate::{
     issues_view, AccountSettingsData, AccountSummary, AppSettingsData, ConflictRow, FileRow, HistoryRow, IssuesData, MainWindow,
-    PerFileRow, ReasonRow, ServiceData, SignInData, StatusData, Store, WindowData,
+    PerFileRow, ReasonRow, RestoreHoldRow, RestoreReviewData, ServiceData, SignInData, StatusData, Store, WindowData,
 };
 
 /// KOneDrive's releases.
@@ -31,6 +31,9 @@ pub struct View {
     pub one_action: Vec<ReasonRow>,
     pub per_file: Vec<PerFileRow>,
     pub conflicts: Vec<ConflictRow>,
+    pub restore_holds: Vec<RestoreHoldRow>,
+    pub restore_review: RestoreReviewData,
+    pub restore_versions: Vec<SharedString>,
     pub skipped: Vec<FileRow>,
     pub account_settings: AccountSettingsData,
     pub patterns: Vec<SharedString>,
@@ -111,6 +114,9 @@ impl View {
             one_action: issues_view::one_action(record),
             per_file: issues_view::per_file(record),
             conflicts: issues_view::conflicts(record, now),
+            restore_holds: issues_view::restore_holds(record),
+            restore_review: issues_view::restore_review(record),
+            restore_versions: issues_view::restore_versions(record),
             skipped: issues_view::skipped(record),
             account_settings: account_settings(list, record, &app.home),
             patterns: record
@@ -148,6 +154,8 @@ pub struct Shown {
     one_action: Rc<VecModel<ReasonRow>>,
     per_file: Rc<VecModel<PerFileRow>>,
     conflicts: Rc<VecModel<ConflictRow>>,
+    restore_holds: Rc<VecModel<RestoreHoldRow>>,
+    restore_versions: Rc<VecModel<SharedString>>,
     skipped: Rc<VecModel<FileRow>>,
     patterns: Rc<VecModel<SharedString>>,
     /// The per-file reasons as last shown: their files' lists are compared by content.
@@ -164,6 +172,8 @@ impl Shown {
             one_action: Rc::default(),
             per_file: Rc::default(),
             conflicts: Rc::default(),
+            restore_holds: Rc::default(),
+            restore_versions: Rc::default(),
             skipped: Rc::default(),
             patterns: Rc::default(),
             per_file_shown: Vec::new(),
@@ -175,6 +185,8 @@ impl Shown {
         store.set_one_action(ModelRc::from(shown.one_action.clone()));
         store.set_per_file(ModelRc::from(shown.per_file.clone()));
         store.set_conflicts(ModelRc::from(shown.conflicts.clone()));
+        store.set_restore_holds(ModelRc::from(shown.restore_holds.clone()));
+        store.set_restore_versions(ModelRc::from(shown.restore_versions.clone()));
         store.set_skipped(ModelRc::from(shown.skipped.clone()));
         store.set_patterns(ModelRc::from(shown.patterns.clone()));
         shown
@@ -209,6 +221,11 @@ impl Shown {
         sync_rows(&self.history, view.history);
         sync_rows(&self.one_action, view.one_action);
         sync_rows(&self.conflicts, view.conflicts);
+        sync_rows(&self.restore_holds, view.restore_holds);
+        sync_rows(&self.restore_versions, view.restore_versions);
+        if store.get_restore_review() != view.restore_review {
+            store.set_restore_review(view.restore_review);
+        }
         sync_rows(&self.skipped, view.skipped);
         sync_rows(&self.patterns, view.patterns);
         // A reason's files are a list of their own: compared by what they hold.

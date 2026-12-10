@@ -78,7 +78,16 @@ konedrivectl sync free-up-space                 # ...for every downloaded file t
 konedrivectl sync state <path>                  # one file's state
 konedrivectl sync open <path> [--print]         # its page in OneDrive's web interface
 konedrivectl sync menu <paths…>                 # what the file manager's menu would offer
+konedrivectl sync versions <path>               # see the versions OneDrive retained
+konedrivectl sync restore-version <path> <version-id> [--yes]
+konedrivectl sync clear-restore-hold <path>
 ```
+
+Restore makes the selected version current in OneDrive. It needs two-way sync and a file
+without unsent local changes. If sync holds a file to verify a restore, get its hold ID from
+`sync upload-queue`. Run `sync review-restore-hold <id>` to review it, even after a local
+deletion. If the live copy and listing disagree, that command also accepts
+`--use-onedrive` or `--restore-version <version-id>`.
 
 ## What is going on
 

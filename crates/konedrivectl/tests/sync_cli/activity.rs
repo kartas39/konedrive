@@ -128,6 +128,52 @@ async fn binary_open_prints_the_address_and_starts_no_opener() {
     assert!(told.contains("is not inside the sync folder") && told.contains("has a page in OneDrive"), "{told}");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "mounts a filesystem: run in the VM"]
+async fn version_history_reply_has_five_top_level_arguments_on_the_wire() {
+    use konedrive_dbus::{accounts::FilesProxy, rows::FileVersion};
+    use serde_json::json;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    let (f, graph) = harness_onedrive().await;
+    let root = f.dir.path().join("OneDrive");
+    std::fs::create_dir(&root).unwrap();
+    f.proxy.folder.register(root.to_str().unwrap()).await.unwrap();
+    let file = root.join("docs/f.txt");
+    wait_for(|| file.is_file()).await;
+    for (route, response) in [
+        ("/drives/D1/items/F", json!({"id": "F", "eTag": "revision"})),
+        ("/drives/D1/items/F/versions", json!({"value": [{"id": "1.0", "size": 3}]})),
+    ] {
+        Mock::given(method("GET")).and(path(route))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .expect(2).mount(&graph).await;
+    }
+
+    let path = file.to_str().unwrap();
+    let connection = f._bus.connect().await;
+    let files = FilesProxy::new(&connection).await.unwrap();
+    let reply = files.inner().call_method("Versions", &(path,)).await.unwrap();
+    let body = reply.body();
+    // zbus represents either a sequence or a single struct as Signature::Structure.
+    // Test the bytes of the SIGNATURE header field, which Qt sees before decoding.
+    let signature = b"ssssa(sssx)s";
+    let mut field = vec![8, 1, b'g', 0, signature.len() as u8];
+    field.extend(signature);
+    field.push(0);
+    let message = reply.data().bytes();
+    assert!(message[..message.len() - body.len()].windows(field.len()).any(|bytes| bytes == field));
+    let (drive_id, item_id, etag, restore_blocked, versions, hold): (String, String, String, String, Vec<FileVersion>, String) = body.deserialize().unwrap();
+    assert_eq!((drive_id.as_str(), item_id.as_str(), etag.as_str()), ("D1", "F", "revision"));
+    assert!(hold.is_empty());
+    assert!(restore_blocked.contains("read-write"));
+    assert_eq!(versions, [FileVersion { id: "1.0".into(), modified_at: String::new(), modified_by: String::new(), size: 3 }]);
+
+    let output = run(f._bus.address(), &["sync", "versions", path]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(out_text(&output).contains("1.0\t—\t—\t3"));
+}
+
 /// `sync status` says when the folder was last checked with OneDrive, and
 /// how much of this computer's disk it takes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

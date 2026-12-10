@@ -40,6 +40,7 @@
 #include "refusaltext.h"
 
 #include <QDBusConnection>
+#include <QDBusArgument>
 #include <QObject>
 #include <QSet>
 #include <QStringList>
@@ -81,7 +82,28 @@ struct MenuAnswer {
     Offer openOnline = Offer::Hidden;
     /// What WebUrl() is called with.
     QString openOnlinePath;
+    QString versionHistoryPath;
 };
+
+struct FileVersion {
+    QString id;
+    QString modifiedAt;
+    QString modifiedBy;
+    qlonglong size = -1;
+};
+
+struct FileHistory {
+    QString driveId;
+    QString itemId;
+    QString etag;
+    QString restoreBlocked;
+    QList<FileVersion> versions;
+    QString restoreHold;
+};
+
+QDBusArgument &operator<<(QDBusArgument &argument, const FileVersion &version);
+const QDBusArgument &operator>>(const QDBusArgument &argument, FileVersion &version);
+void registerVersionTypes();
 
 /// A property of the heading of KOneDrive's entries in a menu: true while
 /// the entries wait for the daemon's answer, false once they are set from it
@@ -132,6 +154,10 @@ public:
     /// WebUrl(path), for the first path alone, under the same rules; its
     /// answer is announced with webUrlReady().
     void start(Operation operation, const QStringList &paths);
+
+    void askVersions(const QString &path, QObject *context, const std::function<void(const FileHistory &, const QString &error)> &answered);
+    void clearRestoreHold(const QString &path, const FileHistory &history, QObject *context, const std::function<void(const QString &error)> &answered);
+    void restoreVersion(const QString &path, const FileHistory &history, const QString &id, QObject *context, const std::function<void(const QString &error)> &answered);
 
 Q_SIGNALS:
     /// A message for the user about files the daemon did not do what was

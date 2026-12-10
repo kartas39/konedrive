@@ -99,6 +99,8 @@
 use crate::step_memory::{
     forget_mismatched_item, forget_mismatched_item_listed_changed, forget_taken_names_onedrive_lacks, forget_temporary_name_unless_at, forget_temporary_names_of_items_onedrive_lacks,
 };
+// test: a_stale_directory_deletion_cannot_erase_a_live_restore_descendant
+
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 
@@ -123,6 +125,7 @@ pub(crate) use confirmed_onedrive_version::confirm_onedrive_version as confirm_o
 pub(super) use confirmed_onedrive_version::{confirm_onedrive_version, read_confirmation_count};
 pub use listed_change::{ListedChangeOutcome, ListedChangeRefusal};
 use listed_change::{decide_listed_item, decide_listed_removal, decide_listed_root, is_listed_parent_outdated, ListedItem};
+pub(crate) use listing_under_way::latest_listing_id;
 pub use listing_under_way::{ListingId, ListingKind, ListingLink, ListingUnderWay};
 use listing_under_way::{decide_page_end, LeftToReadAgain, PageEnd, PageProgress};
 
@@ -167,6 +170,20 @@ impl ItemStore<'_> {
     pub fn write_listed_changes(&mut self, listing: ListingId, changes: &[Change], fetch_began_at_count: u64, link: &ListingLink) -> Result<ListedPageOutcome, TreeError> {
         self.write(|tx| write_listed_changes(tx, listing, changes, fetch_began_at_count, link))
     }
+
+    /// The point reads here take precedence over a contradictory listing only for
+    /// a file whose confirmed restore was explicitly resolved using the live copy.
+    pub fn write_restore_checked_page(&mut self, listing: ListingId, changes: &[Change], fetch_began_at_count: u64, link: &ListingLink, checks: RestorePageChecks<'_>) -> Result<ListedPageOutcome, TreeError> {
+        self.write(|tx| write_restore_checked_page(tx, listing, changes, fetch_began_at_count, link, checks))
+    }
+}
+
+/// Point reads added to a listing page for an explicitly resolved restore.
+pub struct RestorePageChecks<'a> {
+    pub verified: &'a [Change],
+    pub unchecked: &'a [String],
+    /// False for a retry built from point reads rather than the delta response.
+    pub from_delta: bool,
 }
 
 /// What became of one page of a listing given to the store
@@ -251,11 +268,20 @@ fn write_listed_item(tx: &Transaction<'_>, listed: &ListedItem, row: Option<&Ite
 /// ([`Change`] and its row): each is taken apart here into the item's id, its kind, its
 /// version, eTag and placement.
 pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, changes: &[Change], fetch_began_at_count: u64, link: &ListingLink) -> Result<ListedPageOutcome, TreeError> {
+    let checks = RestorePageChecks { verified: &[], unchecked: &[], from_delta: true };
+    write_restore_checked_page(tx, listing, changes, fetch_began_at_count, link, checks)
+}
+
+fn write_restore_checked_page(tx: &Transaction<'_>, listing: ListingId, listed: &[Change], fetch_began_at_count: u64, link: &ListingLink, checks: RestorePageChecks<'_>) -> Result<ListedPageOutcome, TreeError> {
+    let RestorePageChecks { verified: live, unchecked, from_delta } = checks;
+    let unchecked: HashSet<&str> = unchecked.iter().map(String::as_str).collect();
+    let changes = || listed.iter().filter(|change| !unchecked.contains(change.id())).chain(live).enumerate();
     let Some(drive_id) = meta::get(tx, meta::DRIVE_ID)?.and_then(DriveId::new) else {
         return Err(refuse("the store does not know its drive: a listing is not written".to_owned()));
     };
     let listing = ListingUnderWay::find_of_page(tx, listing, fetch_began_at_count)?;
     let full_listing = listing.full_listing().map(ListingId::as_u64);
+    crate::version_restores::recheck_removals(tx, listing.id)?;
     // The row that has an item id of OneDrive: none has the empty text for one.
     let find_row = |item_id: &str| -> Result<Option<Item>, TreeError> {
         if item_id.is_empty() {
@@ -264,15 +290,23 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
         find_bound_item(tx, &OneDriveItemReference { drive_id: drive_id.clone(), item_id: OneDriveItemId::new(item_id) })
     };
 
+    if let Some(full_listing) = full_listing {
+        for item in &unchecked {
+            if let Some(row) = find_row(item)? {
+                super::item_row::set_seen_in_full_listing(tx, row.local_item_id, full_listing)?;
+            }
+        }
+    }
+
     let left = |items: &[OneDriveItemId]| if items.is_empty() { LeftToReadAgain::Nothing } else { LeftToReadAgain::Something };
 
     // Of several changes of one item, the last counts.
     let mut last_change_of = HashMap::new();
-    for (at, change) in changes.iter().enumerate() {
+    for (at, change) in changes() {
         last_change_of.insert(change.id(), at);
     }
-    let counted = || changes.iter().enumerate().filter(|(at, change)| last_change_of.get(change.id()) == Some(at));
-    let mut outcomes = vec![ListedChangeOutcome::Written; changes.len()];
+    let counted = || changes().filter(|(at, change)| last_change_of.get(change.id()) == Some(at));
+    let mut outcomes = vec![ListedChangeOutcome::Written; listed.len() + live.len()];
     let mut outdated_items = Vec::new();
 
     for (at, change) in counted() {
@@ -306,9 +340,34 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
         }
     }
 
+    // A recursive deletion cannot contradict a verified live descendant or
+    // erase one whose check failed. Walk from the protected files after applying
+    // the upserts: a verified move out really does leave the old directory free.
+    let mut protected_ancestors = HashSet::new();
+    if changes().any(|(_, change)| matches!(change, Change::Delete(_))) {
+        let protected = live.iter().filter_map(|change| match change {
+            Change::Upsert(row) => Some(row.id.as_str()),
+            _ => None,
+        }).chain(unchecked.iter().copied());
+        for id in protected {
+            let mut row = find_row(id)?;
+            while let Some(parent) = row.and_then(|row| row.onedrive?.place.map(|place| place.parent_local_item_id)) {
+                if !protected_ancestors.insert(parent) {
+                    break;
+                }
+                row = super::item_row::find_item(tx, parent)?;
+            }
+        }
+    }
+
     for (at, change) in counted() {
         let Change::Delete(item_id) = change else { continue };
         let row = find_row(item_id)?;
+        if row.as_ref().is_some_and(|row| row.local_item_id != LocalItemId::ROOT && protected_ancestors.contains(&row.local_item_id)) {
+            outcomes[at] = ListedChangeOutcome::Outdated;
+            outdated_items.push(OneDriveItemId::new(item_id));
+            continue;
+        }
         // A removal takes what the rows say OneDrive has below the item, which a listing
         // does not always name: it is written whole, or, when a row below is left to be
         // read again, not at all.
@@ -357,12 +416,30 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
         forget_taken_names_onedrive_lacks(tx)?;
     }
     delete_rows_of_binding_alone(tx, listing.binding_alone_left_after_count(end))?;
+    if from_delta {
+        let mut recorded = HashSet::new();
+        let actual_listing = listed.iter().rev().filter_map(|change| {
+            if !recorded.insert(change.id()) {
+                return None;
+            }
+            let written = last_change_of.get(change.id()).is_some_and(|at| outcomes[*at] == ListedChangeOutcome::Written);
+            (written || unchecked.contains(change.id())).then_some((change, written))
+        });
+        crate::version_restores::record_listed(tx, listing.id, actual_listing)?;
+    }
+
+    if end == PageEnd::ListingEnds {
+        let written_live: Vec<_> = live.iter().filter(|change| {
+            outcomes[last_change_of[change.id()]] == ListedChangeOutcome::Written
+        }).collect();
+        crate::version_restores::reconcile(tx, listing.id, full_listing.is_some(), &written_live)?;
+    }
     listing.write_page_end(tx, end, link)?;
     let mut answered = HashSet::new();
     outdated_items.retain(|id| answered.insert(id.clone()));
 
     // Each change of an item has the outcome of the last one of it.
-    let changes = changes.iter().enumerate().map(|(at, change)| outcomes[last_change_of.get(change.id()).copied().unwrap_or(at)]).collect();
+    let changes = changes().map(|(at, change)| outcomes[last_change_of.get(change.id()).copied().unwrap_or(at)]).collect();
     Ok(ListedPageOutcome { changes, outdated_items })
 }
 

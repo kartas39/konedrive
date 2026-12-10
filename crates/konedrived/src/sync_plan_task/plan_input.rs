@@ -550,6 +550,7 @@ pub(crate) fn void_local_step_tries(items: &ItemReader<'_>, local_step_tries: &L
 pub(crate) fn describe_folder(items: &ItemReader<'_>, facts: &DaemonFacts) -> Result<SyncPlanInput, TreeError> {
     // A request on record is not settled either, whether its step runs or not: its item is busy, and the directory it sends into is a destination.
     let mut items_with_running_step = facts.items_with_running_step.clone();
+    items_with_running_step.extend(items.version_restore_items()?);
     let mut destinations = facts.destinations_of_running_steps.clone();
     for record in items.list_request_records(usize::MAX)? {
         destinations.extend(record.request.destination().cloned());

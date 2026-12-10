@@ -18,6 +18,29 @@ fn items(numbers: &[i64]) -> BTreeSet<LocalItemId> {
     numbers.iter().copied().map(item).collect()
 }
 
+#[tokio::test]
+async fn a_restore_reservation_blocks_the_row_and_its_drive_item() {
+    use std::sync::Arc;
+    let steps = Arc::new(RunningSteps::new());
+    let wake = Arc::new(SyncPlanWake::new());
+    let file = directory("restoring-file");
+    assert!(steps.begin_with_remote_items(step(StepClass::Content, 2, &[]), vec![file.clone()]));
+    assert!(steps.reserve_restore(item(1), file.clone(), Arc::clone(&wake)).is_none());
+    steps.end(item(2));
+    let restore = steps.reserve_restore(item(1), file.clone(), Arc::clone(&wake)).unwrap();
+    steps.begin_plan();
+    assert_eq!(steps.list_items(), items(&[1]));
+    assert!(!steps.begin(step(StepClass::Folder, 1, &[])));
+    assert!(!steps.begin_with_remote_items(step(StepClass::Content, 2, &[]), vec![file.clone()]), "same OneDrive ID on another row");
+    assert!(!steps.begin(step(StepClass::Metadata, 3, &[1, 2])));
+    assert!(steps.begin(step(StepClass::Row, 4, &[])));
+    drop(restore);
+    assert!(!steps.begin(step(StepClass::Row, 2, &[])), "discard plans read before handoff");
+    steps.begin_plan();
+    assert_eq!(wake.wait().await, BTreeSet::from([WakeCause::UserAnswered]));
+    assert!(steps.begin_with_remote_items(step(StepClass::Content, 2, &[]), vec![file]));
+}
+
 #[test]
 fn every_row_a_step_carries_has_a_running_step_until_it_ends() {
     let running_steps = RunningSteps::new();

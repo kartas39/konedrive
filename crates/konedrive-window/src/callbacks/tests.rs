@@ -976,3 +976,38 @@ fn a_failed_sign_in_offers_to_try_again() {
     assert_eq!(live.calls(), [again]);
     assert!(!labelled(&window, "Waiting for you to sign in in your browser…").is_empty());
 }
+
+#[test]
+fn issues_reviews_a_restore_hold_even_after_a_local_unlink() {
+    use crate::account_connection::{AccountCall, AccountEvent};
+    use crate::app::Command;
+    use crate::daemon_connection::Call;
+    use konedrive_dbus::rows::{RestoreHold, RestoreReview};
+
+    let mut app = one_account();
+    app.show_page("issues");
+    let path = "/home/u/OneDrive/removed.txt";
+    let account = OwnedObjectPath::try_from(PATH).unwrap();
+    let record = app.list.record_mut(PATH).unwrap();
+    record.apply(AccountEvent::RestoreHolds(Ok(vec![RestoreHold {
+        id: "hold".into(),
+        path: path.into(),
+        removing: true,
+    }])));
+    let (window, live) = live(app);
+    click(&window, path);
+    let request = live.commands.borrow().iter().find_map(|command| match command {
+        Command::Call(Call::Account(owner, AccountCall::ReviewRestoreHold { id, request })) if owner == &account && id == "hold" => Some(*request),
+        _ => None,
+    }).expect("the hold ID, not its path, is reviewed");
+    let answer = Ok(RestoreReview { path: path.into(), etag: String::new(), removing: true, versions: Vec::new(), kind: "removed".into() });
+    live.app.borrow_mut().list.record_mut(PATH).unwrap().apply(AccountEvent::RestoreHoldReviewed { request, answer });
+    live.show();
+
+    assert!(labelled(&window, "Use OneDrive Copy").is_empty());
+    assert!(labelled(&window, "Restore Selected Version").is_empty());
+    click(&window, "Clear Restore Hold");
+    assert!(live.commands.borrow().contains(&Command::Call(Call::Account(
+        account, AccountCall::ClearRestoreHold { id: "hold".into(), etag: String::new(), removing: true },
+    ))));
+}

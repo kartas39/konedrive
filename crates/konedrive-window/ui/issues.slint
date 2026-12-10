@@ -1,14 +1,77 @@
-// Issues: what needs the user, for the account chosen, in three sections. Can't Upload: the
+// Issues: what needs the user, for the account chosen. Can't Upload: the
 // changes that can't upload, by what can be done about them — a reason one action fixes is
 // one line with its buttons, files are listed only where each needs something, and only once
 // their reason is opened. Kept Both Versions: the files changed here and in OneDrive, each
 // with Show Both and Dismiss. Can't Be Shown in the Folder: what OneDrive has that the folder
 // can't show, and why. What waits and goes up by itself is on Status.
 
-import { Button, ScrollView } from "std-widgets.slint";
+import { Button, ComboBox, ScrollView } from "std-widgets.slint";
 import { K, Icons } from "theme.slint";
 import { Store } from "store.slint";
+import { PromptDialog } from "dialogs.slint";
 import { KIcon, Label, DimLabel, FormCard, FormHeader, FormSectionText, FormSeparator, FormButtonRow, FormTextRow, FormPlaceholder, InlineMessage } from "controls.slint";
+
+// A review is tied to the hold ID, even after the file is unlinked locally.
+export component RestoreHoldReview inherits PromptDialog {
+    property <int> version-index: -1;
+    property <bool> confirm-version: false;
+    title: "Review Restore Hold";
+    text: Store.restore-review.path;
+    box-width: 34 * K.grid;
+    accept-text: root.confirm-version ? "Confirm Restore"
+        : Store.restore-review.can-clear ? "Clear Restore Hold"
+        : Store.restore-review.can-use-live ? "Use OneDrive Copy" : "Check Again";
+    accepted => {
+        if root.confirm-version {
+            Store.restore-held-version(root.version-index);
+        } else if Store.restore-review.can-clear {
+            Store.clear-restore-hold();
+        } else if Store.restore-review.can-use-live {
+            Store.use-live-restore-copy();
+        } else {
+            Store.review-restore-hold(Store.restore-review.selected);
+        }
+    }
+    rejected => { Store.close-restore-review(); }
+
+    Label {
+        text: Store.restore-review.summary;
+        wrap: word-wrap;
+    }
+    if Store.restore-review.warning != "": DimLabel {
+        text: Store.restore-review.warning;
+        wrap: word-wrap;
+    }
+    if Store.restore-review.can-replace: VerticalLayout {
+        spacing: K.small;
+        ComboBox {
+            accessible-label: "Choose a retained OneDrive version";
+            model: Store.restore-versions;
+            current-index: -1;
+            selected => {
+                root.version-index = self.current-index;
+                root.confirm-version = false;
+            }
+        }
+        if root.version-index >= 0 && !root.confirm-version: Button {
+            text: "Restore Selected Version";
+            clicked => { root.confirm-version = true; }
+        }
+        if root.confirm-version: DimLabel {
+            text: "Make the selected version current in OneDrive? Other devices will see this change.";
+            wrap: word-wrap;
+        }
+    }
+    if Store.restore-review.can-clear && Store.restore-versions.length > 0: Label {
+        text: "Versions in OneDrive";
+    }
+    if Store.restore-review.can-clear: VerticalLayout {
+        for version in Store.restore-versions: DimLabel {
+            text: version;
+            wrap: word-wrap;
+        }
+    }
+}
 
 export component IssuesPage inherits Rectangle {
     // A section brought to the top when a notice leads there, on the page shown and on the page
@@ -47,7 +110,7 @@ export component IssuesPage inherits Rectangle {
                 top-margin: K.large * 2;
                 FormPlaceholder {
                     text: "Nothing needs your attention";
-                    explanation: "Changes that can't upload, files whose two versions were both kept, and items that can't be shown in the folder are listed here.";
+                    explanation: "Changes that can't upload, restore holds, files whose two versions were both kept, and items that can't be shown in the folder are listed here.";
                     icon: "checkmark";
                 }
             }
@@ -107,6 +170,31 @@ export component IssuesPage inherits Rectangle {
                     if reason.open && reason.more != "": FormTextRow {
                         text: reason.more;
                         description: "The full list: konedrivectl sync not-uploaded --all";
+                    }
+                }
+            }
+            if Store.restore-holds.length > 0 || Store.restore-review.selected != "" || Store.restore-review.message != "": FormHeader {
+                title: "Restore Holds";
+            }
+            if Store.restore-review.message != "": VerticalLayout {
+                if Store.restore-review.failed: InlineMessage {
+                    text: Store.restore-review.message;
+                }
+                if !Store.restore-review.failed: FormSectionText {
+                    text: Store.restore-review.message;
+                }
+            }
+            if Store.restore-holds.length > 0: FormCard {
+                for hold in Store.restore-holds: VerticalLayout {
+                    FormButtonRow {
+                        text: hold.path;
+                        description: hold.removing ? "Review restore hold · deletion queued" : "Review restore hold";
+                        enabled: !Store.restore-review.busy;
+                        icon: "warning";
+                        clicked => { Store.review-restore-hold(hold.id); }
+                    }
+                    if Store.restore-review.selected == hold.id && !Store.restore-review.ready: FormSectionText {
+                        text: "Checking OneDrive…";
                     }
                 }
             }

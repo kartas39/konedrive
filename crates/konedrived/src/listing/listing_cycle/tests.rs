@@ -229,7 +229,7 @@ async fn a_store_with_no_delta_link_begins_a_full_listing() {
 
     let report = cycle.run(&CancellationToken::new()).await.expect("the cycle");
 
-    assert_eq!(report, ListingCycleReport { kind: ListingKind::Full, pages: 3, changes: 5, read_again: 0 });
+    assert_eq!(report, ListingCycleReport { ended: true, resumed: false, kind: ListingKind::Full, pages: 3, changes: 5, read_again: 0 });
     assert_eq!(folder.requests().await, ["root/delta", "root/delta/page-2", "root/delta/page-3"]);
     let (under_way, delta_link, counts, last_checked) = store.call(|store| Ok((store.item_store().find_listing_under_way()?, store.delta_link()?, store.read_items(|reader| reader.count_items())?, store.last_checked()?))).await.expect("the store");
     assert_eq!((under_way, delta_link), (None, Some(folder.fake_delta_link())));
@@ -269,6 +269,89 @@ async fn a_cycle_cancelled_between_two_pages_leaves_the_link_of_the_last_page_wr
 }
 
 #[tokio::test]
+async fn a_restore_survives_the_end_of_a_resumed_full_enumeration() {
+    let folder = ListedFolder::start_stopped_after_first_page().await;
+    let file = folder.item("a.txt").unwrap();
+    let row = file.local_item_id;
+    let before = file.onedrive_etag.unwrap();
+    folder.fixture.write_rows(move |store| {
+        assert!(store.begin_version_restore(row, "a.txt", &before)?);
+        store.finish_version_restore("a.txt", konedrive_tree::RestoreOutcome::Confirmed)
+    });
+    folder.graph.with(|cloud| cloud.edit("a.txt", b"restored"));
+    // Even seeing the new eTag on this page cannot turn a resumed listing into a fresh one.
+    folder.script_pages(&[&["a.txt", "b.txt", "docs", "docs!c.txt"]]);
+    assert!(folder.run().await.unwrap().resumed);
+    assert_eq!(folder.fixture.read_rows(|reader| reader.version_restore_hold("a.txt", &konedrive_tree::RemoteRevision::Removed)), Some(String::new()));
+    // A fresh delta can also lag the current item. The direct read sees the newest
+    // revision, so the intermediate one already in the rows still cannot release it.
+    folder.script_pages(&[&["a.txt"]]);
+    folder.graph.with(|cloud| cloud.edit("a.txt", b"newest revision"));
+    assert!(!folder.run().await.unwrap().resumed);
+    assert!(folder.fixture.read_rows(|reader| reader.version_restore_hold("a.txt", &konedrive_tree::RemoteRevision::Removed)).is_some_and(|token| !token.is_empty()));
+    folder.script_pages(&[&["a.txt"]]);
+    assert!(!folder.run().await.unwrap().resumed);
+    assert_eq!(folder.fixture.read_rows(|reader| reader.version_restore_hold("a.txt", &konedrive_tree::RemoteRevision::Removed)), None);
+}
+
+#[tokio::test]
+async fn choosing_the_live_restore_copy_cancels_the_queued_deletion_and_checks_stale_delta() {
+    use konedrive_tree::RestoreOutcome;
+
+    let folder = ListedFolder::start_listed().await;
+    let file = folder.fixture.show_onedrive_file("notes.txt", b"before");
+    let row = file.local_item_id;
+    // The test drive also has a file at this binding; script the stale page
+    // before replacing its live contents.
+    folder.graph.with(|cloud| cloud.add_file("notes.txt", "R", "notes.txt", b"before"));
+    let before = file.onedrive_etag.unwrap();
+    folder.fixture.write_rows(move |store| {
+        assert!(store.begin_version_restore(row, "notes.txt", &before)?);
+        store.finish_version_restore("notes.txt", RestoreOutcome::Confirmed)
+    });
+    let stale = folder.page_answer(&["notes.txt"], None);
+    folder.graph.with(|cloud| cloud.edit("notes.txt", b"restored"));
+    let etag = folder.graph.with(|cloud| cloud.item("notes.txt").unwrap().etag.clone());
+    folder.graph.with(|cloud| cloud.script("GET", "root/delta", stale.clone(), 1));
+    folder.run().await.unwrap();
+
+    let removed = folder.fixture.remove_here(row).unwrap();
+    assert!(removed.local.is_none() && removed.unsent_since.is_some());
+    let hold = folder.fixture.read_rows(|reader| reader.version_restores_to_review()).remove(0);
+    let chose = RestoreOutcome::UseLive { token: hold.id, etag: etag.clone(), removing: true };
+    assert!(folder.fixture.write_rows(move |store| store.finish_version_restore("notes.txt", chose)));
+    assert!(folder.fixture.read_rows(|reader| reader.version_restore_items()).contains(&row));
+
+    folder.graph.with(|cloud| cloud.script("GET", "items/notes.txt", ResponseTemplate::new(403), 1));
+    folder.graph.with(|cloud| cloud.script("GET", "root/delta", stale.clone(), 1));
+    folder.run().await.unwrap();
+    assert!(folder.fixture.read_rows(|reader| reader.version_restore_items()).contains(&row));
+    assert!(folder.fixture.read_rows(|reader| reader.version_restores_to_review()).is_empty(),
+        "a failed read must leave the approved cancellation pending");
+
+    folder.graph.with(|cloud| cloud.script("GET", "root/delta", stale.clone(), 1));
+    folder.run().await.unwrap();
+    let adopted = folder.item("notes.txt").unwrap();
+    assert_eq!(adopted.onedrive_etag.as_ref(), Some(&etag));
+    assert!(adopted.unsent_since.is_none(), "the queued deletion must not be sent");
+    assert!(folder.fixture.read_rows(|reader| reader.version_restore_items()).is_empty());
+
+    folder.graph.with(|cloud| cloud.script("GET", "root/delta", stale, 1));
+    folder.run().await.unwrap();
+    assert_eq!(folder.item("notes.txt").unwrap().onedrive_etag.as_ref(), Some(&etag));
+    folder.graph.with(|cloud| cloud.script("GET", "items/notes.txt", ResponseTemplate::new(403), 1));
+    folder.script_pages(&[&["notes.txt"]]);
+    folder.run().await.unwrap();
+    folder.script_pages(&[&[]]);
+    folder.run().await.unwrap();
+    let (checked, _) = folder.fixture.write_rows(|store| {
+        let listing = store.item_store().begin_delta_listing()?;
+        store.read_items(|reader| Ok((reader.live_restore_checks(listing.id, true, &[])?, listing.id)))
+    });
+    assert!(checked.is_empty(), "agreeing delta ends the live check");
+}
+
+#[tokio::test]
 async fn a_full_listing_that_was_stopped_goes_on_from_the_link_the_store_kept() {
     let folder = ListedFolder::start_stopped_after_first_page().await;
     let stopped = folder.listing_under_way().expect("the listing is under way");
@@ -276,7 +359,7 @@ async fn a_full_listing_that_was_stopped_goes_on_from_the_link_the_store_kept() 
 
     let report = folder.run().await.expect("the cycle");
 
-    assert_eq!(report, ListingCycleReport { kind: ListingKind::Full, pages: 1, changes: 3, read_again: 0 });
+    assert_eq!(report, ListingCycleReport { ended: true, resumed: true, kind: ListingKind::Full, pages: 1, changes: 3, read_again: 0 });
     assert_eq!(folder.requests().await, ["root/delta/page-2"]);
     assert_eq!(folder.listing_under_way(), None);
     assert_eq!((folder.listed_name("a.txt").as_deref(), folder.listed_name("docs!c.txt").as_deref()), (Some("a.txt"), Some("c.txt")));
@@ -355,7 +438,7 @@ async fn each_page_is_written_with_the_count_read_before_its_fetch() {
 
     // The page was given with the count from before the confirmation: the store left the
     // row, and the item was read again.
-    assert_eq!(report, ListingCycleReport { kind: ListingKind::Delta, pages: 1, changes: 1, read_again: 1 });
+    assert_eq!(report, ListingCycleReport { ended: true, resumed: false, kind: ListingKind::Delta, pages: 1, changes: 1, read_again: 1 });
     assert_eq!(folder.listed_name("a.txt").as_deref(), Some("ours.txt"));
     let requests = folder.requests().await;
     assert_eq!(requests.len(), 2, "{requests:?}");
@@ -410,7 +493,7 @@ async fn no_next_page_is_asked_before_the_link_was_written() {
 
     let report = folder.run().await.expect("the cycle");
 
-    assert_eq!(report, ListingCycleReport { kind: ListingKind::Full, pages: 2, changes: 5, read_again: 1 });
+    assert_eq!(report, ListingCycleReport { ended: true, resumed: false, kind: ListingKind::Full, pages: 2, changes: 5, read_again: 1 });
     assert_eq!(folder.requests().await, ["root/delta", "items/a.txt", "root/delta/page-2"]);
     assert_eq!(folder.listed_name("a.txt").as_deref(), Some("ours.txt"));
 }

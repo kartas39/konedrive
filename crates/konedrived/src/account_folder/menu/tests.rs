@@ -48,7 +48,7 @@ fn free_up_is_offered_for_what_has_something_to_free_and_disabled_with_its_reaso
         (taken(false, false, true), Some(FreeUpWhy::NotUploaded), Offer::Disabled, Some(FreeUpWhy::NotUploaded)),
     ];
     for (item, refused, offer, why) in cases {
-        let menu = menu_of(&["/f/a"], vec![(vec![0], Part { taken: vec![Some(item)], free_up_refused: refused })], false);
+        let menu = menu_of(&["/f/a"], vec![(vec![0], Part { taken: vec![Some(item)], free_up_refused: refused, ..Part::default() })], false);
         assert_eq!((menu.free_up, menu.free_up_why), (offer, why), "{item:?} {refused:?}");
     }
 }
@@ -60,12 +60,18 @@ fn open_online_is_for_one_path_that_onedrive_has_or_an_accounts_folder() {
     let item = taken(false, false, false);
     let one = menu_of(&["/f/a"], vec![(vec![0], part(vec![Some(item)]))], false);
     assert_eq!((one.open_online, one.open_online_path.as_str()), (Offer::Enabled, "/f/a"));
+    assert_eq!(one.version_history_path.as_deref(), Some("/f/a"));
     let not_yet = menu_of(&["/f/a"], vec![(vec![0], part(vec![Some(Taken { in_onedrive: false, ..item })]))], false);
     assert_eq!(not_yet.open_online, Offer::Disabled);
+    assert_eq!(not_yet.version_history_path, None);
     let two = menu_of(&["/f/a", "/f/b"], vec![(vec![0, 1], part(vec![Some(item), Some(item)]))], false);
     assert_eq!((two.open_online, two.open_online_path.as_str()), (Offer::Hidden, ""));
+    assert_eq!(two.version_history_path, None);
     let account_folder = menu_of(&["/f"], vec![], true);
     assert_eq!((account_folder.open_online, account_folder.open_online_path.as_str(), account_folder.always_keep), (Offer::Enabled, "/f", AlwaysKeep::Hidden));
+    assert_eq!(account_folder.version_history_path, None);
+    let directory = menu_of(&["/f/a"], vec![(vec![0], part(vec![Some(taken(true, false, false))]))], false);
+    assert_eq!(directory.version_history_path, None);
     let nobody = menu_of(&["/elsewhere"], vec![], false);
     assert_eq!((nobody.open_online, nobody.free_up, nobody.always_keep), (Offer::Hidden, Offer::Hidden, AlwaysKeep::Hidden));
 }
