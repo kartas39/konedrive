@@ -381,11 +381,6 @@ impl SyncService {
         self.state.get().folder.writable
     }
 
-    /// `RootSource`.
-    pub(crate) fn root_source(&self) -> String {
-        self.record().map(|_| persisted::ONEDRIVE.to_owned()).unwrap_or_default()
-    }
-
     /// Why a call that needs the folder's sync cannot have it, for a OneDrive folder
     /// whose sync does not run: the folder is not up, or its sync could not start, or has
     /// not started.

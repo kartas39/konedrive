@@ -1,0 +1,285 @@
+// Issues: what needs the user, for the account chosen. Can't Upload: the
+// changes that can't upload, by what can be done about them — a reason one action fixes is
+// one line with its buttons, files are listed only where each needs something, and only once
+// their reason is opened. Kept Both Versions: the files changed here and in OneDrive, each
+// with Show Both and Dismiss. Can't Be Shown in the Folder: what OneDrive has that the folder
+// can't show, and why. What waits and goes up by itself is on Status.
+
+import { Button, ComboBox, ScrollView } from "std-widgets.slint";
+import { K, Icons } from "theme.slint";
+import { Store } from "store.slint";
+import { PromptDialog } from "dialogs.slint";
+import { KIcon, Label, DimLabel, FormCard, FormHeader, FormSectionText, FormSeparator, FormButtonRow, FormTextRow, FormPlaceholder, InlineMessage } from "controls.slint";
+
+// A review is tied to the hold ID, even after the file is unlinked locally.
+export component RestoreHoldReview inherits PromptDialog {
+    property <int> version-index: -1;
+    property <bool> confirm-version: false;
+    title: "Review Restore Hold";
+    text: Store.restore-review.path;
+    box-width: 34 * K.grid;
+    accept-text: root.confirm-version ? "Confirm Restore"
+        : Store.restore-review.can-clear ? "Clear Restore Hold"
+        : Store.restore-review.can-use-live ? "Use OneDrive Copy" : "Check Again";
+    accepted => {
+        if root.confirm-version {
+            Store.restore-held-version(root.version-index);
+        } else if Store.restore-review.can-clear {
+            Store.clear-restore-hold();
+        } else if Store.restore-review.can-use-live {
+            Store.use-live-restore-copy();
+        } else {
+            Store.review-restore-hold(Store.restore-review.selected);
+        }
+    }
+    rejected => { Store.close-restore-review(); }
+
+    Label {
+        text: Store.restore-review.summary;
+        wrap: word-wrap;
+    }
+    if Store.restore-review.warning != "": DimLabel {
+        text: Store.restore-review.warning;
+        wrap: word-wrap;
+    }
+    if Store.restore-review.can-replace: VerticalLayout {
+        spacing: K.small;
+        ComboBox {
+            accessible-label: "Choose a retained OneDrive version";
+            model: Store.restore-versions;
+            current-index: -1;
+            selected => {
+                root.version-index = self.current-index;
+                root.confirm-version = false;
+            }
+        }
+        if root.version-index >= 0 && !root.confirm-version: Button {
+            text: "Restore Selected Version";
+            clicked => { root.confirm-version = true; }
+        }
+        if root.confirm-version: DimLabel {
+            text: "Make the selected version current in OneDrive? Other devices will see this change.";
+            wrap: word-wrap;
+        }
+    }
+    if Store.restore-review.can-clear && Store.restore-versions.length > 0: Label {
+        text: "Versions in OneDrive";
+    }
+    if Store.restore-review.can-clear: VerticalLayout {
+        for version in Store.restore-versions: DimLabel {
+            text: version;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component IssuesPage inherits Rectangle {
+    // A section brought to the top when a notice leads there, on the page shown and on the page
+    // made for the notice: Can't Upload heads the list. Once the page is laid out with the
+    // section's rows, on the event loop's next turn: before, they are not there to scroll past.
+    property <int> request: Store.window.section-request;
+    init => {
+        bring.running = true;
+    }
+    changed request => {
+        bring.running = true;
+    }
+    bring := Timer {
+        interval: 0ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if Store.window.section == "cantUpload" {
+                scroll.content-y = 0;
+            } else if Store.window.section == "keptBothVersions" {
+                scroll.content-y = max(-kept-anchor.y, min(0px, scroll.visible-height - scroll.content-height));
+            } else if Store.window.section == "notInFolder" {
+                scroll.content-y = max(-skipped-anchor.y, min(0px, scroll.visible-height - scroll.content-height));
+            }
+        }
+    }
+    background: K.page;
+    scroll := ScrollView {
+        VerticalLayout {
+            alignment: start;
+            padding-bottom: K.large * 2;
+            if Store.issues.sync-error != "": InlineMessage {
+                text: Store.issues.sync-error;
+            }
+            if Store.issues.nothing: FormCard {
+                top-margin: K.large * 2;
+                FormPlaceholder {
+                    text: "Nothing needs your attention";
+                    explanation: "Changes that can't upload, restore holds, files whose two versions were both kept, and items that can't be shown in the folder are listed here.";
+                    icon: "checkmark";
+                }
+            }
+            if Store.one-action.length > 0 || Store.per-file.length > 0: FormHeader {
+                title: "Can't Upload";
+            }
+            // One action fixes every file of the reason.
+            if Store.one-action.length > 0: FormCard {
+                for reason in Store.one-action: VerticalLayout {
+                    FormTextRow {
+                        text: reason.text;
+                        description: reason.size;
+                        icon: "warning";
+                    }
+                    // OneDrive has no room: its website is where space is made.
+                    if reason.space: FormButtonRow {
+                        text: "Open OneDrive on the Web";
+                        description: "Delete or move files there to make room.";
+                        icon: "globe";
+                        clicked => {
+                            Store.open-on-web();
+                        }
+                    }
+                    if reason.space || reason.forbidden: FormButtonRow {
+                        text: "Check Again";
+                        description: reason.forbidden ? "If OneDrive allows these changes now, they go up." : "Once there is room in OneDrive, these go up.";
+                        icon: "arrow_clockwise";
+                        clicked => {
+                            Store.sync-now();
+                        }
+                    }
+                }
+            }
+            // Each file needs something: listed once its reason is opened.
+            if Store.per-file.length > 0: FormCard {
+                for reason in Store.per-file: VerticalLayout {
+                    FormButtonRow {
+                        text: reason.text;
+                        icon: reason.open ? "chevron_down" : "chevron_right";
+                        arrow: "";
+                        clicked => {
+                            Store.toggle-reason(reason.reason);
+                        }
+                    }
+                    if reason.open: VerticalLayout {
+                        for file in reason.files: FormButtonRow {
+                            text: file.path;
+                            // The service's own words for a refused one.
+                            description: file.why;
+                            icon: "folder_open";
+                            arrow: "";
+                            clicked => {
+                                Store.show-in-folder(file.path);
+                            }
+                        }
+                    }
+                    if reason.open && reason.more != "": FormTextRow {
+                        text: reason.more;
+                        description: "The full list: konedrivectl sync not-uploaded --all";
+                    }
+                }
+            }
+            if Store.restore-holds.length > 0 || Store.restore-review.selected != "" || Store.restore-review.message != "": FormHeader {
+                title: "Restore Holds";
+            }
+            if Store.restore-review.message != "": VerticalLayout {
+                if Store.restore-review.failed: InlineMessage {
+                    text: Store.restore-review.message;
+                }
+                if !Store.restore-review.failed: FormSectionText {
+                    text: Store.restore-review.message;
+                }
+            }
+            if Store.restore-holds.length > 0: FormCard {
+                for hold in Store.restore-holds: VerticalLayout {
+                    FormButtonRow {
+                        text: hold.path;
+                        description: hold.removing ? "Review restore hold · deletion queued" : "Review restore hold";
+                        enabled: !Store.restore-review.busy;
+                        icon: "warning";
+                        clicked => { Store.review-restore-hold(hold.id); }
+                    }
+                    if Store.restore-review.selected == hold.id && !Store.restore-review.ready: FormSectionText {
+                        text: "Checking OneDrive…";
+                    }
+                }
+            }
+            kept-anchor := Rectangle {
+                height: 0;
+            }
+            if Store.conflicts.length > 0: FormHeader {
+                title: "Kept Both Versions";
+            }
+            if Store.conflicts.length > 0: FormSectionText {
+                text: "These files changed in OneDrive while you had changed them here. OneDrive's version keeps the name; yours is the copy beside it. Dismiss takes it off this list; the files stay.";
+            }
+            if Store.conflicts.length > 0: FormCard {
+                for conflict[index] in Store.conflicts: VerticalLayout {
+                    if index > 0: FormSeparator { }
+                    VerticalLayout {
+                        padding-left: K.grid;
+                        padding-right: K.grid;
+                        padding-top: 12px;
+                        padding-bottom: 12px;
+                        spacing: K.small;
+                        Text {
+                            text: conflict.name;
+                            color: K.text;
+                            font-size: K.font;
+                            font-weight: 700;
+                            overflow: elide;
+                        }
+                        DimLabel {
+                            text: conflict.folder;
+                            overflow: elide;
+                        }
+                        DimLabel {
+                            text: conflict.copy;
+                            wrap: word-wrap;
+                        }
+                        DimLabel {
+                            text: conflict.kept;
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: K.small;
+                            Button {
+                                text: "Show Both";
+                                icon: Icons.get("folder_open", 16, K.dark);
+                                colorize-icon: true;
+                                clicked => {
+                                    Store.show-both(conflict.original-path, conflict.copy-path);
+                                }
+                            }
+                            Button {
+                                text: "Dismiss";
+                                icon: Icons.get("dismiss", 16, K.dark);
+                                colorize-icon: true;
+                                clicked => {
+                                    Store.dismiss-conflict(conflict.copy-path);
+                                }
+                            }
+                        }
+                    }
+                }
+                if Store.issues.conflicts-more != "": FormTextRow {
+                    text: Store.issues.conflicts-more;
+                    description: "The full list: konedrivectl sync conflicts";
+                }
+            }
+            skipped-anchor := Rectangle {
+                height: 0;
+            }
+            if Store.skipped.length > 0: FormHeader {
+                title: "Can't Be Shown in the Folder";
+            }
+            if Store.skipped.length > 0: FormSectionText {
+                text: "These are in your OneDrive but can't be shown in the folder: names too long for Linux, the Personal Vault, shared folders, OneNote notebooks… What is inside such a folder is covered by the folder's own entry.";
+            }
+            if Store.skipped.length > 0: FormCard {
+                for item in Store.skipped: FormTextRow {
+                    text: item.path;
+                    description: item.why;
+                }
+                if Store.issues.skipped-more != "": FormTextRow {
+                    text: Store.issues.skipped-more;
+                    description: "The full list: konedrivectl sync skipped";
+                }
+            }
+        }
+    }
+}

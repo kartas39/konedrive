@@ -14,6 +14,7 @@ use tokio::sync::broadcast;
 
 use crate::clock::unix_now;
 use crate::status::snapshot::SyncStateHandle;
+use konedrive_dbus::rows::NO_DISK_SPACE;
 use konedrive_tree::{ActivityRow, ConflictRow, Store, TreeError, ACTIVITY_KEPT};
 
 /// What an event records, by the name the store and the bus spell it with.
@@ -49,11 +50,6 @@ pub(crate) fn human_size(bytes: u64) -> String {
         format!("{value:.1} {}", UNITS[unit])
     }
 }
-
-/// What a `failed` or `update-failed` event says when the disk is full:
-/// exactly this, which the window's notifier tells apart from
-/// every other failure.
-pub const NO_DISK_SPACE: &str = "not enough disk space";
 
 /// Why a fill failed, for a `failed` event's detail: [`NO_DISK_SPACE`] for a
 /// full disk (or quota). `EIO` is everything a fill could not get from

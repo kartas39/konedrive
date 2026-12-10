@@ -1,0 +1,216 @@
+use zbus::zvariant::{OwnedObjectPath, Value};
+
+use super::*;
+use crate::account_connection::AccountCall;
+use crate::account_record::{READ_ONLY, READ_WRITE};
+use crate::properties::testing::of;
+
+const FIRST: &str = "/org/konedrive/Accounts/aaaaaaaaaaaa";
+const SECOND: &str = "/org/konedrive/Accounts/bbbbbbbbbbbb";
+
+fn path(text: &str) -> OwnedObjectPath {
+    OwnedObjectPath::try_from(text).unwrap()
+}
+
+fn listed(paths: &[&str]) -> DaemonEvent {
+    let list: Vec<OwnedObjectPath> = paths.iter().map(|text| path(text)).collect();
+    DaemonEvent::Changed { properties: of([("List", Value::from(list))]), invalidated: false }
+}
+
+fn running(paths: &[&str]) -> AccountList {
+    let mut list = AccountList::new(String::new(), "0.2.5-dev", "abc");
+    let accounts: Vec<OwnedObjectPath> = paths.iter().map(|text| path(text)).collect();
+    list.apply_daemon(DaemonEvent::Fetched(Ok(of([
+        ("List", Value::from(accounts)),
+        ("Version", Value::from("0.2.5-dev")),
+        ("Commit", Value::from("abc")),
+    ]))));
+    list
+}
+
+#[test]
+fn a_new_account_gets_a_record_that_reads_itself() {
+    let mut list = running(&[]);
+    let effects = list.apply_daemon(listed(&[FIRST]));
+    assert_eq!(list.records().len(), 1);
+    assert_eq!(
+        effects.calls,
+        vec![
+            Call::Account(path(FIRST), AccountCall::FetchAccount { then_mode_call: None }),
+            Call::Account(path(FIRST), AccountCall::FetchSync { round: 1 }),
+        ]
+    );
+}
+
+#[test]
+fn records_follow_the_list_in_its_order() {
+    let mut list = running(&[FIRST, SECOND]);
+    list.apply_daemon(listed(&[SECOND]));
+    let paths: Vec<&str> = list.records().iter().map(|record| record.path.as_str()).collect();
+    assert_eq!(paths, [SECOND]);
+}
+
+#[test]
+fn the_remembered_account_is_shown_whenever_it_is_there() {
+    let mut list = AccountList::new("bbbbbbbbbbbb".into(), "1", "c");
+    list.apply_daemon(listed(&[FIRST]));
+    assert_eq!(list.current().unwrap().path.as_str(), FIRST);
+    list.apply_daemon(listed(&[FIRST, SECOND]));
+    assert_eq!(list.current().unwrap().path.as_str(), SECOND);
+}
+
+#[test]
+fn the_account_shown_stays_else_the_first_is() {
+    let mut list = running(&[FIRST, SECOND]);
+    assert_eq!(list.current().unwrap().path.as_str(), FIRST);
+    let effects = list.select(SECOND);
+    assert_eq!(effects.remember.as_deref(), Some("bbbbbbbbbbbb"));
+    assert_eq!(list.select(SECOND).remember, None);
+    list.apply_daemon(listed(&[SECOND, FIRST]));
+    assert_eq!(list.current().unwrap().path.as_str(), SECOND);
+    list.apply_daemon(listed(&[FIRST]));
+    assert_eq!(list.current().unwrap().path.as_str(), FIRST);
+    list.apply_daemon(listed(&[]));
+    assert!(list.current().is_none());
+}
+
+#[test]
+fn adding_signs_in_opens_the_page_and_shows_the_account_once_listed() {
+    let mut list = running(&[FIRST]);
+    assert_eq!(
+        list.add_account(&AppRegistration::default(), READ_ONLY).calls,
+        vec![Call::Daemon(DaemonCall::SignIn { attempt: 1, registration: AppRegistration::default(), mode: READ_ONLY.into() })]
+    );
+    assert_eq!(list.add_account(&AppRegistration::default(), READ_ONLY), ListEffects::default());
+    let effects = list.apply_daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Ok((4, "https://login".into())) });
+    assert_eq!(effects.open.as_deref(), Some("https://login"));
+    list.apply_daemon(DaemonEvent::SignInFinished {
+        number: 4,
+        outcome: "signed-in".into(),
+        message: "Work".into(),
+        account: SECOND.into(),
+    });
+    assert!(list.adding.is_some());
+    let effects = list.apply_daemon(listed(&[FIRST, SECOND]));
+    assert!(list.adding.is_none());
+    assert_eq!(effects.added, Some(path(SECOND)));
+    assert_eq!(effects.remember.as_deref(), Some("bbbbbbbbbbbb"));
+    assert_eq!(list.current().unwrap().path.as_str(), SECOND);
+}
+
+#[test]
+fn an_answer_for_an_adding_that_ended_is_dropped() {
+    let mut list = running(&[]);
+    list.add_account(&AppRegistration::default(), READ_ONLY);
+    list.apply_daemon(DaemonEvent::OwnerChanged(false));
+    assert!(list.adding.is_none());
+    assert!(list.failed_sign_in.as_ref().is_some_and(|failed| failed.why.starts_with("The KOneDrive service stopped")));
+    list.add_account(&AppRegistration::default(), READ_ONLY);
+    let effects = list.apply_daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Ok((4, "https://old".into())) });
+    assert_eq!(effects, ListEffects::default());
+    assert!(list.adding.is_some());
+}
+
+#[test]
+fn cancel_asks_the_daemon_and_a_failed_cancel_ends_the_adding() {
+    let mut list = running(&[]);
+    list.add_account(&AppRegistration::default(), READ_ONLY);
+    list.apply_daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Ok((4, "https://login".into())) });
+    assert_eq!(list.cancel_add().calls, vec![Call::Daemon(DaemonCall::CancelSignIn { number: 4 })]);
+    list.apply_daemon(DaemonEvent::SignInCancelled { number: 4, answer: Err("no answer".into()) });
+    assert!(list.adding.is_none());
+    assert!(list.failed_sign_in.is_none());
+}
+
+/// A failed adding keeps why and what it asked, to ask it again, until it is cleared.
+#[test]
+fn a_failed_sign_in_keeps_its_request_until_cleared() {
+    let mut list = running(&[]);
+    let registration = AppRegistration { client_id: "1234".into(), tenant: "organizations".into() };
+    list.add_account(&registration, READ_ONLY);
+    list.apply_daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Err("no listener".into()) });
+    let request = SignInRequest { registration, mode: READ_ONLY.into() };
+    assert_eq!(list.failed_sign_in, Some(FailedSignIn { why: "no listener".into(), request }));
+    list.clear_failed_sign_in();
+    assert!(list.failed_sign_in.is_none());
+}
+
+/// A service of another version refuses the sign-in: the window says to restart it.
+#[test]
+fn a_sign_in_refused_by_a_service_of_another_version_says_to_restart_it() {
+    let mut list = AccountList::new(String::new(), "0.3.0-dev", "def");
+    list.apply_daemon(DaemonEvent::Fetched(Ok(of([
+        ("List", Value::from(Vec::<OwnedObjectPath>::new())),
+        ("Version", Value::from("0.2.5-dev.273")),
+        ("Commit", Value::from("abc")),
+    ]))));
+    list.add_account(&AppRegistration::default(), READ_WRITE);
+    list.apply_daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Err("Signature mismatch: got `(sss)`, expected `(ss)`".into()) });
+    let why = &list.failed_sign_in.as_ref().unwrap().why;
+    assert!(why.starts_with("The KOneDrive service is another version than this window."), "{why}");
+}
+
+#[test]
+fn the_owner_leaving_and_coming_back_reads_everything_again() {
+    let mut list = running(&[FIRST]);
+    list.apply_daemon(DaemonEvent::OwnerChanged(false));
+    assert!(!list.service_available);
+    let effects = list.apply_daemon(DaemonEvent::OwnerChanged(true));
+    assert_eq!(effects.calls[0], Call::Daemon(DaemonCall::Fetch));
+    assert!(effects.calls.contains(&Call::Account(path(FIRST), AccountCall::FetchAccount { then_mode_call: None })));
+}
+
+#[test]
+fn one_removal_at_a_time_and_its_refusal_is_kept() {
+    let mut list = running(&[FIRST, SECOND]);
+    assert_eq!(list.remove(&path(FIRST)).calls, vec![Call::Daemon(DaemonCall::Remove(path(FIRST)))]);
+    assert_eq!(list.remove(&path(SECOND)), ListEffects::default());
+    list.apply_daemon(DaemonEvent::Removed { path: path(FIRST), answer: Err("busy".into()) });
+    assert!(list.removing.is_none());
+    assert_eq!(list.remove_failed, Some(path(FIRST)));
+    assert_eq!(list.remove_error, "busy");
+}
+
+#[test]
+fn the_daemon_of_another_build_is_named() {
+    let mut list = running(&[]);
+    assert_eq!(list.daemon_build_mismatch(), "");
+    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("Version", Value::from("0.2.4"))]))));
+    assert_eq!(list.daemon_build_mismatch(), "Service: 0.2.4 — restart it to use this version");
+    list.apply_daemon(DaemonEvent::Fetched(Ok(of([]))));
+    assert_eq!(list.daemon_build_mismatch(), "Service: an older version — restart it to use this version");
+    list.apply_daemon(DaemonEvent::OwnerChanged(false));
+    assert_eq!(list.daemon_build_mismatch(), "");
+    assert_eq!(list.version_line(), "Version 0.2.5-dev");
+}
+
+#[test]
+fn a_label_breaking_a_rule_says_which() {
+    let mut list = running(&[FIRST, SECOND]);
+    list.apply_account(
+        &path(FIRST),
+        AccountEvent::Changed {
+            interface: konedrive_dbus::ACCOUNT_INTERFACE_NAME.into(),
+            properties: of([("Label", Value::from("Work"))]),
+            invalidated: false,
+        },
+    );
+    assert_eq!(list.label_problem("  ", SECOND), "Enter a name for the account.");
+    assert_eq!(list.label_problem(&"я".repeat(41), SECOND), "A name can be at most 40 characters long.");
+    assert_eq!(list.label_problem(&"я".repeat(40), SECOND), "");
+    assert_eq!(list.label_problem("a/b", SECOND), "A name cannot contain “/”.");
+    assert_eq!(list.label_problem("a\u{7}b", SECOND), "A name cannot contain control characters.");
+    assert!(list.label_problem("0123456789AB", SECOND).starts_with("A name cannot be 12 hexadecimal digits"));
+    assert_eq!(list.label_problem("WORK", SECOND), "Another account is already called Work.");
+    assert_eq!(list.label_problem("WORK", FIRST), "");
+}
+
+#[test]
+fn a_refused_setting_is_the_action_error() {
+    let mut list = running(&[]);
+    assert_eq!(list.set_on_battery("pause").calls, vec![Call::Daemon(DaemonCall::SetOnBattery("pause".into()))]);
+    list.apply_daemon(DaemonEvent::SettingSet(Err("invalid".into())));
+    assert_eq!(list.action_error, "invalid");
+    list.set_pause_on_metered(false);
+    assert!(list.action_error.is_empty());
+}

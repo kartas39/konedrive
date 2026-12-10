@@ -322,6 +322,13 @@ async fn choosing_the_live_restore_copy_cancels_the_queued_deletion_and_checks_s
     assert!(folder.fixture.write_rows(move |store| store.finish_version_restore("notes.txt", chose)));
     assert!(folder.fixture.read_rows(|reader| reader.version_restore_items()).contains(&row));
 
+    folder.graph.with(|cloud| cloud.script("GET", "items/notes.txt", ResponseTemplate::new(403), 1));
+    folder.graph.with(|cloud| cloud.script("GET", "root/delta", stale.clone(), 1));
+    folder.run().await.unwrap();
+    assert!(folder.fixture.read_rows(|reader| reader.version_restore_items()).contains(&row));
+    assert!(folder.fixture.read_rows(|reader| reader.version_restores_to_review()).is_empty(),
+        "a failed read must leave the approved cancellation pending");
+
     folder.graph.with(|cloud| cloud.script("GET", "root/delta", stale.clone(), 1));
     folder.run().await.unwrap();
     let adopted = folder.item("notes.txt").unwrap();
@@ -332,7 +339,10 @@ async fn choosing_the_live_restore_copy_cancels_the_queued_deletion_and_checks_s
     folder.graph.with(|cloud| cloud.script("GET", "root/delta", stale, 1));
     folder.run().await.unwrap();
     assert_eq!(folder.item("notes.txt").unwrap().onedrive_etag.as_ref(), Some(&etag));
+    folder.graph.with(|cloud| cloud.script("GET", "items/notes.txt", ResponseTemplate::new(403), 1));
     folder.script_pages(&[&["notes.txt"]]);
+    folder.run().await.unwrap();
+    folder.script_pages(&[&[]]);
     folder.run().await.unwrap();
     let (checked, _) = folder.fixture.write_rows(|store| {
         let listing = store.item_store().begin_delta_listing()?;

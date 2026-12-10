@@ -1,7 +1,7 @@
 //! The store: one row per item, what the steps remember, the pins, the activity log, the
 //! conflicts, and the delta link. What the folder shows is written here alone; a store
 //! that is lost is rebuilt from OneDrive and the disk, which costs one listing and every
-//! unsent change that left nothing on disk (`docs/design/decisions.md` §3.9).
+//! unsent change that left nothing on disk.
 //!
 //! `items` has one row per item the folder shows or OneDrive has, keyed by a local item id
 //! that is never given twice: the item's binding to OneDrive, what the folder shows of it,
@@ -41,7 +41,7 @@ pub use step_memory::{
 };
 pub use item_store::{OwnUploadContent, PinChange};
 pub use item_store::{MadeEntryOwner, PlaceChangeRecord, PlaceChangeRecordId, PlaceChangeRowWrite};
-pub use item_store::{FullListingCause, ItemCounts, ItemNotShown, ItemReader, ItemsNeverShown, PinnedDownloadTotal, PinnedTotal, ThumbnailCandidate, ThumbnailMark, UnsentTotal};
+pub use item_store::{CountsBelow, CountsBelowWatcher, FullListingCause, ItemCounts, ItemNotShown, ItemReader, ItemsNeverShown, PinnedDownloadTotal, PinnedTotal, ThumbnailCandidate, ThumbnailMark, UnsentTotal};
 pub use model::{
     usable_id, Change, ContentPresence, ContentVersion, DriveId, FileSyncState, FolderVisibility, Item, ItemKind, ItemPlace, ItemVersion, Kind, LocalItemId,
     LocalVersionChange, OneDriveItemId, OneDriveItemReference, Placement, Row, SkipReason,
@@ -129,6 +129,9 @@ pub struct TreeStore {
     conn: Connection,
     /// Where it is on disk; `None` in memory.
     path: Option<PathBuf>,
+    /// Who is told of the directories whose count below turned to or from 0
+    /// ([`TreeStore::watch_counts_below`]); `None` until one is given.
+    counts_below_watcher: Option<CountsBelowWatcher>,
 }
 
 impl TreeStore {

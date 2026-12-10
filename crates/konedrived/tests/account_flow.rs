@@ -90,6 +90,54 @@ async fn rejected_code_returns_to_signed_out() {
     assert_eq!(f.store.current(), None);
 }
 
+/// `BeginSignInWithDeviceCode`: the code is answered, and the account is signed in once the
+/// person signed in with it, as `BeginSignIn` leaves it; one sign-in at a time.
+#[tokio::test]
+async fn a_sign_in_with_a_device_code_signs_the_account_in() {
+    let f = Fixture::new(Duration::from_secs(10)).await;
+    mock_device_code(&f.server, 900).await;
+    mock_device_code_poll(&f.server, Some("authorization_pending"), 2).await;
+    mock_device_code_poll(&f.server, None, 1).await;
+    let code = f.svc.begin_sign_in_with_device_code().await.unwrap();
+    assert_eq!((code.code.as_str(), code.verification_uri.as_str(), code.expires_in), (USER_CODE, "https://microsoft.com/devicelogin", 900));
+    assert_eq!(f.svc.begin_sign_in().await, Err(AccountError::Busy));
+    let s = wait_for(f.svc.state(), |s| s.quota.total != 0).await;
+    assert_eq!((s.state, s.email.as_str(), s.published_error()), (SignInState::SignedIn, "test@outlook.com", String::new()));
+    assert_eq!(f.store.current().as_deref(), Some("RT1"));
+    assert_eq!(f.svc.config().account(f.svc.id()).unwrap().drive_id, DriveId::new("D1"), "the sign-in recorded its drive");
+}
+
+/// A device code that expires, or a sign-in with it the person declines, leaves the account
+/// signed out, saying why; a cancelled one says nothing; one Microsoft gives no code for is
+/// refused, and says why too.
+#[tokio::test]
+async fn a_sign_in_with_a_device_code_that_ends_without_tokens_leaves_the_account_signed_out() {
+    let f = Fixture::new(Duration::from_secs(10)).await;
+    mock_device_code(&f.server, 900).await;
+    for (answer, why) in [
+        ("expired_token", "The code expired before the sign-in was finished."),
+        ("authorization_declined", "The sign-in was declined."),
+    ] {
+        mock_device_code_poll(&f.server, Some(answer), 1).await;
+        f.svc.begin_sign_in_with_device_code().await.unwrap();
+        let s = wait_for(f.svc.state(), |s| s.state == SignInState::SignedOut).await;
+        assert_eq!(s.published_error(), why);
+    }
+    mock_device_code_poll(&f.server, Some("authorization_pending"), u64::MAX).await;
+    f.svc.begin_sign_in_with_device_code().await.unwrap();
+    f.svc.cancel_sign_in().await;
+    let s = wait_for(f.svc.state(), |s| s.state == SignInState::SignedOut).await;
+    assert_eq!(s.published_error(), "");
+    assert_eq!(f.store.current(), None);
+
+    let nowhere = Fixture::new(Duration::from_secs(10)).await;
+    let refused = nowhere.svc.begin_sign_in_with_device_code().await.unwrap_err();
+    assert!(matches!(&refused, AccountError::Failed(why) if why.starts_with("Microsoft gave no sign-in code")), "{refused:?}");
+    let s = nowhere.svc.state().get();
+    assert_eq!(s.state, SignInState::SignedOut);
+    assert!(s.published_error().starts_with("Microsoft gave no sign-in code"), "{}", s.published_error());
+}
+
 #[tokio::test]
 async fn sign_out_forgets_everything() {
     let f = Fixture::new(Duration::from_secs(10)).await;
@@ -101,7 +149,7 @@ async fn sign_out_forgets_everything() {
     let s = f.svc.state().get();
     assert_eq!(s.state, SignInState::SignedOut);
     assert_eq!((s.display_name.as_str(), s.quota.total), ("", 0));
-    assert_eq!(s.client_id, CLIENT_ID);
+    assert_eq!(s.registration, own_registration(), "the app registration stays");
     assert_eq!(f.store.current(), None);
     assert!(!f.cache().exists());
 }
@@ -110,7 +158,7 @@ async fn sign_out_forgets_everything() {
 async fn profile_failure_does_not_undo_sign_in() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/token"))
+        .and(path(TOKEN_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "token_type": "Bearer", "access_token": "AT1", "expires_in": 3600, "refresh_token": "RT1"
         })))
@@ -168,7 +216,7 @@ async fn startup_does_not_clobber_an_in_progress_sign_in() {
 async fn graph_401_invalidates_the_cached_token_and_retries_once() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/token"))
+        .and(path(TOKEN_PATH))
         .and(body_string_contains("grant_type=refresh_token"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "token_type": "Bearer", "access_token": "AT-FRESH", "expires_in": 3600, "refresh_token": "RT1"
@@ -219,13 +267,13 @@ async fn graph_401_invalidates_the_cached_token_and_retries_once() {
     assert_eq!(s.published_error(), "");
 }
 
-/// With no client ID configured (e.g. `config.toml` was lost while a wallet item survives)
-/// the account stays signed in: its token is refreshed with the built-in client ID.
+/// An account on konedrive's own app registration (e.g. `config.toml` was lost while a wallet
+/// item survives) stays signed in: its token is refreshed with the built-in client ID.
 #[tokio::test]
-async fn refresh_with_no_client_id_set_uses_the_built_in_one() {
+async fn refresh_on_konedrives_registration_uses_the_built_in_client_id() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/token"))
+        .and(path(TOKEN_PATH))
         .and(body_string_contains("grant_type=refresh_token"))
         .and(body_string_contains(format!("client_id={DEFAULT_CLIENT_ID}")))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -255,7 +303,7 @@ async fn refresh_with_no_client_id_set_uses_the_built_in_one() {
     let svc = single_account(dir.path(), endpoints(&server), store.clone(), Duration::from_secs(10)).await
         .unwrap();
     // As `startup` would after a lost config.toml: the wallet still holds a token, so the
-    // service is signed in, but no client ID is configured.
+    // service is signed in, on konedrive's own registration.
     svc.state().update(|s| s.state = SignInState::SignedIn);
 
     svc.refresh_account_info().await;
@@ -291,7 +339,7 @@ async fn refresh_with_missing_wallet_item_signs_out_and_explains_why() {
 async fn refresh_after_invalid_grant_keeps_the_session_expired_message() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/token"))
+        .and(path(TOKEN_PATH))
         .and(body_string_contains("grant_type=refresh_token"))
         .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({
             "error": "invalid_grant", "error_description": "expired"
@@ -318,8 +366,8 @@ async fn startup_restores_session_from_wallet_and_cache() {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::in_dir(dir.path());
     let config = ConfigStore::open(&paths, async { false }).await;
-    config.set_client_id(CLIENT_ID).unwrap();
     let account = config.add_account("Personal").unwrap();
+    give_registration(&config, &account.id, &own_registration());
     konedrived::account::cache::save(
         &paths.account(&account.id).unwrap().account_cache,
         &AccountInfo {
@@ -372,7 +420,7 @@ async fn startup_without_token_stays_signed_out_and_drops_stale_cache() {
 async fn sign_out_during_refresh_keeps_wallet_empty() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/token"))
+        .and(path(TOKEN_PATH))
         .and(body_string_contains("grant_type=refresh_token"))
         .respond_with(
             ResponseTemplate::new(200)
@@ -427,7 +475,7 @@ async fn sign_out_during_refresh_keeps_wallet_empty() {
 async fn sign_out_during_token_exchange_discards_tokens() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/token"))
+        .and(path(TOKEN_PATH))
         .and(body_string_contains("grant_type=authorization_code"))
         .respond_with(
             ResponseTemplate::new(200)
@@ -466,7 +514,7 @@ async fn sign_out_during_token_exchange_discards_tokens() {
 async fn cancel_after_callback_signs_out() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/token"))
+        .and(path(TOKEN_PATH))
         .and(body_string_contains("grant_type=authorization_code"))
         .respond_with(
             ResponseTemplate::new(200)
@@ -519,13 +567,13 @@ async fn two_accounts() -> Two {
             "token_type": "Bearer", "access_token": format!("AT-{who}"), "expires_in": 3600, "refresh_token": format!("RT-{who}")
         });
         Mock::given(method("POST"))
-            .and(path("/token"))
+            .and(path(TOKEN_PATH))
             .and(body_string_contains(format!("code=code-{who}")))
             .respond_with(ResponseTemplate::new(200).set_body_json(tokens.clone()))
             .mount(&server)
             .await;
         Mock::given(method("POST"))
-            .and(path("/token"))
+            .and(path(TOKEN_PATH))
             .and(body_string_contains(format!("refresh_token=RT-{who}")))
             .respond_with(ResponseTemplate::new(200).set_body_json(tokens))
             .mount(&server)
@@ -550,10 +598,10 @@ async fn two_accounts() -> Two {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::in_dir(dir.path());
     let config = Arc::new(ConfigStore::open(&paths, async { false }).await);
-    config.set_client_id(CLIENT_ID).unwrap();
     let siblings = Arc::new(konedrived::account::Siblings::default());
     let account = |label: &str| {
         let id = config.add_account(label).unwrap().id;
+        give_registration(&config, &id, &own_registration());
         let wallet = Arc::new(MemoryStore::default());
         let service = AccountService::new(
             Arc::clone(&config),

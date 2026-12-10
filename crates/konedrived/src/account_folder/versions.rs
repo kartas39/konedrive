@@ -395,6 +395,7 @@ fn review_kind(hold: &VersionRestore, live: &RemoteRevision) -> &'static str {
             if hold.confirmed && matches!(hold.listed, Some(RemoteRevision::Present(_))) { "listing" } else { "unavailable" }
         }
         _ if !hold.confirmed => "unconfirmed",
+        RemoteRevision::Removed => "removed",
         _ if hold.cached.as_ref() != Some(live) => "mismatch",
         _ => "confirmed",
     }

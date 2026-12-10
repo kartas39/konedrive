@@ -14,7 +14,17 @@
 //! below it too, a merge of both rows. Each of them has a running step.
 //!
 //! **Answers for:** the plan's `items_with_running_step` (one step per item at a time:
-//! `docs/design/sync.md` §8.3); `Transfers.Uploads`; the stop of a folder's sync.
+//! `docs/design/sync.md` §8.3); `Transfers.Uploads`; the stop of a folder's sync, and the
+//! downloads the plan gives up when a pin is taken off.
+//!
+//! **A download step is not aborted: it is withdrawn.** Its download may run for a
+//! program too, and its landing is a job of the write-operation thread, so the plan does
+//! not end its task: it says why it gives the step up
+//! ([`withdraw_downloads`](RunningSteps::withdraw_downloads), [`WithdrawalCause`]) on a
+//! channel the step's download watches (`ItemDownloader::download_and_land`). The
+//! download gives the plan's asking up there, or finds its landing begun; either way
+//! the step ends with an outcome and is settled as any step is. Nothing here knows
+//! where a download is: the downloader decides, under its own lock.
 //!
 //! **Tested without the rest:**
 // test: every_row_a_step_carries_has_a_running_step_until_it_ends
@@ -22,13 +32,15 @@
 // test: progress_told_for_an_item_with_no_running_step_is_dropped
 // test: the_requests_are_aborted_at_a_stop_and_the_steps_towards_the_folder_are_left_running
 // test: a_step_whose_commit_has_begun_is_left_to_a_stop_and_settled
-// test: a_stop_aborts_a_request_in_flight_of_every_class_but_the_one_towards_the_folder
+// test: a_stop_aborts_a_request_in_flight_of_every_class_but_the_one_towards_the_folder_and_the_download
+// test: the_downloads_of_the_items_named_are_withdrawn_once_and_every_other_step_is_left
 // test: the_directories_the_running_steps_send_into_are_listed_once_each
 // test: a_restore_reservation_blocks_the_row_and_its_drive_item
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use konedrive_tree::{LocalItemId, OneDriveItemReference};
+use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
 use super::sync_plan_wake::{SyncPlanWake, WakeCause};
@@ -42,7 +54,8 @@ pub enum StepClass {
     /// Towards OneDrive, anything else: one at a time. Held by what holds all sending.
     Metadata,
     /// The download of a pinned file: in the pool's download slots, held by the pause and
-    /// the sign-out. Its landing is a job of the write-operation thread.
+    /// the sign-out. Its landing is a job of the write-operation thread. Withdrawn, never
+    /// aborted ([`RunningSteps::withdraw_downloads`]).
     Download,
     /// Towards the folder, but a download: each one job of the write-operation thread,
     /// which runs one job at a time; no limit of its own, never held.
@@ -66,11 +79,24 @@ pub struct RunningStep {
     pub(crate) total: u64,
 }
 
+/// Why the plan gives up the download of a step, told to the step's download
+/// ([`RunningSteps::withdraw_downloads`]): what decides whether the unfinished file it
+/// leaves is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WithdrawalCause {
+    /// No pin holds for the file any more: nothing of its download is kept.
+    PinTakenOff,
+    /// The folder's sync stops — a pause, a sign-out, a stop —: the pin still holds, and
+    /// the unfinished file is kept, to be gone on from.
+    SyncStopped,
+}
+
 /// How far a running step got, for what a stop does to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StepPhase {
-    /// Its request is in flight — or its hash, or its download: nothing of the step is
-    /// written yet. A stop aborts its task, unless it is a step towards the folder.
+    /// Its request is in flight — or its hash: nothing of the step is written yet. A stop
+    /// aborts its task, unless it is a step towards the folder or a download, which is
+    /// withdrawn.
     RequestInFlight,
     /// Its commit has begun (`RunningSteps::begin_commit`): a job of the store's thread
     /// that an abort of the task would neither stop nor hear the answer of. A stop leaves
@@ -79,10 +105,11 @@ pub(crate) enum StepPhase {
 }
 
 /// Whether a stop aborts the task of a step of `class` that is in `phase`. Pure. Never a
-/// step towards the folder: it is between a disk change and its commit. Never one whose
-/// commit has begun.
+/// step towards the folder: it is between a disk change and its commit. Never a
+/// download: it is withdrawn ([`RunningSteps::withdraw_downloads`]), and settled. Never
+/// one whose commit has begun.
 pub(crate) fn decide_is_aborted_at_stop(class: StepClass, phase: StepPhase) -> bool {
-    class != StepClass::Folder && phase == StepPhase::RequestInFlight
+    !matches!(class, StepClass::Folder | StepClass::Download) && phase == StepPhase::RequestInFlight
 }
 
 struct Running {
@@ -90,6 +117,9 @@ struct Running {
     remote_items: Vec<OneDriveItemReference>,
     abort: Option<AbortHandle>,
     phase: StepPhase,
+    /// Why the plan gave the step's download up, once it did; `None` before. Watched by
+    /// that download ([`RunningSteps::watch_withdrawal`]).
+    withdrawal: watch::Sender<Option<WithdrawalCause>>,
 }
 
 impl RunningStep {
@@ -167,7 +197,7 @@ impl RunningSteps {
         for row in step.list_rows() {
             steps.step_items_by_row.insert(row, step.item);
         }
-        steps.by_item.insert(step.item, Running { step, remote_items, abort: None, phase: StepPhase::RequestInFlight });
+        steps.by_item.insert(step.item, Running { step, remote_items, abort: None, phase: StepPhase::RequestInFlight, withdrawal: watch::Sender::new(None) });
         true
     }
 
@@ -182,6 +212,14 @@ impl RunningSteps {
         }
         steps.restoring.insert(item, remote);
         Some(Restoring { running: std::sync::Arc::clone(self), item, wake })
+    }
+
+    /// What the download of the step of `item` watches for the plan giving it up
+    /// ([`withdraw_downloads`](Self::withdraw_downloads)): `None` when no step of `item`
+    /// runs. A cause told before this is asked is seen at once. Called by the downloader
+    /// when the plan's step asks for its download (`ItemDownloader::download_and_land`).
+    pub(crate) fn watch_withdrawal(&self, item: LocalItemId) -> Option<watch::Receiver<Option<WithdrawalCause>>> {
+        crate::panic::lock(&self.steps).by_item.get(&item).map(|running| running.withdrawal.subscribe())
     }
 
     /// The task of the step of `item` is aborted by `abort`. Called by the plan's task
@@ -248,9 +286,9 @@ impl RunningSteps {
     /// (`StepPhase::CommitBegun`). `false` when the step runs no more — a stop aborted it
     /// between its request and this call: the caller writes nothing and returns. Called
     /// by the runners of the steps towards OneDrive and of the rows, right before the job
-    /// of the store's thread that commits, and by the landing of the plan's download
-    /// (`mount::item_download_landing`), which commits as that step; any other step
-    /// towards the folder need not say it.
+    /// of the store's thread that commits; a step towards the folder need not say it, nor
+    /// a download, which is never aborted: whether its landing has begun is its
+    /// download's (`ItemDownloadStates::begin_landing`).
     pub(crate) fn begin_commit(&self, item: LocalItemId) -> bool {
         match crate::panic::lock(&self.steps).by_item.get_mut(&item) {
             Some(running) => {
@@ -262,16 +300,19 @@ impl RunningSteps {
     }
 
     /// Aborts the task of every step a stop may abort ([`decide_is_aborted_at_stop`]):
-    /// one towards the network or of the rows whose request — or hash, or download — is
-    /// in flight. Their requests are dropped, and what the step memory holds lets the
-    /// next run go on or adopt; their rows have no running step afterwards. The items of
-    /// the steps aborted, in their order. A step towards the folder, and one whose commit
-    /// has begun, is left running: the loop settles it
+    /// one towards the network or of the rows whose request — or hash — is in flight.
+    /// Their requests are dropped, and what the step memory holds lets the next run go
+    /// on or adopt; their rows have no running step afterwards. Every download is
+    /// withdrawn instead ([`withdraw_downloads`](Self::withdraw_downloads),
+    /// `WithdrawalCause::SyncStopped`). The items of the steps aborted, in their order. A
+    /// step towards the folder, a download, and one whose commit has begun, is left
+    /// running: the loop settles it
     /// ([`count_steps_to_settle`](Self::count_steps_to_settle)). Called by the plan's
     /// loop when its stop comes.
     pub(crate) fn abort_requests(&self) -> Vec<LocalItemId> {
         let aborted: Vec<Running> = {
             let mut steps = crate::panic::lock(&self.steps);
+            withdraw(steps.by_item.values(), |_| true, WithdrawalCause::SyncStopped);
             let items: Vec<LocalItemId> = steps.by_item.values().filter(|running| decide_is_aborted_at_stop(running.step.class, running.phase)).map(|running| running.step.item).collect();
             items.into_iter().filter_map(|item| steps.remove(item)).collect()
         };
@@ -282,12 +323,39 @@ impl RunningSteps {
         items
     }
 
-    /// How many running steps a stop does not abort: those towards the folder, and those
-    /// whose commit has begun. What the plan's loop goes on settling before it returns at
-    /// a stop.
+    /// The plan gives up the download of each of `items` that runs as a step, for
+    /// `cause`: told to the step's download, which gives the plan's asking up, or goes on
+    /// to the landing it has begun (`ItemDownloader::download_and_land`). The step runs
+    /// on until it is settled with what its download answers. A download told once is not
+    /// told again: the items it was told to now, in their order. Called by the plan's
+    /// loop for the files no pin holds any more (`WithdrawalCause::PinTakenOff`), and by
+    /// the stop ([`abort_requests`](Self::abort_requests)).
+    pub(crate) fn withdraw_downloads(&self, items: &BTreeSet<LocalItemId>, cause: WithdrawalCause) -> Vec<LocalItemId> {
+        withdraw(crate::panic::lock(&self.steps).by_item.values(), |item| items.contains(&item), cause)
+    }
+
+    /// How many running steps a stop does not abort: those towards the folder, the
+    /// downloads, and those whose commit has begun. What the plan's loop goes on settling
+    /// before it returns at a stop.
     pub(crate) fn count_steps_to_settle(&self) -> usize {
         crate::panic::lock(&self.steps).by_item.values().filter(|running| !decide_is_aborted_at_stop(running.step.class, running.phase)).count()
     }
+}
+
+/// Tells `cause` to the download of every running download step whose item `is_named`,
+/// unless one was told already; the items told, in their order.
+fn withdraw<'a>(running: impl Iterator<Item = &'a Running>, is_named: impl Fn(LocalItemId) -> bool, cause: WithdrawalCause) -> Vec<LocalItemId> {
+    running
+        .filter(|running| running.step.class == StepClass::Download && is_named(running.step.item))
+        .filter(|running| {
+            running.withdrawal.send_if_modified(|told| {
+                let is_first = told.is_none();
+                *told = told.or(Some(cause));
+                is_first
+            })
+        })
+        .map(|running| running.step.item)
+        .collect()
 }
 
 #[cfg(test)]

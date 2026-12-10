@@ -192,7 +192,9 @@ impl ItemInotifyBridge {
 
     /// Queues the announcements of one change of the folder, to be performed together and
     /// in order. Called after the change's row was committed, never before: the bridge's
-    /// requests are answered from the rows.
+    /// requests are answered from the rows. And after whatever else the attributes are
+    /// answered from says the change — a download that ended runs no more in its states:
+    /// a file manager reads the attributes again on the event, once.
     pub(crate) fn announce(&self, announcements: Vec<ItemAnnouncement>) {
         if announcements.is_empty() {
             return;

@@ -1,6 +1,26 @@
 
 use super::formats::shell_word;
 
+/// What a command prints to start a sign-in with a device code: `to` says what the sign-in is
+/// for, as a sentence begins ("To add the account"); the person enters `code` at `address`, on
+/// any device, within `expires_in` seconds.
+pub fn device_code_text(to: &str, code: &str, address: &str, expires_in: u32) -> String {
+    let works_for = match expires_in {
+        0..60 => count(expires_in, "second"),
+        _ => count(expires_in / 60, "minute"),
+    };
+    format!("{to}, open this address on any device, enter the code {code}, and sign in. The code works for {works_for}:\n\n  {address}\n\n")
+}
+
+/// `n` `unit`s, in words: "1 minute", "15 minutes".
+fn count(n: u32, unit: &str) -> String {
+    if n == 1 {
+        format!("1 {unit}")
+    } else {
+        format!("{n} {unit}s")
+    }
+}
+
 /// One line of `account list`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AccountRow {
@@ -9,6 +29,9 @@ pub struct AccountRow {
     pub email: String,
     pub state: String,
     pub mode: String,
+    /// `Account.ClientId`: empty for KOneDrive's app registration; `None` from a daemon that
+    /// has no such property.
+    pub client_id: Option<String>,
     /// `Folder.Path`: empty with no folder.
     pub folder: String,
     pub root_state: String,
@@ -34,19 +57,24 @@ pub fn added_text(outcome: &str, message: &str) -> Result<String, String> {
 }
 
 /// `account list` (`docs/design/desktop.md` §3): a table of every account, in the order they were added —
-/// id, label, email, sign-in state, mode, and the folder with its `Folder.State`.
+/// id, label, email, sign-in state, mode, app registration, and the folder with its `Folder.State`.
 pub fn account_list_text(rows: &[AccountRow]) -> String {
     if rows.is_empty() {
         return "No accounts yet. `konedrivectl account add` signs in to OneDrive and adds one.\n".to_owned();
     }
     let none = || "\u{2014}".to_owned();
-    let mut table = vec![["ID", "LABEL", "EMAIL", "STATE", "MODE", "FOLDER"].map(str::to_owned)];
+    let mut table = vec![["ID", "LABEL", "EMAIL", "STATE", "MODE", "APP REGISTRATION", "FOLDER"].map(str::to_owned)];
     for row in rows {
         let email = if row.email.is_empty() { none() } else { row.email.clone() };
+        let registration = match row.client_id.as_deref() {
+            None => none(),
+            Some("") => "KOneDrive's own".to_owned(),
+            Some(_) => "your own".to_owned(),
+        };
         let folder = if row.folder.is_empty() { none() } else { format!("{} ({})", row.folder, row.root_state) };
-        table.push([row.id.clone(), row.label.clone(), email, row.state.clone(), row.mode.clone(), folder]);
+        table.push([row.id.clone(), row.label.clone(), email, row.state.clone(), row.mode.clone(), registration, folder]);
     }
-    let mut widths = [0; 6];
+    let mut widths = [0; 7];
     for line in &table {
         for (width, cell) in widths.iter_mut().zip(line) {
             *width = (*width).max(cell.chars().count());
@@ -79,3 +107,6 @@ pub fn removed_text(label: &str, folder: &str) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests;

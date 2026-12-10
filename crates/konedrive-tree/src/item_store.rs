@@ -74,6 +74,8 @@ use crate::{FoldedName, RowRefusal, RowRefusalReason, TreeError, TreeStore, MAX_
 pub(crate) mod bindings;
 /// Whether a file's content is in the backing directory, written by itself.
 mod content_presence;
+/// How many online-only files and unsent items each directory has below it.
+mod counts_below;
 /// A row of `items`: its columns, reading it, and its raw writers.
 pub(crate) mod item_row;
 /// An item of OneDrive the folder ceases to show without it being removed here.
@@ -109,6 +111,8 @@ pub(crate) use bindings::bind_root_once_known;
 pub(crate) use item_row::find_item;
 pub(crate) use item_row::find_bound_item as find_item_bound_to;
 pub(crate) use onedrive_versions::confirm_onedrive_version_of_item;
+pub use counts_below::{CountsBelow, CountsBelowWatcher};
+pub(crate) use counts_below::{count_anew as count_below_anew, schema as counts_below_schema, COLUMNS as COUNTS_BELOW_COLUMNS, TRIGGERS as COUNTS_BELOW_TRIGGERS};
 pub use step_commit::{ConfirmedItem, StepCommitOutcome};
 pub use full_listing_request::FullListingCause;
 pub use item_pins::PinChange;
@@ -118,11 +122,11 @@ pub(crate) use place_change_records::schema as place_change_records_schema;
 pub use item_reader::{ItemCounts, ItemNotShown, ItemReader, ItemsNeverShown, PinnedDownloadTotal, PinnedTotal, UnsentTotal};
 pub(crate) use item_reader::NOT_PLACED;
 pub(crate) use own_upload_content::schema as own_upload_contents_schema;
-pub(crate) use thumbnail_marks::{schema as thumbnail_marks_schema, HAS_THUMBNAIL_TYPE, IS_WRITTEN_COLUMN};
+pub(crate) use thumbnail_marks::{schema as thumbnail_marks_schema, HAS_THUMBNAIL_TYPE};
 pub use thumbnail_marks::{ThumbnailCandidate, ThumbnailMark};
 pub(crate) use onedrive_versions::latest_listing_id;
 pub use onedrive_versions::{ConfirmedOneDriveVersion, ListedChangeOutcome, ListedChangeRefusal, ListedPageOutcome, ListingId, ListingKind, ListingLink, ListingUnderWay, RestorePageChecks};
-pub(crate) use item_row::{unsent, unsent_columns, BINDING_ALONE, CHANGED_IN_ONEDRIVE, LEFT_HERE, SHOWN_AGAINST_PLACEMENT};
+pub(crate) use item_row::{left_here, unsent, unsent_columns, BINDING_ALONE, CHANGED_IN_ONEDRIVE, SHOWN_AGAINST_PLACEMENT};
 
 pub(crate) use item_row::{find_bound_item, write_item as write_restore_row};
 use item_row::{delete_item, find_is_left_here, find_item_at, insert_item, list_below_in_onedrive, list_changed_in_onedrive, list_children, list_children_in_onedrive, list_children_in_onedrive_with_folded_name, list_children_with_folded_name, list_unsent, set_local_place, set_local_place_aside, write_item};
@@ -282,7 +286,7 @@ impl ItemStore<'_> {
     /// Runs `work` in a transaction of its own and commits what it did; an error leaves
     /// the rows as they were.
     pub(crate) fn write<T>(&mut self, work: impl FnOnce(&Transaction<'_>) -> Result<T, TreeError>) -> Result<T, TreeError> {
-        let tx = self.store.conn.transaction()?;
+        let tx = self.store.begin_write()?;
         let done = work(&tx)?;
         tx.commit()?;
         Ok(done)

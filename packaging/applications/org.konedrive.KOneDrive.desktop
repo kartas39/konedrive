@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=KOneDrive
+Comment=OneDrive in your file manager
+Exec=konedrive
+Icon=folder-cloud
+Terminal=false
+Categories=Network;FileTransfer;

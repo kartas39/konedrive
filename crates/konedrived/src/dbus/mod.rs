@@ -11,7 +11,7 @@
 //!   interfaces of its folder — `Folder`, `Transfers`, `UploadQueue`, `Conflicts`,
 //!   `LocalScan`, `ActivityLog` — over its `account_folder::SyncService`.
 //!
-//! `export` puts them on the bus, `signals` announces what changes by itself
+//! `export` puts them on the bus, `signals` emits what changes by itself
 //! (`properties` is the table of it), and `fault` is how every call is refused.
 
 pub mod account;

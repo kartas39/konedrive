@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::config::ids::{drive_or_none, drives, is_account_id};
-use crate::config::{AccountHold, AccountId, DriveId};
+use crate::config::{AccountHold, AccountId, AppRegistration, DriveId};
 
 /// The version of `config.toml` this build reads and writes.
 pub const CONFIG_VERSION: u32 = 2;
@@ -21,11 +21,14 @@ pub const FALLBACK_LABEL: &str = "Personal";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
     pub config_version: u32,
-    /// The Entra application every account signs in with.
-    #[serde(default)]
-    pub client_id: String,
+    /// The top-level `client_id` of before, the Entra application every account signed in
+    /// with: read only to be moved to the accounts
+    /// ([`crate::config::migrate::move_client_id`]), and gone from the file once moved.
+    /// `Some("")` for the empty key every file of before holds, which goes too.
+    #[serde(default, rename = "client_id", skip_serializing_if = "Option::is_none")]
+    pub old_client_id: Option<String>,
     /// The drives the development build may hand a read-write token out for
-    /// (`TokenExport.ReadWrite`; `docs/design/desktop.md` §2.11, `docs/design/writes.md` §8.1): the test accounts'. It decides
+    /// (`TokenExport.ReadWrite`; `docs/design/desktop.md` §2.5, `docs/design/writes.md` §8.1): the test accounts'. It decides
     /// nothing else — an account's mode is the user's choice, whatever its drive. Empty, the
     /// default, hands none out: the developer install sets it to the test account's drive by
     /// hand, and nothing in the daemon writes it.
@@ -133,7 +136,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             config_version: CONFIG_VERSION,
-            client_id: String::new(),
+            old_client_id: None,
             write_test_drive_ids: Vec::new(),
             pause_on_metered: None,
             on_battery: None,
@@ -163,6 +166,14 @@ pub struct AccountConfig {
     /// pinned to its own account.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub login_hint: String,
+    /// The Application (client) ID of the account's own app registration in Microsoft Entra;
+    /// absent for konedrive's own ([`AppRegistration`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) client_id: String,
+    /// The tenant its own app registration signs in at; absent for `common`. Counts only
+    /// beside `client_id`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) tenant: String,
     /// Set only until the refresh token of version 1 is moved to this account's own
     /// Secret Service item (`docs/design/accounts.md` §9).
     #[serde(default, skip_serializing_if = "is_false")]
@@ -224,6 +235,8 @@ impl AccountConfig {
             origin,
             drive_id: None,
             login_hint: String::new(),
+            client_id: String::new(),
+            tenant: String::new(),
             legacy_token: false,
             migrate_files: false,
             root: None,
@@ -236,6 +249,22 @@ impl AccountConfig {
             old_pause_on_metered: None,
             old_on_battery: None,
         }
+    }
+
+    /// The app registration the account signs in with, as its keys say
+    /// ([`AppRegistration::read`]).
+    pub fn app_registration(&self) -> AppRegistration {
+        AppRegistration::read(&self.client_id, &self.tenant)
+    }
+
+    /// The account signs in with `registration` from now on: both keys written, or both gone
+    /// for konedrive's own.
+    pub fn set_app_registration(&mut self, registration: &AppRegistration) {
+        self.client_id = registration.own_client_id().to_owned();
+        self.tenant = match registration {
+            AppRegistration::KOneDrive => String::new(),
+            AppRegistration::Own { tenant, .. } => tenant.as_stored().to_owned(),
+        };
     }
 
     /// `thumbnails`, absent meaning on.
@@ -475,6 +504,47 @@ impl Config {
         Some(HoldSettings { pause_on_metered, on_battery })
     }
 
+    /// The top-level `client_id` of before given to every account without a client ID of
+    /// its own, with no tenant — every sign-in so far went to `common` — and taken out of the
+    /// file. The key, as it was; `None`, changing nothing, when there is none. A key that is
+    /// konedrive's own registration, empty or
+    /// [`DEFAULT_CLIENT_ID`](crate::config::DEFAULT_CLIENT_ID) written out, goes and gives
+    /// nothing.
+    pub fn take_old_client_id(&mut self) -> Option<String> {
+        let key = self.old_client_id.take()?;
+        let id = AppRegistration::read(&key, "").own_client_id().to_owned();
+        if !id.is_empty() {
+            for account in self.accounts.iter_mut().filter(|a| a.client_id.trim().is_empty()) {
+                account.client_id = id.clone();
+                account.tenant.clear();
+            }
+        }
+        Some(key)
+    }
+
+    /// An account's `client_id` that is konedrive's own registration,
+    /// [`DEFAULT_CLIENT_ID`](crate::config::DEFAULT_CLIENT_ID) written out at `common`, is
+    /// taken out with its tenant, so that the next write of the file leaves both out: as read,
+    /// the account is on konedrive's registration either way.
+    pub(crate) fn drop_konedrive_client_ids(&mut self) {
+        for account in &mut self.accounts {
+            if !account.client_id.is_empty() && account.app_registration() == AppRegistration::KOneDrive {
+                account.client_id.clear();
+                account.tenant.clear();
+            }
+        }
+    }
+
+    /// The app registration account `id` signs in with: its own, else the top-level
+    /// `client_id` not moved yet ([`take_old_client_id`](Self::take_old_client_id)), else
+    /// konedrive's.
+    pub fn app_registration(&self, id: &AccountId) -> AppRegistration {
+        match self.account(id).map(AccountConfig::app_registration) {
+            Some(own @ AppRegistration::Own { .. }) => own,
+            _ => AppRegistration::read(self.old_client_id.as_deref().unwrap_or_default(), ""),
+        }
+    }
+
     pub fn account(&self, id: &AccountId) -> Option<&AccountConfig> {
         self.accounts.iter().find(|a| a.id == *id)
     }
@@ -535,11 +605,6 @@ fn conflict(earlier: &AccountConfig, later: &AccountConfig) -> Option<AccountHol
     }
     None
 }
-
-/// konedrive's own application registration in Microsoft Entra (personal accounts and work or
-/// school accounts, the loopback redirect). A public client's ID is not a secret: it is sent in
-/// every sign-in URL. `config.toml`'s `client_id` overrides it for anyone who registers their own.
-pub const DEFAULT_CLIENT_ID: &str = "384b100c-c384-4a68-99b2-17a596bb66b9";
 
 /// Accepts the canonical GUID form `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx` (hex digits, any case).
 pub fn is_valid_client_id(id: &str) -> bool {

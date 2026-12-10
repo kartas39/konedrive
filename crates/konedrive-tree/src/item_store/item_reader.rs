@@ -12,7 +12,9 @@
 //! `TreeStore::open_file` sets and the file keeps: a connection opened for reading alone
 //! has it too. In that mode a read transaction reads one snapshot, the last commit at its
 //! first read, whatever other connections commit meanwhile, and no reader waits for the
-//! writer or holds it up. The moment is that of the closure's first read, not of its call.
+//! writer. A reader holds the writer up only a moment, which the writer waits out
+//! (`TreeStore::begin_write`). The moment is that of the closure's first read, not of its
+//! call.
 //! A store in memory has one connection: it is read on its writer's thread, between two
 //! jobs.
 //!
@@ -46,7 +48,7 @@ use std::path::{Component, Path, PathBuf};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-use super::item_row::{self, item_from, name_value, CONTENT_COLUMNS, ITEM_COLUMNS, LEFT_HERE};
+use super::item_row::{self, item_from, left_here, name_value, CONTENT_COLUMNS, ITEM_COLUMNS};
 use super::{find_folder_visibility, find_path, is_ignored, list_rows_up_in_onedrive, refuse};
 use crate::model::{FolderVisibility, Item, ItemKind, LocalItemId, OneDriveItemId, OneDriveItemReference, Placement, SkipReason};
 use crate::step_memory::find_mismatched_item;
@@ -489,7 +491,8 @@ impl ItemReader<'_> {
         let is_content_changed = CONTENT_COLUMNS.map(|column| format!("local_{column} IS NOT synced_{column}")).join(" OR ");
         let sql = format!(
             "SELECT COUNT(*), COALESCE(SUM(CASE WHEN local_size IS NOT NULL AND ({is_content_changed}) THEN local_size ELSE 0 END), 0)
-             FROM items INDEXED BY items_unsent WHERE unsent_since IS NOT NULL AND NOT {LEFT_HERE}"
+             FROM items INDEXED BY items_unsent WHERE unsent_since IS NOT NULL AND NOT {left_here}",
+            left_here = left_here("")
         );
         let (count, bytes): (i64, i64) = self.conn().prepare_cached(&sql)?.query_row([], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(UnsentTotal { count: count.max(0) as u64, bytes: bytes.max(0) as u64 })

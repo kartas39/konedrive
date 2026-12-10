@@ -65,8 +65,6 @@
          its own, with that folder's reason. -->
     <method name="Skipped">
       <arg name="items" type="a(ssss)" direction="out"/>
-      <!-- For Qt's generator (app/skippeditem.h); ignored by everything else. -->
-      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="KonedriveNotInFolderList"/>
     </method>
     <!-- Frees the space of every downloaded file under the folder: how many
          files, how many bytes. A file a pin keeps, a download is filling, a
@@ -172,10 +170,7 @@
            ok       up-to-date          none of the above
          A client that cannot reach the daemon at all shows "offline" by
          itself. -->
-    <property name="Overall" type="(ss)" access="read">
-      <!-- For Qt's generator (app/synctypes.h); ignored by everything else. -->
-      <annotation name="org.qtproject.QtDBus.QtTypeName" value="KonedriveOverall"/>
-    </property>
+    <property name="Overall" type="(ss)" access="read"/>
     <!-- The sentence of the trouble there is now, whatever Overall's reason
          is; empty with none. While State is "error": everything LastError
          says. While State is "ready": the problems of

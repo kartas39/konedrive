@@ -12,7 +12,7 @@ use konedrive_dbus::testing::TestBus;
 use konedrive_dbus::{ACCOUNTS_PATH, ACCOUNT_INTERFACE_NAME, FILES_INTERFACE_NAME};
 use konedrived::account::secret::Slot;
 use konedrived::account::testing::MemoryWallet;
-use konedrived::config::{AccountId, DEFAULT_CLIENT_ID};
+use konedrived::config::AccountId;
 use wiremock::MockServer;
 
 const XML: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dbus/org.konedrive.Account.xml"));
@@ -55,7 +55,7 @@ async fn exposes_initial_properties() {
     assert_eq!(s.proxy.id().await.unwrap(), s.id);
     assert_eq!(s.proxy.label().await.unwrap(), "Personal");
     assert_eq!(s.proxy.mode().await.unwrap(), "read-only");
-    assert_eq!(s.manager.client_id().await.unwrap(), DEFAULT_CLIENT_ID);
+    assert_eq!((s.proxy.client_id().await.unwrap(), s.proxy.tenant().await.unwrap()), (String::new(), String::new()));
 }
 
 /// The daemon's build, as `konedrivectl --version` and the window read it.
@@ -67,25 +67,35 @@ async fn exposes_its_build() {
     assert!(s.manager.version().await.unwrap().starts_with(env!("CARGO_PKG_VERSION")));
 }
 
+/// `SetAppRegistration` refuses what is not a registration `InvalidArgs`, answers no sign-in
+/// for the registration the account has already, and refuses `Failed` an account whose drive
+/// is not known and cannot be learned: this one has never signed in.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn set_client_id_validates_and_notifies() {
+async fn set_app_registration_refuses_before_any_sign_in() {
     let s = setup(Duration::from_secs(5)).await;
-    let err = s.manager.set_client_id("not-a-guid").await.unwrap_err();
-    assert!(
-        matches!(&err, zbus::Error::MethodError(name, _, _) if name.as_str() == "org.freedesktop.DBus.Error.InvalidArgs"),
-        "{err:?}"
-    );
-    assert_eq!(s.manager.client_id().await.unwrap(), DEFAULT_CLIENT_ID);
-    s.manager.set_client_id(CLIENT_ID).await.unwrap();
-    let manager = &s.manager;
-    eventually("ClientId", || async move { manager.client_id().await.unwrap() == CLIENT_ID }).await;
+    let refused = |result: zbus::Result<String>| match result {
+        Err(zbus::Error::MethodError(name, message, _)) => (name.as_str().to_owned(), message.unwrap_or_default()),
+        other => panic!("{other:?}"),
+    };
+    for (client_id, tenant, said) in [
+        ("abc", "", konedrived::config::INVALID_CLIENT_ID),
+        (CLIENT_ID, "a?b", konedrived::config::INVALID_TENANT),
+        ("", "organizations", konedrived::config::TENANT_WITHOUT_CLIENT_ID),
+    ] {
+        let (name, message) = refused(s.proxy.set_app_registration(client_id, tenant).await);
+        assert_eq!((name.as_str(), message.as_str()), ("org.freedesktop.DBus.Error.InvalidArgs", said));
+    }
+    assert_eq!(s.proxy.set_app_registration("", " common ").await.unwrap(), "", "konedrive's own already");
+    let (name, message) = refused(s.proxy.set_app_registration(CLIENT_ID, "consumers").await);
+    assert_eq!(name, "org.freedesktop.DBus.Error.Failed");
+    assert!(message.starts_with("This account's OneDrive drive is not known yet"), "{message}");
+    assert_eq!((s.proxy.client_id().await.unwrap(), s.proxy.last_error().await.unwrap()), (String::new(), String::new()));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sign_in_and_out_over_dbus() {
     let s = setup(Duration::from_secs(10)).await;
     let proxy = &s.proxy;
-    s.manager.set_client_id(CLIENT_ID).await.unwrap();
     let url = proxy.begin_sign_in().await.unwrap();
     eventually("signing-in", || async move { proxy.state().await.unwrap() == "signing-in" }).await;
 
@@ -99,14 +109,37 @@ async fn sign_in_and_out_over_dbus() {
     assert_eq!(s.wallet.current(&item).as_deref(), Some("RT1"));
     assert_eq!(s.wallet.label(&item).as_deref(), Some("KOneDrive: test@outlook.com"));
 
-    // The client id is not changed under a signed-in account.
-    let refused = s.manager.set_client_id(CLIENT_ID).await.unwrap_err();
-    assert!(matches!(&refused, zbus::Error::MethodError(name, _, _) if name.as_str() == "org.freedesktop.DBus.Error.Failed"));
-
     proxy.sign_out().await.unwrap();
     eventually("signed-out", || async move { proxy.state().await.unwrap() == "signed-out" }).await;
     assert_eq!(proxy.display_name().await.unwrap(), "");
     assert_eq!(s.wallet.current(&item), None);
+}
+
+/// One change of the account's state is one `PropertiesChanged`, carrying every property it
+/// changed with the value the daemon answers: a client never reads `signed-out` with the
+/// name of the account that signed out, nor a name without its email, nor half a quota
+/// (#363). Changes that come close together may go out as one; one is never split.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_of_the_account_is_one_properties_changed() {
+    let s = setup(Duration::from_secs(10)).await;
+    let properties = account_properties(&s.client, s.proxy.inner().path()).await;
+    let mut changes = properties.receive_properties_changed().await.unwrap();
+
+    let url = s.proxy.begin_sign_in().await.unwrap();
+    assert_eq!(simulate_browser(&url, "code=good-code").await.status(), 200);
+    // The profile is one change, and the quota read after it another.
+    let named = receive_carrying(&mut changes, "DisplayName", "Test User".into()).await;
+    assert_carried(&properties, &named, &["DisplayName", "Email"]).await;
+    let quota = match named.contains_key("QuotaTotal") {
+        true => named,
+        false => receive_carrying(&mut changes, "QuotaTotal", 5368709120u64.into()).await,
+    };
+    assert_carried(&properties, &quota, &["QuotaTotal", "QuotaUsed"]).await;
+
+    s.proxy.sign_out().await.unwrap();
+    let signed_out = receive_carrying(&mut changes, "State", "signed-out".into()).await;
+    assert_carried(&properties, &signed_out, &["State", "DisplayName", "Email", "QuotaTotal", "QuotaUsed"]).await;
+    assert_eq!(signed_out["DisplayName"], zbus::zvariant::Value::from("").try_to_owned().unwrap(), "the name goes with the state");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -106,9 +106,6 @@ pub(super) async fn folder_command(
             }
             if review.kind == "mismatch" {
                 eprintln!("OneDrive confirmed the restore, but its live revision disagrees with sync. Sync is still holding {:?}.", review.path);
-                if review.etag.is_empty() {
-                    anyhow::bail!("The live item is missing. Refresh sync and review the hold again.");
-                }
                 if use_onedrive {
                     let prompt = if review.removing {
                         format!("Cancel the queued deletion for {:?} and use the live OneDrive copy?", review.path)

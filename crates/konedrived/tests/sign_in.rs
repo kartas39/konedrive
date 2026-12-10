@@ -1,7 +1,7 @@
-//! `Accounts.SignIn` over a private test bus: a sign-in for a new account belongs to no
-//! account, and the account is made, named by its email, only once it has succeeded; a
-//! sign-in that did not succeed never made anything. Microsoft is wiremock; the wallet is
-//! in memory.
+//! `Accounts.SignIn` and `Accounts.SignInWithDeviceCode` over a private test bus: a sign-in
+//! for a new account belongs to no account, and the account is made, named by its email, only
+//! once it has succeeded; a sign-in that did not succeed never made anything. Microsoft is
+//! wiremock; the wallet is in memory.
 
 mod common;
 
@@ -54,7 +54,7 @@ async fn setup(sign_in_timeout: Duration) -> Setup {
 /// Another Microsoft account: the code `code` signs it in, with `email` (or none) and `drive`.
 async fn mock_identity(server: &MockServer, code: &str, token: &str, email: Option<&str>, drive: &str) {
     Mock::given(method("POST"))
-        .and(path("/token"))
+        .and(path(TOKEN_PATH))
         .and(body_string_contains("grant_type=authorization_code"))
         .and(body_string_contains(format!("code={code}")))
         .respond_with(ResponseTemplate::new(200).set_body_json(
@@ -110,7 +110,7 @@ impl Setup {
     /// A `SignIn` played to its end in the browser with `answer`: how it ended, without
     /// its number, which is the one `SignIn` answered.
     async fn sign_in_with(&mut self, answer: &str) -> (String, String, String) {
-        let (sign_in, url) = self.manager.sign_in().await.unwrap();
+        let (sign_in, url) = self.manager.sign_in("", "", "read-only").await.unwrap();
         assert_eq!(simulate_browser(&url, answer).await.status(), 200);
         let (ended, outcome, message, account) = self.next_finished().await;
         assert_eq!(ended, sign_in);
@@ -136,6 +136,12 @@ impl Setup {
     }
 }
 
+/// The scope a sign-in address asks for.
+fn scope_of(url: &str) -> String {
+    let url = url::Url::parse(url).unwrap();
+    url.query_pairs().find(|(key, _)| key == "scope").map(|(_, scope)| scope.into_owned()).unwrap_or_default()
+}
+
 fn id_of(path: &str) -> konedrived::config::AccountId {
     konedrived::config::AccountId::new(path.rsplit('/').next().unwrap())
 }
@@ -146,8 +152,9 @@ fn id_of(path: &str) -> konedrived::config::AccountId {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sign_in_that_succeeds_makes_the_account_under_its_email() {
     let mut s = setup(Duration::from_secs(10)).await;
-    let (sign_in, url) = s.manager.sign_in().await.unwrap();
+    let (sign_in, url) = s.manager.sign_in("", "", "read-only").await.unwrap();
     assert!(url.contains("prompt=select_account"), "Microsoft's account picker: {url}");
+    assert_eq!(scope_of(&url), "Files.Read User.Read offline_access", "the scope of the mode chosen");
 
     // Under way: nothing of it anywhere.
     s.there_are(0).await;
@@ -167,6 +174,7 @@ async fn a_sign_in_that_succeeds_makes_the_account_under_its_email() {
     // The drive's id as a drive id is made: its letters in lower case.
     assert!(config.contains("label = \"test@outlook.com\"") && config.contains("drive_id = \"d1\""), "{config}");
     assert!(config.contains("login_hint = \"test@outlook.com\"") && !config.contains("draft"), "{config}");
+    assert!(config.contains("mode = \"read-only\""), "{config}");
     assert_eq!(s.wallet.current(&Slot::Account(id_of(&path))).as_deref(), Some("RT1"));
     s.there_are(1).await;
     s.no_more_finished().await;
@@ -177,7 +185,7 @@ async fn a_sign_in_that_succeeds_makes_the_account_under_its_email() {
     s.no_more_finished().await;
 }
 
-/// A sign-in the browser refuses, one that is cancelled and one `SetClientId` ends each
+/// A sign-in the browser refuses, one that is cancelled and one a newer `SignIn` ends each
 /// say how they ended, and nothing was ever made. `CancelSignIn` says whether it
 /// cancelled: with a number that is not under way it changes nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -188,7 +196,7 @@ async fn a_failed_and_a_cancelled_sign_in_make_nothing() {
     assert_eq!((outcome.as_str(), message.as_str(), account.as_str()), (FAILED, "Access was denied in the browser.", "/"));
     s.there_are(0).await;
 
-    let (sign_in, url) = s.manager.sign_in().await.unwrap();
+    let (sign_in, url) = s.manager.sign_in("", "", "read-only").await.unwrap();
     // Not this one's number: one that ended, and one that never was.
     assert!(!s.manager.cancel_sign_in(sign_in - 1).await.unwrap());
     assert!(!s.manager.cancel_sign_in(sign_in + 7).await.unwrap());
@@ -201,9 +209,12 @@ async fn a_failed_and_a_cancelled_sign_in_make_nothing() {
     s.no_more_finished().await;
     s.there_are(0).await;
 
-    let (sign_in, _url) = s.manager.sign_in().await.unwrap();
-    s.manager.set_client_id("11111111-2222-3333-4444-555555555555").await.unwrap();
+    // A newer sign-in ends the one under way.
+    let (sign_in, _url) = s.manager.sign_in("", "", "read-only").await.unwrap();
+    let (newer, _url) = s.manager.sign_in("", "", "read-only").await.unwrap();
     assert_eq!(s.next_finished().await, (sign_in, CANCELLED.to_owned(), String::new(), "/".to_owned()));
+    assert!(s.manager.cancel_sign_in(newer).await.unwrap());
+    assert_eq!(s.next_finished().await, (newer, CANCELLED.to_owned(), String::new(), "/".to_owned()));
     s.there_are(0).await;
     s.no_more_finished().await;
 }
@@ -219,7 +230,7 @@ fn redirect_of(authorize_url: &str, answer: &str) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sign_in_that_times_out_makes_nothing() {
     let mut s = setup(Duration::from_millis(300)).await;
-    let (sign_in, _url) = s.manager.sign_in().await.unwrap();
+    let (sign_in, _url) = s.manager.sign_in("", "", "read-only").await.unwrap();
     let (ended, outcome, message, account) = s.next_finished().await;
     assert_eq!((ended, outcome.as_str(), account.as_str()), (sign_in, FAILED, "/"));
     assert!(message.starts_with("Timed out waiting for the browser"), "{message}");
@@ -236,7 +247,7 @@ async fn the_drive_decides_whether_an_account_is_added_and_the_email_names_it() 
     assert_eq!(outcome, SIGNED_IN);
 
     // The same Microsoft account again: the account that has the drive, and nothing made.
-    let (sign_in, url) = s.manager.sign_in().await.unwrap();
+    let (sign_in, url) = s.manager.sign_in("", "", "read-only").await.unwrap();
     let page = simulate_browser(&url, "code=good-code").await.text().await.unwrap();
     assert!(page.contains("<p>This Microsoft account is already connected as &#39;test@outlook.com&#39;.</p>"), "{page}");
     let (ended, outcome, message, account) = s.next_finished().await;
@@ -267,8 +278,8 @@ async fn a_second_sign_in_ends_the_first_as_cancelled() {
     let mut s = setup(Duration::from_secs(10)).await;
     let other = s._bus.connect().await;
     let other = AccountsProxy::builder(&other).cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
-    let (first, first_url) = s.manager.sign_in().await.unwrap();
-    let (second, url) = other.sign_in().await.unwrap();
+    let (first, first_url) = s.manager.sign_in("", "", "read-only").await.unwrap();
+    let (second, url) = other.sign_in("", "", "read-only").await.unwrap();
     assert_ne!(first, second, "a number is given once");
     assert_eq!(s.next_finished().await, (first, CANCELLED.to_owned(), String::new(), "/".to_owned()));
     s.there_are(0).await;
@@ -284,16 +295,16 @@ async fn a_second_sign_in_ends_the_first_as_cancelled() {
     s.no_more_finished().await;
 }
 
-/// A refused call ends nothing: a `SignIn` and a `SetClientId` that are refused, here for a
-/// `config.toml` that cannot be read, leave the sign-in under way as it was.
+/// A refused call ends nothing: a `SignIn` that is refused, here for a `config.toml` that
+/// cannot be read or a tenant that cannot be one, leaves the sign-in under way as it was.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_call_leaves_the_sign_in_under_way() {
     let mut s = setup(Duration::from_secs(10)).await;
-    let (first, url) = s.manager.sign_in().await.unwrap();
+    let (first, url) = s.manager.sign_in("", "", "read-only").await.unwrap();
     let config = Paths::in_dir(s.dir.path()).config_file;
     std::fs::write(&config, b"this is not = = toml").unwrap();
-    assert!(s.manager.sign_in().await.is_err(), "refused before the browser is opened");
-    assert!(s.manager.set_client_id("11111111-2222-3333-4444-555555555555").await.is_err());
+    assert!(s.manager.sign_in("", "", "read-only").await.is_err(), "refused before the browser is opened");
+    assert!(s.manager.sign_in(CLIENT_ID, "a/b", "read-only").await.is_err());
     s.no_more_finished().await;
 
     // The first one is still the one under way: it signs in once the file can be read.
@@ -310,7 +321,7 @@ async fn a_refused_call_leaves_the_sign_in_under_way() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sign_in_whose_account_cannot_be_saved_makes_nothing() {
     let mut s = setup(Duration::from_secs(10)).await;
-    let (sign_in, url) = s.manager.sign_in().await.unwrap();
+    let (sign_in, url) = s.manager.sign_in("", "", "read-only").await.unwrap();
     std::fs::write(Paths::in_dir(s.dir.path()).config_file, b"this is not = = toml").unwrap();
     assert_eq!(simulate_browser(&url, "code=good-code").await.status(), 200);
     let (ended, outcome, message, account) = s.next_finished().await;
@@ -351,4 +362,212 @@ async fn dev_tools_are_a_development_builds() {
         assert_eq!(s.account(added.as_str()).await.state().await.unwrap(), "signed-out");
         assert_eq!(s.account(added.as_str()).await.label().await.unwrap(), "Local");
     }
+}
+
+/// A sign-in with an app registration of one's own: its address is the tenant's, with its
+/// client ID, and the account it makes keeps both, in `config.toml` and as `ClientId` and
+/// `Tenant`. Its token is exchanged at the tenant's own endpoint.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_in_with_an_own_registration_makes_an_account_that_keeps_it() {
+    let mut s = setup(Duration::from_secs(10)).await;
+    Mock::given(method("POST"))
+        .and(path("/contoso.onmicrosoft.com/oauth2/v2.0/token"))
+        .and(body_string_contains(format!("client_id={CLIENT_ID}")))
+        .and(body_string_contains("code=work-code"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"token_type": "Bearer", "access_token": "AT1", "expires_in": 3600, "refresh_token": "RT-work"}),
+        ))
+        .expect(1)
+        .mount(&s.server)
+        .await;
+    let (sign_in, url) = s.manager.sign_in(CLIENT_ID, " contoso.onmicrosoft.com ", "read-only").await.unwrap();
+    let parsed = url::Url::parse(&url).unwrap();
+    assert_eq!(parsed.path(), "/contoso.onmicrosoft.com/oauth2/v2.0/authorize");
+    assert!(parsed.query_pairs().any(|(k, v)| k == "client_id" && v == CLIENT_ID), "{url}");
+    assert_eq!(simulate_browser(&url, "code=work-code").await.status(), 200);
+    let (ended, outcome, _, account) = s.next_finished().await;
+    assert_eq!((ended, outcome.as_str()), (sign_in, SIGNED_IN));
+
+    let config = s.daemon.manager.config().snapshot();
+    let [entry] = config.accounts.as_slice() else { panic!("one account: {config:?}") };
+    let written = std::fs::read_to_string(Paths::in_dir(s.dir.path()).config_file).unwrap();
+    assert!(written.contains(&format!("client_id = \"{CLIENT_ID}\"")) && written.contains("tenant = \"contoso.onmicrosoft.com\""), "{written}");
+    assert_eq!(entry.app_registration().own_client_id(), CLIENT_ID);
+    let proxy = AccountProxy::builder(&s.client).path(account).unwrap().build().await.unwrap();
+    assert_eq!(proxy.client_id().await.unwrap(), CLIENT_ID);
+    assert_eq!(proxy.tenant().await.unwrap(), "contoso.onmicrosoft.com");
+}
+
+/// What is not an app registration is refused `InvalidArgs`, with what is wrong, and starts
+/// nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sign_in_refuses_what_is_not_a_registration() {
+    let mut s = setup(Duration::from_secs(10)).await;
+    for (client_id, tenant, said) in [
+        ("abc", "", konedrived::config::INVALID_CLIENT_ID),
+        (CLIENT_ID, "a/b", konedrived::config::INVALID_TENANT),
+        ("", "consumers", konedrived::config::TENANT_WITHOUT_CLIENT_ID),
+    ] {
+        match s.manager.sign_in(client_id, tenant, "read-only").await {
+            Err(zbus::Error::MethodError(name, Some(message), _)) => {
+                assert_eq!((name.as_str(), message.as_str()), ("org.freedesktop.DBus.Error.InvalidArgs", said));
+            }
+            other => panic!("{client_id:?} {tenant:?}: {other:?}"),
+        }
+    }
+    match s.manager.sign_in("", "", "two-way").await {
+        Err(zbus::Error::MethodError(name, Some(message), _)) => {
+            assert_eq!(name.as_str(), "org.freedesktop.DBus.Error.InvalidArgs");
+            assert_eq!(message, "\"two-way\" is not a mode: read-only or read-write");
+        }
+        other => panic!("a mode that is none: {other:?}"),
+    }
+    s.no_more_finished().await;
+    s.there_are(0).await;
+}
+
+/// Two-way sync chosen: the sign-in asks for `Files.ReadWrite`, with Microsoft's account
+/// picker, and the account is made read-write in `config.toml` and runs so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_in_chosen_read_write_makes_a_read_write_account() {
+    let mut s = setup(Duration::from_secs(10)).await;
+    let (sign_in, url) = s.manager.sign_in("", "", "read-write").await.unwrap();
+    assert!(url.contains("prompt=select_account"), "a new account is any account: {url}");
+    assert_eq!(scope_of(&url), "Files.ReadWrite User.Read offline_access");
+    assert_eq!(simulate_browser(&url, "code=good-code").await.status(), 200);
+    let (ended, outcome, _, path) = s.next_finished().await;
+    assert_eq!((ended, outcome.as_str()), (sign_in, SIGNED_IN));
+    assert!(s.config_text().contains("mode = \"read-write\""), "{}", s.config_text());
+    let account = s.account(&path).await;
+    assert_eq!(account.mode().await.unwrap(), "read-write");
+    assert_eq!(account.last_error().await.unwrap(), "");
+}
+
+/// Two-way sync chosen, and Microsoft grants no `Files.ReadWrite`: the account is made with
+/// the mode chosen, runs read-only, and `LastError` says why.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_in_chosen_read_write_that_grants_no_writes_runs_read_only() {
+    let mut s = setup(Duration::from_secs(10)).await;
+    Mock::given(method("POST"))
+        .and(path(TOKEN_PATH))
+        .and(body_string_contains("code=read-code"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "token_type": "Bearer", "access_token": "AT1", "expires_in": 3600, "refresh_token": "RT1",
+            "scope": "Files.Read User.Read offline_access"
+        })))
+        .mount(&s.server)
+        .await;
+    let (_, url) = s.manager.sign_in("", "", "read-write").await.unwrap();
+    assert_eq!(simulate_browser(&url, "code=read-code").await.status(), 200);
+    let (_, outcome, _, path) = s.next_finished().await;
+    assert_eq!(outcome, SIGNED_IN);
+    assert!(s.config_text().contains("mode = \"read-write\""), "{}", s.config_text());
+    let account = s.account(&path).await;
+    assert_eq!(account.mode().await.unwrap(), "read-only");
+    let error = account.last_error().await.unwrap();
+    assert!(error.contains("does not allow konedrive to change files in OneDrive"), "{error}");
+}
+
+/// A `SignInWithDeviceCode` that succeeds: the code, its address and its expiry are answered,
+/// the polls go on while nobody has signed in, and the account is made as `SignIn` makes it,
+/// with the scope of the mode chosen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_in_with_a_device_code_makes_the_account_once_the_person_signed_in() {
+    let mut s = setup(Duration::from_secs(10)).await;
+    mock_device_code(&s.server, 900).await;
+    mock_device_code_poll(&s.server, Some("authorization_pending"), 3).await;
+    mock_device_code_poll(&s.server, None, 1).await;
+    let (sign_in, code, address, expires_in) = s.manager.sign_in_with_device_code("", "", "read-write").await.unwrap();
+    assert_eq!((code.as_str(), address.as_str(), expires_in), (USER_CODE, "https://microsoft.com/devicelogin", 900));
+    let (ended, outcome, message, path) = s.next_finished().await;
+    assert_eq!((ended, outcome.as_str(), message.as_str()), (sign_in, SIGNED_IN, "test@outlook.com"));
+    let asked = s.server.received_requests().await.unwrap();
+    let asked = asked.iter().find(|request| request.url.path() == DEVICE_CODE_PATH).expect("a code was asked for");
+    assert!(String::from_utf8_lossy(&asked.body).contains("scope=Files.ReadWrite+User.Read+offline_access"), "the scope of the mode chosen");
+    let account = s.account(&path).await;
+    assert_eq!(account.state().await.unwrap(), "signed-in");
+    assert!(s.config_text().contains("mode = \"read-write\""), "{}", s.config_text());
+    assert_eq!(s.wallet.current(&Slot::Account(id_of(&path))).as_deref(), Some("RT1"));
+    s.there_are(1).await;
+    s.no_more_finished().await;
+}
+
+/// The person declines, Microsoft says the code expired or does not know it: `failed`, with
+/// why, and nothing made.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_in_with_a_device_code_ends_as_microsoft_says() {
+    let mut s = setup(Duration::from_secs(10)).await;
+    mock_device_code(&s.server, 900).await;
+    for (answer, why) in [
+        ("authorization_declined", "The sign-in was declined."),
+        ("expired_token", "The code expired before the sign-in was finished."),
+        ("bad_verification_code", "Microsoft reported an error: bad_verification_code: said"),
+    ] {
+        mock_device_code_poll(&s.server, Some("authorization_pending"), 1).await;
+        mock_device_code_poll(&s.server, Some(answer), 1).await;
+        let (sign_in, ..) = s.manager.sign_in_with_device_code("", "", "read-only").await.unwrap();
+        assert_eq!(s.next_finished().await, (sign_in, FAILED.to_owned(), why.to_owned(), "/".to_owned()));
+        s.there_are(0).await;
+    }
+    s.no_more_finished().await;
+}
+
+/// A code nobody signs in with ends the sign-in once it expires, whatever the polls are
+/// answered: `failed`, and nothing made.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_code_nobody_signs_in_with_ends_when_it_expires() {
+    let mut s = setup(Duration::from_secs(10)).await;
+    mock_device_code(&s.server, 1).await;
+    mock_device_code_poll(&s.server, Some("authorization_pending"), u64::MAX).await;
+    let (sign_in, ..) = s.manager.sign_in_with_device_code("", "", "read-only").await.unwrap();
+    let expired = "The code expired before the sign-in was finished.".to_owned();
+    assert_eq!(s.next_finished().await, (sign_in, FAILED.to_owned(), expired, "/".to_owned()));
+    s.there_are(0).await;
+}
+
+/// A sign-in with a device code is cancelled as any other, and is one at a time with them:
+/// `CancelSignIn` ends it, and a `SignIn` ends one under way, and the other way round.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_in_with_a_device_code_is_cancelled_and_is_one_at_a_time() {
+    let mut s = setup(Duration::from_secs(10)).await;
+    mock_device_code(&s.server, 900).await;
+    mock_device_code_poll(&s.server, Some("authorization_pending"), u64::MAX).await;
+    let cancelled = |number: u32| (number, CANCELLED.to_owned(), String::new(), "/".to_owned());
+
+    let (sign_in, ..) = s.manager.sign_in_with_device_code("", "", "read-only").await.unwrap();
+    assert!(s.manager.cancel_sign_in(sign_in).await.unwrap());
+    assert_eq!(s.next_finished().await, cancelled(sign_in));
+
+    let (with_code, ..) = s.manager.sign_in_with_device_code("", "", "read-only").await.unwrap();
+    let (in_browser, _url) = s.manager.sign_in("", "", "read-only").await.unwrap();
+    assert_eq!(s.next_finished().await, cancelled(with_code));
+    let (with_code, ..) = s.manager.sign_in_with_device_code("", "", "read-only").await.unwrap();
+    assert_eq!(s.next_finished().await, cancelled(in_browser));
+    assert!(s.manager.cancel_sign_in(with_code).await.unwrap());
+    assert_eq!(s.next_finished().await, cancelled(with_code));
+    s.there_are(0).await;
+    s.no_more_finished().await;
+}
+
+/// A registration that does not allow public client flows gives no code: refused `Failed`,
+/// with Microsoft's words, and the sign-in under way goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_code_microsoft_does_not_give_is_refused() {
+    let mut s = setup(Duration::from_secs(10)).await;
+    Mock::given(method("POST"))
+        .and(path(DEVICE_CODE_PATH))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+            "error": "invalid_client", "error_description": "AADSTS70002: The client application must be marked as 'mobile.'"
+        })))
+        .mount(&s.server)
+        .await;
+    let (first, url) = s.manager.sign_in("", "", "read-only").await.unwrap();
+    let refused = s.manager.sign_in_with_device_code("", "", "read-only").await.unwrap_err();
+    let refused = refused.to_string();
+    assert!(refused.contains("Failed") && refused.contains("Microsoft gave no sign-in code: invalid_client: AADSTS70002"), "{refused}");
+    s.no_more_finished().await;
+    assert_eq!(simulate_browser(&url, "code=good-code").await.status(), 200);
+    let (ended, outcome, _, _) = s.next_finished().await;
+    assert_eq!((ended, outcome.as_str()), (first, SIGNED_IN));
+    s.no_more_finished().await;
 }

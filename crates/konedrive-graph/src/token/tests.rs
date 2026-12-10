@@ -46,14 +46,15 @@ impl RefreshReport for StateHandle {
 
 fn manager(server: &MockServer, store: Arc<MemoryStore>) -> (TokenManager, StateHandle) {
     let state = StateHandle(Arc::new(std::sync::Mutex::new(AccountSnapshot { state: SignInState::SignedIn, last_error: String::new() })));
-    let base = Url::parse(&format!("{}/", server.uri())).unwrap();
     let tokens = TokenManager::new(store, state.clone());
-    tokens.set_oauth(Some(OAuthClient::new(
-        reqwest::Client::new(),
-        Endpoints { authority: base.clone(), graph: base },
-        "cid".into(),
-    )));
+    tokens.set_oauth(Some(client(server, "common", "cid")));
     (tokens, state)
+}
+
+/// The client of the app registration `client_id`, signing in at `tenant` on `server`.
+fn client(server: &MockServer, tenant: &str, client_id: &str) -> OAuthClient {
+    let base = Url::parse(&format!("{}/", server.uri())).unwrap();
+    OAuthClient::new(reqwest::Client::new(), Endpoints { login: base.clone(), graph: base }.authority(tenant), client_id.into())
 }
 
 fn response(access: &str, expires_in: u64) -> TokenResponse {
@@ -66,7 +67,7 @@ fn response(access: &str, expires_in: u64) -> TokenResponse {
 async fn a_refresh_asks_for_the_installed_scope_and_reports_the_grant() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/token"))
+        .and(path("/common/oauth2/v2.0/token"))
         .and(body_string_contains("scope=Files.ReadWrite+User.Read"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "access_token": "AT-RW", "expires_in": 3600, "scope": "https://graph.microsoft.com/Files.ReadWrite User.Read"
@@ -115,7 +116,7 @@ async fn no_refresh_starts_during_a_commit_and_it_seeds_only_when_it_succeeds() 
 async fn a_token_asked_for_under_another_scope_is_refreshed_down() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/token"))
+        .and(path("/common/oauth2/v2.0/token"))
         .and(body_string_contains("scope=Files.Read+User.Read"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"access_token": "AT-RO", "expires_in": 3600})))
         .expect(1)
@@ -127,14 +128,15 @@ async fn a_token_asked_for_under_another_scope_is_refreshed_down() {
     assert_eq!(tokens.access_token().await.unwrap(), "AT-RO", "cached from then on");
 }
 
-/// `TokenExport`'s token (`docs/design/desktop.md` §2.11; SECURITY.md): a token that can write is never handed out. A
+/// `TokenExport`'s token (`docs/design/desktop.md` §2.5; `docs/developing.md`, "Exporting an
+/// access token"): a token that can write is never handed out. A
 /// read-write account's comes from a refresh that asks for `Files.Read` only, and the
 /// account's own token stays cached as it was; a read-only token is handed out as is.
 #[tokio::test]
 async fn the_read_only_token_is_a_subset_refresh_when_the_account_can_write() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/token"))
+        .and(path("/common/oauth2/v2.0/token"))
         .and(body_string_contains("scope=Files.Read+User.Read"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "access_token": "AT-RO", "expires_in": 3600, "refresh_token": "RT1", "scope": "Files.Read User.Read"
@@ -177,7 +179,7 @@ fn read_write_manager(server: &MockServer, store: Arc<MemoryStore>) -> (TokenMan
 
 async fn mock_refresh(server: &MockServer, status: u16, body: serde_json::Value, expect: u64) {
     Mock::given(method("POST"))
-        .and(path("/token"))
+        .and(path("/common/oauth2/v2.0/token"))
         .and(body_string_contains("grant_type=refresh_token"))
         .respond_with(ResponseTemplate::new(status).set_body_json(body).set_delay(Duration::from_millis(100)))
         .expect(expect)
@@ -245,8 +247,8 @@ async fn a_token_endpoint_that_does_not_answer_is_unreachable_and_keeps_the_sess
     let state = StateHandle(Arc::new(std::sync::Mutex::new(AccountSnapshot { state: SignInState::SignedIn, last_error: String::new() })));
     let store = Arc::new(MemoryStore::with_token("RT0"));
     let tokens = TokenManager::new(store.clone(), state.clone());
-    let nobody = Url::parse("http://127.0.0.1:9/").unwrap();
-    tokens.set_oauth(Some(OAuthClient::new(reqwest::Client::new(), Endpoints { authority: nobody.clone(), graph: nobody }, "cid".into())));
+    let nobody = Url::parse("http://127.0.0.1:9/common/oauth2/v2.0/").unwrap();
+    tokens.set_oauth(Some(OAuthClient::new(reqwest::Client::new(), nobody, "cid".into())));
     assert!(matches!(tokens.access_token().await, Err(AuthError::Unreachable(_))));
     assert_eq!(store.current().as_deref(), Some("RT0"));
     assert_eq!(state.get().state, SignInState::SignedIn);
@@ -319,7 +321,7 @@ async fn forget_waits_for_an_in_flight_refresh_to_commit_first() {
 
 fn read_only_refresh(delay: Duration) -> Mock {
     Mock::given(method("POST"))
-        .and(path("/token"))
+        .and(path("/common/oauth2/v2.0/token"))
         .and(body_string_contains("scope=Files.Read+User.Read"))
         .respond_with(
             ResponseTemplate::new(200)
@@ -394,7 +396,7 @@ async fn an_invalid_grant_drops_the_kept_read_only_token() {
     let server = MockServer::start().await;
     read_only_refresh(Duration::ZERO).mount(&server).await;
     Mock::given(method("POST"))
-        .and(path("/token"))
+        .and(path("/common/oauth2/v2.0/token"))
         .and(body_string_contains("Files.ReadWrite"))
         .respond_with(ResponseTemplate::new(400).set_body_json(json!({"error": "invalid_grant", "error_description": "expired"})))
         .mount(&server)
@@ -410,4 +412,65 @@ async fn an_invalid_grant_drops_the_kept_read_only_token() {
     assert_eq!(store.current(), None);
     assert_eq!(tokens.read_only_token().await, Err(AuthError::SignedOut), "the kept token went with the sign-out");
     assert_eq!(server.received_requests().await.unwrap().len(), 2);
+}
+
+/// A change of app registration: the caller's write, the new refresh token stored, and the
+/// new client and its token in use, so the next refresh goes to the new tenant with the new
+/// client ID. A store the wallet refuses runs the caller's undo, and the old client and its
+/// token stay.
+#[tokio::test]
+async fn replace_client_installs_the_new_registration_only_once_its_token_is_stored() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/consumers/oauth2/v2.0/token"))
+        .and(body_string_contains("client_id=new-cid"))
+        .and(body_string_contains("refresh_token=RT-NEW"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(rotated()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let store = Arc::new(MemoryStore::with_token("RT0"));
+    let (tokens, _) = manager(&server, store.clone());
+    tokens.seed(&response("AT-OLD", 3600)).await;
+
+    store.set_locked(true);
+    let undone = std::sync::atomic::AtomicBool::new(false);
+    let refused: Result<&str, SecretError> = tokens
+        .replace_client(client(&server, "consumers", "new-cid"), "RT-NEW", &response("AT-NEW", 3600), || Ok("written"), |written| {
+            assert_eq!(*written, "written");
+            undone.store(true, std::sync::atomic::Ordering::SeqCst);
+        })
+        .await;
+    assert!(matches!(refused, Err(SecretError::Locked)), "{refused:?}");
+    assert!(undone.load(std::sync::atomic::Ordering::SeqCst), "the caller's write is taken back");
+    assert_eq!(tokens.access_token().await.unwrap(), "AT-OLD");
+    assert_eq!(tokens.oauth.lock().unwrap().as_ref().unwrap().scope(), crate::oauth::SCOPES);
+
+    store.set_locked(false);
+    let refused_write: Result<(), SecretError> = tokens
+        .replace_client(client(&server, "consumers", "new-cid"), "RT-NEW", &response("AT-NEW", 3600), || Err(SecretError::Other("no".into())), |_| {})
+        .await;
+    assert!(refused_write.is_err());
+    assert_eq!(store.current().as_deref(), Some("RT0"), "a write that failed stores nothing");
+
+    let replaced: Result<(), SecretError> = tokens
+        .replace_client(client(&server, "consumers", "new-cid"), "RT-NEW", &response("AT-NEW", 1), || Ok(()), |_| {})
+        .await;
+    assert!(replaced.is_ok());
+    assert_eq!(store.current().as_deref(), Some("RT-NEW"));
+    // The new token is not fresh: the refresh goes to the new registration's endpoint.
+    assert_eq!(tokens.access_token().await.unwrap(), "AT1");
+}
+
+/// A change of the mode changes what the installed client asks for, and nothing else.
+#[tokio::test]
+async fn set_scope_keeps_the_client() {
+    let server = MockServer::start().await;
+    let (tokens, _) = manager(&server, Arc::new(MemoryStore::with_token("RT0")));
+    tokens.set_oauth(Some(client(&server, "consumers", "cid")));
+    tokens.set_scope(crate::oauth::READ_WRITE_SCOPES);
+    let oauth = tokens.oauth.lock().unwrap().clone().unwrap();
+    assert_eq!(oauth.scope(), crate::oauth::READ_WRITE_SCOPES);
+    let pkce = crate::pkce::Pkce::from_verifier("v".into());
+    assert!(oauth.authorize_url("http://localhost:1", &pkce, "s").path().starts_with("/consumers/"));
 }

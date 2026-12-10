@@ -98,10 +98,9 @@ fn the_mode_and_the_accounts_refuse_under_their_names() {
     assert_eq!(manager(ManagerError::Sync(SyncError::NoRoot)).0, "org.konedrive.Error.NoRoot");
 
     let account = |error: AccountError| name_and_message(&Fault::from(error)).0;
-    assert_eq!(account(AccountError::InvalidClientId), "org.freedesktop.DBus.Error.InvalidArgs");
+    assert_eq!(account(AccountError::InvalidAppRegistration(why())), "org.freedesktop.DBus.Error.InvalidArgs");
     assert_eq!(account(AccountError::InvalidLabel(why())), "org.freedesktop.DBus.Error.InvalidArgs");
     assert_eq!(account(AccountError::Busy), "org.freedesktop.DBus.Error.Failed");
-    assert_eq!(account(AccountError::NoClientId), "org.freedesktop.DBus.Error.Failed");
     assert_eq!(account(AccountError::Failed(why())), "org.freedesktop.DBus.Error.Failed");
 }
 

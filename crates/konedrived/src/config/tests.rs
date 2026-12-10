@@ -64,6 +64,7 @@ fn each_account_has_its_own_files() {
             dir: "/tmp/x/accounts/3f9a1c0e5b7d".into(),
             account_cache: "/tmp/x/accounts/3f9a1c0e5b7d/account.json".into(),
             tree_db: "/tmp/x/accounts/3f9a1c0e5b7d/fuse.sqlite".into(),
+            folder_record: "/tmp/x/accounts/3f9a1c0e5b7d/folder.toml".into(),
         })
     );
     for bad in ["", "..", "../../etc/xx", "3F9A1C0E5B7D", "3f9a1c0e5b7", "my-account"] {
@@ -380,10 +381,10 @@ async fn every_write_starts_from_the_file_and_never_overwrites_what_it_cannot_re
     let id = store.add_account("Personal").unwrap().id;
 
     let mut edited = store.snapshot();
-    edited.client_id = CLIENT.into();
+    edited.account_mut(&id).unwrap().client_id = CLIENT.into();
     std::fs::write(&paths.config_file, toml::to_string(&edited).unwrap()).unwrap();
     assert_eq!(store.record_drive(&id, &drive("D1")), Ok(drive("D1")));
-    assert_eq!(store.client_id(), CLIENT, "the hand edit is kept");
+    assert_eq!(store.app_registration(&id).own_client_id(), CLIENT, "the hand edit is kept");
     assert_eq!(store.record_drive(&id, &drive("D2")), Ok(drive("D1")), "a drive, once recorded, stays");
     let root = RootConfig {
         path: "/home/ann/OneDrive".into(),
@@ -397,7 +398,7 @@ async fn every_write_starts_from_the_file_and_never_overwrites_what_it_cannot_re
 
     let before = std::fs::read_to_string(&paths.config_file).unwrap();
     let refused: Result<(), ConfigError> = store.update(|config| {
-        config.client_id.clear();
+        config.accounts.clear();
         Err(ConfigError::NoAccount(AccountId::new("x")))
     });
     assert!(refused.is_err());
@@ -406,7 +407,7 @@ async fn every_write_starts_from_the_file_and_never_overwrites_what_it_cannot_re
     assert_eq!(std::fs::read_to_string(&paths.config_file).unwrap(), before, "nothing written");
 
     std::fs::write(&paths.config_file, "config_version = 2\nthis is not [toml\n").unwrap();
-    assert!(matches!(store.set_client_id(CLIENT), Err(ConfigError::Unreadable(_))));
+    assert!(matches!(store.set_label(&id, "Work"), Err(ConfigError::Unreadable(_))));
     std::fs::write(&paths.config_file, "config_version = 3\n").unwrap();
     assert!(matches!(store.remove_account(&id), Err(ConfigError::Unreadable(_))));
     assert_eq!(std::fs::read_to_string(&paths.config_file).unwrap(), "config_version = 3\n");
@@ -432,4 +433,99 @@ async fn an_unreadable_or_newer_file_poisons_the_store() {
         assert_eq!(std::fs::read_to_string(&paths.config_file).unwrap(), text, "never written");
         assert!(!crate::config::migrate::v1_copy(&paths.config_file).exists(), "never migrated");
     }
+}
+
+/// The app registration an account signs in with: its own, else the top-level key not moved
+/// yet, else konedrive's.
+#[test]
+fn an_account_signs_in_with_its_own_registration_else_the_key_not_moved_else_konedrives() {
+    let mut config = Config { accounts: vec![account("3f9a1c0e5b7d", "Own"), account("8c21d07a44e1", "Other")], ..Config::default() };
+    let (own, other) = (id("3f9a1c0e5b7d"), id("8c21d07a44e1"));
+    config.account_mut(&own).unwrap().set_app_registration(&AppRegistration::Own { client_id: CLIENT.into(), tenant: Tenant::Named("consumers".into()) });
+    assert_eq!(config.app_registration(&own), AppRegistration::Own { client_id: CLIENT.into(), tenant: Tenant::Named("consumers".into()) });
+    assert_eq!(config.app_registration(&other), AppRegistration::KOneDrive);
+    config.old_client_id = Some(String::new());
+    assert_eq!(config.app_registration(&other), AppRegistration::KOneDrive, "the empty key is konedrive's");
+    config.old_client_id = Some("11111111-2222-3333-4444-555555555555".into());
+    assert_eq!(
+        config.app_registration(&other),
+        AppRegistration::Own { client_id: "11111111-2222-3333-4444-555555555555".into(), tenant: Tenant::Common }
+    );
+    assert_eq!(config.app_registration(&own).own_client_id(), CLIENT, "an account's own comes first");
+}
+
+/// Taking the key: none changes nothing; an empty one, or konedrive's own client ID, goes and
+/// gives nothing; one with no account goes; one with accounts goes to every account without its own, with no tenant.
+#[test]
+fn the_old_client_id_is_taken_by_every_account_without_its_own() {
+    const OLD: &str = "11111111-2222-3333-4444-555555555555";
+    let fresh = || Config { accounts: vec![account("3f9a1c0e5b7d", "A"), account("8c21d07a44e1", "B")], ..Config::default() };
+    let mut none = fresh();
+    assert_eq!(none.take_old_client_id(), None);
+    assert_eq!(none, fresh());
+
+    let mut empty = Config { old_client_id: Some(String::new()), ..fresh() };
+    assert_eq!(empty.take_old_client_id(), Some(String::new()));
+    assert_eq!(empty, fresh());
+
+    let mut konedrives = Config { old_client_id: Some(DEFAULT_CLIENT_ID.into()), ..fresh() };
+    assert_eq!(konedrives.take_old_client_id(), Some(DEFAULT_CLIENT_ID.into()));
+    assert_eq!(konedrives, fresh(), "konedrive's own client ID goes and gives nothing");
+
+    let mut alone = Config { old_client_id: Some(OLD.into()), ..Config::default() };
+    assert_eq!(alone.take_old_client_id(), Some(OLD.into()));
+    assert_eq!(alone, Config::default());
+
+    let mut both = Config { old_client_id: Some(OLD.into()), ..fresh() };
+    both.account_mut(&id("3f9a1c0e5b7d")).unwrap().tenant = "organizations".into();
+    both.account_mut(&id("8c21d07a44e1")).unwrap().set_app_registration(&AppRegistration::Own { client_id: CLIENT.into(), tenant: Tenant::Common });
+    assert_eq!(both.take_old_client_id(), Some(OLD.into()));
+    assert_eq!(both.old_client_id, None);
+    let taken: Vec<(&str, &str)> = both.accounts.iter().map(|a| (a.client_id.as_str(), a.tenant.as_str())).collect();
+    assert_eq!(taken, [(OLD, ""), (CLIENT, "")]);
+}
+
+/// An account entry holding konedrive's own client ID at `common` is on konedrive's
+/// registration, and loses the key with its tenant at the next write; at another tenant it is
+/// a registration of the user's choice and stays.
+#[tokio::test]
+async fn an_account_entry_with_konedrives_client_id_loses_it_at_the_next_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::in_dir(dir.path());
+    let text = format!(
+        "config_version = 2\n\n[[accounts]]\nid = \"3f9a1c0e5b7d\"\nlabel = \"A\"\nclient_id = \"{DEFAULT_CLIENT_ID}\"\ntenant = \"common\"\n\n\
+         [[accounts]]\nid = \"8c21d07a44e1\"\nlabel = \"B\"\nclient_id = \"{DEFAULT_CLIENT_ID}\"\ntenant = \"consumers\"\n"
+    );
+    std::fs::write(&paths.config_file, &text).unwrap();
+    let store = open(&paths).await;
+    let (a, b) = (id("3f9a1c0e5b7d"), id("8c21d07a44e1"));
+    let at_consumers = AppRegistration::Own { client_id: DEFAULT_CLIENT_ID.into(), tenant: Tenant::Named("consumers".into()) };
+    assert_eq!((store.app_registration(&a), store.app_registration(&b)), (AppRegistration::KOneDrive, at_consumers.clone()));
+    assert_eq!(std::fs::read_to_string(&paths.config_file).unwrap(), text, "read, and not written for it");
+
+    store.set_label(&b, "C").unwrap();
+    let written = std::fs::read_to_string(&paths.config_file).unwrap();
+    let on_disk: Config = toml::from_str(&written).unwrap();
+    let keys: Vec<(&str, &str)> = on_disk.accounts.iter().map(|a| (a.client_id.as_str(), a.tenant.as_str())).collect();
+    assert_eq!(keys, [("", ""), (DEFAULT_CLIENT_ID, "consumers")], "{written}");
+    assert_eq!(on_disk.accounts[1].app_registration(), at_consumers);
+}
+
+/// An account on konedrive's registration writes neither key; one on its own writes both, and
+/// reads them back.
+#[test]
+fn the_registration_keys_are_written_only_for_an_own_registration() {
+    let mut config = Config { accounts: vec![account("3f9a1c0e5b7d", "A")], ..Config::default() };
+    let written = toml::to_string(&config).unwrap();
+    assert!(!written.contains("client_id") && !written.contains("tenant"), "{written}");
+    let own = AppRegistration::Own { client_id: CLIENT.into(), tenant: Tenant::Named("contoso.onmicrosoft.com".into()) };
+    config.accounts[0].set_app_registration(&own);
+    let written = toml::to_string(&config).unwrap();
+    assert!(written.contains(&format!("client_id = \"{CLIENT}\"")) && written.contains("tenant = \"contoso.onmicrosoft.com\""), "{written}");
+    let read: Config = toml::from_str(&written).unwrap();
+    assert_eq!(read.accounts[0].app_registration(), own);
+    config.accounts[0].set_app_registration(&AppRegistration::Own { client_id: CLIENT.into(), tenant: Tenant::Common });
+    assert!(!toml::to_string(&config).unwrap().contains("tenant"), "common is no key");
+    config.accounts[0].set_app_registration(&AppRegistration::KOneDrive);
+    assert_eq!(config, Config { accounts: vec![account("3f9a1c0e5b7d", "A")], ..Config::default() });
 }

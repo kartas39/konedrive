@@ -1,8 +1,8 @@
 #!/bin/sh
 # The version a build carries. It lives in one place: `version` in
 # [workspace.package] of the root Cargo.toml, the next release's version,
-# X.Y.Z. Used by scripts/build-rpm.sh and by the release workflow
-# (.github/workflows/release.yml), so that both choose it the same way
+# X.Y.Z. Used by scripts/build-rpm.sh, scripts/build-deb.sh and by the release
+# workflow (.github/workflows/release.yml), so that all choose it the same way
 # (docs/releasing.md, "The version").
 #
 #     scripts/version.sh release   # X.Y.Z: the file's version
@@ -61,6 +61,32 @@ konedrive_check_release_version() {
 # Cargo's form of an RPM version: Cargo refuses `~`, RPM refuses `-`.
 konedrive_cargo_version() {
     echo "$1" | tr '~' '-'
+}
+
+# Writes the version $2, in Cargo's form, into the Cargo.toml and Cargo.lock of the tree $1 (a
+# build's copy, never the checkout): [workspace.package] and the workspace's own packages in the
+# lock file. A package with no source that is not the workspace's (vendor/fuser) keeps its own.
+# Fails if a line it expects is not there.
+konedrive_write_version() {
+    kv_git=$(sed -n '/^\[workspace\.package\]$/,/^\[/s/^version = "\(.*\)"$/\1/p' "$1/Cargo.toml")
+    [ -n "$kv_git" ] || { echo "no version in [workspace.package] of $1/Cargo.toml" >&2; return 1; }
+    sed -i '/^\[workspace\.package\]$/,/^\[/s/^version = ".*"$/version = "'"$2"'"/' "$1/Cargo.toml"
+    sed -n '/^\[workspace\.package\]$/,/^\[/p' "$1/Cargo.toml" | grep -qx "version = \"$2\"" || return 1
+    awk -v v="$2" -v git="$kv_git" '
+        function flush(   i) {
+            for (i = 1; i <= n; i++) {
+                if (package && !source && buf[i] == "version = \"" git "\"") buf[i] = "version = \"" v "\""
+                print buf[i]
+            }
+            n = 0; package = 0; source = 0
+        }
+        /^$/ { flush(); print; next }
+        { buf[++n] = $0 }
+        $0 == "[[package]]" { package = 1 }
+        /^source = / { source = 1 }
+        END { flush() }' "$1/Cargo.lock" >"$1/Cargo.lock.new" || return 1
+    mv "$1/Cargo.lock.new" "$1/Cargo.lock"
+    grep -A1 -x 'name = "konedrived"' "$1/Cargo.lock" | grep -qx "version = \"$2\""
 }
 
 # Every tag vX.Y.Z of the repository as X.Y.Z, lowest first.

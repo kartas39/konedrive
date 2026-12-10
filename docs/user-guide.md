@@ -1,334 +1,417 @@
 # Using KOneDrive
 
-How to install KOneDrive, connect your OneDrive and use it — in the window, the tray and Dolphin.
-Everything here can also be done from a terminal: [command-line.md](command-line.md). What
-KOneDrive is, in short: [the README](../README.md). What does not work and cannot simply be
-fixed: [limitations/](limitations/README.md).
+KOneDrive shows your OneDrive as a folder. Every file is there at its real size, and downloads
+when you open it. To do the same tasks in a terminal, see [command-line.md](command-line.md).
+
+## Quick start
+
+1. [Install](#install) the packages.
+2. Open **KOneDrive** from the launcher, and choose **Sign In…**.
+3. Choose **Read-only** or **Two-way sync**. Read-only never changes your OneDrive. Two-way sync
+   uploads what you change in the folder. You can switch later.
+4. Choose **Sign In…**, and sign in to Microsoft in your browser.
+5. Choose an empty folder, such as a new `~/OneDrive`.
+
+Your files appear in the folder, and take no space until you open them. If your organization
+blocks KOneDrive, see [Your own app registration](#your-own-app-registration).
 
 ## Install
 
-KOneDrive is two packages, for Fedora 44 and 45 (x86_64):
+KOneDrive comes as two packages:
 
-- `konedrive` — the service and `konedrivectl`;
-- `konedrive-kde` — the window, with its tray icon, and the Dolphin plugins, for KDE Plasma.
+- `konedrive`: the service, the window and `konedrivectl`, for any desktop.
+- `konedrive-kde`: the Dolphin plugins, which need KDE Frameworks 6.13 or later. Debian 12 takes
+  `konedrive` alone.
 
-It needs KDE Plasma 6 with KDE Frameworks 6.21 or later, and FUSE 3 (`fuse3`, which the package
-asks for).
+Add KOneDrive's package repository once, then install both packages. After that the system's
+updates bring every new release. The repository serves Fedora 44 and 45, openSUSE Tumbleweed,
+Leap 16.0 and 16.1, Debian 12 and 13, and Ubuntu 26.04 LTS and 26.10, on x86_64 and arm64.
 
-Download both for your Fedora from the Releases page of the repository on GitHub
-(`kartas39/konedrive`): the files with `.fc45` in the name for Fedora 45, `.fc44` for Fedora 44 —
-not the other Fedora's, and not the `.src.rpm`. Then, in the directory they are in:
+The packages and the repository are signed with KOneDrive's key, and the package manager checks
+them with it. Its fingerprint is `145E 4B52 8FDC 2ED9 8ADF 58EE C379 20A8 9213 8E88`. The first
+time, dnf and zypper show the key and ask whether to trust it: answer yes only if it has this
+fingerprint (zypper: `a`, trust always).
+
+Fedora:
 
 ```
-sudo dnf install ./konedrive-*.rpm
+sudo dnf install dnf5-plugins
+sudo dnf config-manager addrepo --from-repofile=https://kartas39.github.io/konedrive/rpm/konedrive.repo
+sudo dnf install konedrive konedrive-kde
 ```
 
-There is no package repository yet, and the packages are not signed; `SHA256SUMS` on the same page
-lists their checksums (`sha256sum -c --ignore-missing SHA256SUMS`).
+openSUSE:
 
-## First steps
+```
+sudo zypper addrepo --refresh https://kartas39.github.io/konedrive/rpm/konedrive.repo
+sudo zypper install konedrive konedrive-kde
+```
 
-1. Open **KOneDrive** from the launcher.
-2. Choose **Sign In…** under **Add your OneDrive**. Your browser opens Microsoft's sign-in, with
-   its account picker; there is nothing to register or type in first.
-3. When the sign-in is done, KOneDrive asks for a folder: choose an **empty** one, for example a
-   new `~/OneDrive`. A folder with anything in it, or another account's, is refused, and the
-   dialog asks again. If you close it, **Choose Folder…** on Status opens it again.
+Debian and Ubuntu: download KOneDrive's key first, and look at its fingerprint.
 
-The folder starts read-only; **Two-way sync** on OneDrive Settings turns on uploading (see
-"Uploading changes").
+```
+wget -qO ~/konedrive.asc https://kartas39.github.io/konedrive/konedrive.asc
+gpg --show-keys ~/konedrive.asc
+```
 
-Your OneDrive appears in that folder: every file with its real name and size, taking no space until
-it is read.
+The fingerprint it prints must be `145E4B528FDC2ED98ADF58EEC37920A892138E88`. If it is not, delete
+`~/konedrive.asc` and stop. Then put the key where apt takes it, add the repository and install:
 
-A cancelled or failed sign-in leaves nothing behind. A personal Microsoft account and a work or
-school account are added the same way: Microsoft's page asks which one. Some organizations let
-konedrive in only once their administrator approves it; Microsoft's page then says so.
+```
+sudo install -m 644 ~/konedrive.asc /etc/apt/keyrings/konedrive.asc
+rm ~/konedrive.asc
+sudo wget -qO /etc/apt/sources.list.d/konedrive.sources https://kartas39.github.io/konedrive/deb/konedrive.sources
+sudo apt update
+sudo apt install konedrive konedrive-kde
+```
 
-## The sync folder
+Without Dolphin, and on Debian 12, install `konedrive` alone.
 
-The sync folder is served by the KOneDrive service while it runs. What that means:
+**Without the repository**, download the packages for your system from the
+[latest release](https://github.com/kartas39/konedrive/releases/latest). `uname -m` prints your
+machine's type.
 
-- **Every file is there from the start**, with its name, size and time, and takes no space on
-  this computer.
-- **Reading a file fetches it.** A program that reads a part of a file gets that part from
-  OneDrive. Once more of it is read, the file is downloaded whole and stays on this computer; the
-  next read asks OneDrive nothing.
-- **A downloaded file stays** until you free up its space (see "Freeing up space").
-- **When OneDrive asks to wait.** OneDrive sometimes tells a computer that asked much of it to
-  wait, for some seconds or a few minutes. Until then a file that is not downloaded cannot be
-  opened: the program is told at once ("Resource temporarily unavailable") and is not kept
-  waiting, a notification says how long the wait is and names the file, and the window, the tray
-  and `konedrivectl sync status` say "OneDrive asked to wait" with the time left. Downloaded
-  files open as always. Open the file again after the wait.
-- **While the service is not running** — it was stopped, or it is being upgraded — the folder
-  shows only what is on this computer: the downloaded files and files of your
-  own that were not sent yet. It cannot be changed then. Everything is back when the service
-  runs again.
-- **Only you reach it.** Another user, and a program run as root, cannot open the folder.
+| `uname -m` | Debian, Ubuntu | openSUSE, Fedora |
+|---|---|---|
+| `x86_64` (Intel, AMD) | `_amd64.deb` | `.x86_64.rpm` |
+| `aarch64` (ARM) | `_arm64.deb` | `.aarch64.rpm` |
 
-To download a file without opening it: `konedrivectl sync hydrate <path>`. To keep files
-downloaded for good, pin them ("Always keep on this device", under "Dolphin").
+Then, in the folder with the files, run:
 
-## The window
+```
+sudo apt install ./konedrive_*.deb ./konedrive-kde_*.deb    # Debian, Ubuntu
+sudo dnf install ./konedrive-*.rpm                          # Fedora
+```
 
-The sidebar starts with the **account switcher**: the OneDrive shown, and a menu with every one and
-**Add Another OneDrive…**. Below it are the pages of that OneDrive.
+openSUSE installs them only with KOneDrive's key. Download it first, and look at its fingerprint:
 
-- **Status** — what the folder is doing now: up to date, syncing, paused, or what needs your
-  attention, with a line that leads to Issues. At the top: **Sync Now**, **Pause** or **Resume**,
-  and **Open Folder**. Below:
-  - the space, in one bar as long as your OneDrive's storage: bright for what is on this computer,
-    pale for the rest of what your OneDrive holds; how many items are always kept here, and their
-    size; **Free Up Space…** and **Unpin All…**;
-  - **Downloading** and **Uploading**: the speed, the files moving, what is left with its size and
-    time, and a chart of the last two minutes;
-  - **Files moving now**, folded into one line of how many download and upload; opened, the first
-    three each way with how far each is, and how many more. Folded or opened, its size does not
-    change as files start and end, so the page does not jump;
-  - **History**, folded until you open it: what happened lately, with a search by name or folder.
-- **Issues** — what needs you: the changes that **Can't Upload** and why (see "Uploading
-  changes"); files changed on both sides, of which both versions are kept so that nothing is lost
-  (**Kept Both Versions**, with **Show Both** and **Dismiss**); and what **Can't Be Shown in the
-  Folder**, and why: the Personal Vault, a OneNote notebook, a shared folder, a name Linux cannot
-  hold. Such an item keeps its name: nothing here can be given it, also in another case, until
-  the item is renamed in OneDrive.
-- **OneDrive Settings** — its name (**Rename…**), the Microsoft account, **Two-way sync**, the
-  folder (**Use Another Folder…**), previews, the free space to keep, what is never uploaded,
-  **Sign Out** and **Disconnect This OneDrive…**.
+```
+curl -fsSo ~/konedrive.asc https://kartas39.github.io/konedrive/konedrive.asc
+gpg --show-keys ~/konedrive.asc
+```
 
-**Settings** is for the whole app:
+The fingerprint it prints must be `145E4B528FDC2ED98ADF58EEC37920A892138E88`. If it is not, delete
+`~/konedrive.asc` and stop. Then give rpm the key and install:
 
-- **Start at login** — on after the first run.
-- **Show download and upload progress** — a long transfer shows in Plasma's notifications.
-- **Show in Places** — each account's folder is in Dolphin's Places panel and in file dialogs.
-- **Show a tray icon for each account**.
-- **Check for new versions once a day** — KOneDrive asks GitHub for its latest release; nothing is
-  downloaded or installed.
-- **Pause on metered connections** and **On battery** — when every account pauses by itself.
-- **Quit KOneDrive**.
+```
+sudo rpm --import ~/konedrive.asc
+rm ~/konedrive.asc
+sudo zypper install ./konedrive-*.rpm
+```
 
-Closing the window does not stop anything: KOneDrive stays in the tray, and the service that syncs
-runs without the window at all. The foot of the sidebar names the version, for a bug report, and
-**KOneDrive on GitHub** below it opens the releases. When a newer release is out, the link says
-**New version available**, and a notification says so once.
+Without Dolphin, install `./konedrive_*.deb` or `./konedrive-[0-9]*.rpm` alone. `SHA256SUMS` on
+the release page lists the files' checksums: download it too, and run
+`sha256sum -c --ignore-missing SHA256SUMS`. Such an install is not updated: install each newer
+release the same way.
 
-## The tray
+## Upgrade
 
-The tray icon shows an account's state: synced, syncing, paused, signed out, or needing your
-attention. With several accounts each has its own icon, named in its tooltip; with that setting
-off, one icon shows the most serious state of them all.
+With the repository, the system's updates bring each release, as they bring the system's own
+packages: Discover or GNOME Software, or `sudo dnf upgrade`, `sudo zypper update`
+(`sudo zypper dup` on Tumbleweed), `sudo apt update && sudo apt upgrade`. Without it, install the
+newer packages as [above](#install).
 
-A click shows the window on that account, or hides it. The menu opens the folder or the window,
-refreshes, pauses for 2, 8 or 24 hours or until resumed, resumes, and quits.
+Close programs that have files of the folder open first. While the service restarts, the folder
+shows only downloaded files, and an open file gives an error.
+
+## Remove
+
+1. On **Account Settings**, choose **Disconnect This Account…**, for every account.
+2. Remove the packages: `sudo apt remove konedrive konedrive-kde`, or the same with `zypper` or
+   `dnf`. If you installed `konedrive` alone, name only `konedrive`.
+3. Remove the repository: `sudo rm /etc/yum.repos.d/konedrive.repo` on Fedora,
+   `sudo zypper removerepo konedrive` on openSUSE, or
+   `sudo rm /etc/apt/sources.list.d/konedrive.sources /etc/apt/keyrings/konedrive.asc` on Debian
+   and Ubuntu.
+
+Your folders stay, with the downloaded files and your own. Previews stay in the desktop's
+thumbnail cache, `~/.cache/thumbnails/`. The settings, the service's state and the start-at-login
+entry stay too. To delete them:
+
+```
+rm -r ~/.config/konedrive ~/.config/konedriverc ~/.local/state/konedrive
+rm -f ~/.config/autostart/org.konedrive.KOneDrive.desktop
+```
+
+**If you removed the packages first**, the folder stays read-only, and the sign-in stays in your
+keyring. Install the packages again, disconnect, and remove them again. Or, to unlock the folder
+only, run `chmod -R u+w <folder>`, with the folder you chose. [R3](limitations/R3.md)
+
+## Everyday use
+
+Open a file in the folder, and it downloads. It then stays on this computer until you free up its
+space. Closing the window does not stop syncing: the service syncs without it.
+
+### The window
+
+![The Status page](screenshots/status.png)
+
+The sidebar lists your accounts. Each shows its state, the number of issues, and how full its
+OneDrive is: the bar turns amber at 90% and red when it is full. Click an account to show it.
+**Add Account** under the list adds one more, with KOneDrive's app registration or with your own.
+Each account needs its own empty folder, and one folder cannot be inside another.
+
+Above the page are the account's **Sync Now**, **Pause** and **Open Folder**, and its tabs:
+
+- **Status**: what the account does now: the space used, the transfers and the history.
+- **Issues**: what needs you, such as changes that **Can't Upload**, with what to do.
+- **Account Settings**: the account's name, **Two-way sync**, its folder, previews, and the free
+  space to keep.
+
+**Settings**, at the foot of the sidebar, is for the whole app: start at login, the tray, the
+folder in the file manager's places, the check for new versions, and pausing on a metered
+connection or on battery. Notifications come from the window, so they stop when you choose
+**Quit KOneDrive**. The foot of the sidebar also shows the version, and says **New version
+available** when one is out.
+
+### The tray
+
+The tray icon shows the account's state: synced, syncing, paused, signed out, or needing you.
+Click it to show or hide the window. Its menu opens the folder, syncs now, pauses and quits. Each
+account has its own icon, unless you turn off **Show a tray icon for each account**.
+
+### Free up space
+
+Choose **Free Up Space** in Dolphin's menu for one item, or **Free Up Space…** on Status for
+everything not in use. The file stays in the folder, and only its copy on this computer goes. A
+file with changes not uploaded, or open for writing, is never freed. **Free Up Space…** also skips
+files always kept on this device. To free those too, choose **Unpin All…** first.
+
+### Pause syncing
+
+Choose **Pause** on Status, or **Pause Syncing** in the tray: for 2, 8 or 24 hours, or until you
+resume. Nothing uploads, and OneDrive is not asked for changes. Opening a file still downloads it.
+By default, syncing also pauses by itself on a metered connection, and on battery in power-saver
+mode. **Sync Anyway** syncs until the connection or the power changes.
+
+### Use another folder, or disconnect
+
+![The Account Settings page](screenshots/account-settings.png)
+
+On Account Settings, **Use Another Folder…** moves your OneDrive to a new empty folder.
+**Disconnect This Account…** also signs the account out and forgets it here. Either way, the old
+folder keeps the downloaded files and your own, as plain files. Nothing in OneDrive is deleted.
+Changes not uploaded yet stay only on this computer, and the window says how many first.
 
 ## Dolphin
 
-In the OneDrive folder every file and folder has an emblem:
+Every file and folder in the OneDrive folder has an emblem. A folder's emblem covers everything
+in it, at any depth.
 
-- a cloud — only in OneDrive, takes no space;
-- sync arrows — downloading or freeing up;
-- a check mark — downloaded;
-- a filled check — always kept on this device.
+| Emblem | A file | A folder |
+|---|---|---|
+| <img src="../dolphin/icons/online-only.svg" width="20" alt="Cloud"> | Only in OneDrive | Something in it is only in OneDrive, or it is empty |
+| <img src="../dolphin/icons/locally-available.svg" width="20" alt="Check"> | Downloaded | Everything in it is downloaded |
+| <img src="../dolphin/icons/kept-on-device.svg" width="20" alt="Filled check"> | Always kept here | Always kept here, with everything in it |
+| <img src="../dolphin/icons/partly-kept.svg" width="20" alt="Half-filled check"> | — | Kept, except some items, and all downloaded |
+| <img src="../dolphin/icons/partly-kept-online-only.svg" width="20" alt="Cloud half filled green"> | — | Kept, except some items, and something is only in OneDrive |
+| <img src="../dolphin/icons/syncing.svg" width="20" alt="Arrows"> | Downloading or uploading, or waiting to | Something in it is downloading or uploading |
+| <img src="../dolphin/icons/upload-blocked.svg" width="20" alt="Red cross"> | Cannot be uploaded | Something in it cannot be uploaded |
 
-The right-click menu has, under **OneDrive**:
+Right-click a file or folder. Under **OneDrive**:
 
-- **Always Keep on This Device** — downloads it and keeps it, for a file or a whole folder; what
-  comes into a pinned folder later is downloaded too. Status says how many files are still to
-  download, how much the folder takes on this computer, and how much of it is always kept;
-- **Free Up Space** — makes it online-only again, and unpins it;
-- **Version History** — shows the versions OneDrive kept for one file, including an online-only
-  file. Choose **Restore** to make an earlier version current. The previous current version stays
-  in OneDrive's history. Restoring requires read-write access and a file with no local edits waiting
-  to upload. Once OneDrive confirms the restore, the folder updates through sync.
-- **Open in OneDrive** — opens its page in OneDrive's web interface, where it can be shared and its
-  versions seen. With two personal accounts this opens under the account your browser is signed in
-  to (limitations log, F295).
+- **Always Keep on This Device** downloads it and keeps it, with what comes into a folder later.
+  Untick it to stop keeping the item. What is downloaded stays.
+- **Free Up Space** makes it online-only again, and stops keeping it.
+- **Open in OneDrive** opens its page on the web.
+- **Version History** shows the versions OneDrive kept for one file, even if it is online-only.
 
-From a terminal, use `konedrivectl sync versions <path>` to find the version ID, then
-`konedrivectl sync restore-version <path> <version-id>`. Pass `--yes` for a restore in a script.
-If OneDrive does not confirm the request, sync holds the file, including across restarts.
-Check its OneDrive version history, then choose **Clear Restore Hold** in Dolphin or run
-`konedrivectl sync clear-restore-hold <path>`. Sync resumes when a fresh listing has
-reconciled the reviewed revision. If the cloud file is gone, the same action lets you
-acknowledge the deletion. Sync waits for a fresh listing to confirm that the original file
-is absent before handling any local edits.
+Previews of images, videos, PDFs, office documents and EPUB books come from OneDrive, and download
+nothing. This needs **Previews without downloading** on Account Settings, which is on at first.
+Other previews, and any at the largest zoom, download the file. To avoid that, turn previews off
+in the folder: **View → Show Previews**.
 
-If you removed the local file while its hold was pending, open **Issues → Restore Holds**
-in KOneDrive and select **Review Restore Hold**. From the terminal, run
-`konedrivectl sync upload-queue` to find its ID, then run
-`konedrivectl sync review-restore-hold <id>`. The review tells you if clearing the hold
-lets sync send a queued deletion to OneDrive.
+### Restoring an earlier version
 
-Clearing an unconfirmed hold accepts the reviewed state; it does not prove that OneDrive
-stopped processing the request. The restore can still complete later.
+Choose **Version History** in Dolphin, select a version, and choose **Restore**. This makes its
+contents current in OneDrive and keeps the existing versions in the history. You need two-way
+sync and no local changes waiting to upload for that file. The folder updates through sync.
 
-If OneDrive confirmed a restore but the sync listing still disagrees, **Review Restore Hold**
-lets you choose **Use OneDrive Copy** or select an actual retained version to restore to
-OneDrive. The first choice takes the live copy, cancelling a queued deletion if you approve
-that cancellation. Move unsynced local edits out of the sync folder first. The second choice
-makes the selected version current for all devices; it doesn't reuse a revision label from
-the listing. If the older copy only exists outside sync, you can replace the file in
-OneDrive on the web with that copy, then review the new live revision in KOneDrive.
-In the CLI, add `--use-onedrive` or `--restore-version <version-id>` to
-`konedrivectl sync review-restore-hold <id>`. When the live item supplies no revision but a
-completed listing does, you can review that revision instead. Sync still checks the approved
-state before it releases the hold.
+From a terminal, run `konedrivectl sync versions <path>` to find the version ID, then
+`konedrivectl sync restore-version <path> <version-id>`. Pass `--yes` to skip confirmation.
 
-Before downgrading to a version without restore holds, finish any pending restores or
-clear their holds and wait for sync to reconcile them. Older versions ignore saved holds.
-If a hold is still pending, keep the older daemon stopped until you can run a version
-that understands restore holds again.
+If OneDrive does not confirm the restore, or sync cannot verify the result, the file stays on
+hold, even after a restart. In the KOneDrive window, open **Issues → Restore Holds** and select
+the file to review it. This works even if you have already deleted the local file. From a
+terminal, run `konedrivectl sync upload-queue` for the hold ID, then
+`konedrivectl sync review-restore-hold <id>`.
 
-Previews of images, videos, PDF and PostScript files, office documents (OpenDocument and Microsoft
-Office) and EPUB books come from OneDrive's own thumbnails, so showing them downloads nothing. A
-preview of another kind of file, plain text for one, or one at the largest zoom, does download the
-file; to avoid that, turn previews off in that folder (View → Show Previews).
+- **Clear Restore Hold** accepts the reviewed OneDrive state, including a verified deletion.
+  Sync waits for a fresh listing. Clearing an unconfirmed hold does not stop a restore that
+  OneDrive may still apply. The review tells you if clearing lets a queued deletion go ahead.
+  In Dolphin, you can also clear a hold from **Version History** when it offers that action.
+- If the live revision and sync disagree, **Use OneDrive Copy** takes the live copy. It cancels
+  a queued deletion if there is one. Move unsynced local edits outside the sync folder first.
+  You can instead restore a retained version if there is no queued deletion; that makes the
+  selected version current for all devices.
 
-Desktop search (KRunner, Dolphin's search) finds nothing in the folder: indexing it would
-download every file.
+## GNOME and other desktops
 
-## Freeing up space
+- **The folder** is in the sidebar of Nautilus, Nemo, Thunar and GTK file dialogs, while **Show in
+  Places** is on.
+- **The tray icon** needs a tray: on GNOME, the AppIndicator extension. Without one, open KOneDrive
+  from the launcher. Closing the window then quits it, and notifications stop.
+- **Emblems and the menu** are Dolphin's alone. Elsewhere, use
+  [`konedrivectl`](command-line.md#files): `sync state`, `sync pin`, `sync free`, `sync open`.
+- **The progress of long transfers** shows only in Plasma.
 
-- One file or folder: **Free Up Space** in Dolphin's menu.
-- Everything that is not in use: **Free Up Space…** on Status.
+## Uploading and deleting
 
-The file stays in the folder with its name and size; only its copy on this computer goes. A file
-you changed that has not been uploaded yet, and a file a program has open for writing, is never
-freed. Neither is a file always kept on this device: **Unpin All…** on Status makes nothing always
-kept any more, and then **Free Up Space…** frees those files too.
+A read-only account refuses changes. To upload them, turn on **Two-way sync** on OneDrive
+Settings, and allow it in your browser. If your organization does not allow it, the account stays
+read-only, and Status says why. With two-way sync, what you add, change, rename, move or delete in
+the folder happens in OneDrive too.
 
-## Pausing
+- **A changed file** goes up a few seconds after the last change, once no program has it open for
+  writing.
+- **A file changed on both sides** is kept twice. If `Report.docx` changed on both sides, yours
+  goes up beside it as `Report-<computer name>.docx`. Issues lists it under **Kept Both Versions**.
+- **Some changes stay here**: a name OneDrive refuses, a file too large for OneDrive, anything new
+  while OneDrive is full, and files whose names match **Never uploaded** on Account Settings.
+  Issues lists them under **Can't Upload**.
+- **Moving a file out of the folder** deletes it in OneDrive. A file not downloaded yet downloads
+  on the way.
 
-**Pause** at the top of Status, or **Pause Syncing** in the tray menu: for 2, 8 or 24 hours, or
-until you resume. Nothing is uploaded and OneDrive is not asked for changes meanwhile; opening a
-file still downloads it. The pause stays across a restart.
+![The Issues page](screenshots/issues.png)
 
-An account can also pause by itself on a metered connection or on battery (Settings). **Sync
-Anyway** on Status or in the tray lifts that, until the connection or the power changes
-again.
+**Deleting.** What you delete here is deleted in OneDrive too, and goes to its recycle bin. There
+is no trash on this computer for the folder, and no question before a large delete. **Move to
+Trash** in Dolphin asks whether to delete instead. For older KDE versions, see
+[Known problems](#known-problems). [F302](limitations/F302.md)
 
-## Several accounts
+**Turning two-way sync off.** Turn off **Two-way sync** on Account Settings. Changes still
+waiting go up first, then the account switches by itself. **Switch Now** there switches at once.
+The waiting changes then stay here, and go up when you turn two-way sync on again.
 
-**Add Another OneDrive…** in the account switcher's menu opens the browser to sign another
-Microsoft account in, then asks for its own empty folder. Two accounts' folders cannot be inside one another, and one Microsoft account can
-be connected once. A file moved from one account's folder to another's is copied and removed, as
-between two disks.
+## How do I…
 
-**Disconnect This OneDrive…** on OneDrive Settings signs the account out and forgets it on this
-computer. Its files stay where they are — those that were downloaded, and your own; a file that was
-never downloaded is not on this computer — and nothing in OneDrive is deleted. If changes were not
-sent to OneDrive yet, the window says how many before it goes on: they stay only on this computer.
+**Restore a deleted file?** Open OneDrive on the web, go to the **Recycle bin**, and restore the
+file. It appears in the folder again, and **Sync Now** on Status brings it at once. A file that was
+never uploaded cannot be restored.
 
-## Uploading changes
+**Keep a folder on this computer?** In Dolphin, choose **Always Keep on This Device**, or run
+`konedrivectl sync pin <folder>`. Status shows how much is left to download. Kept files are not
+downloaded past the free space to keep, set on Account Settings: 10 GiB at first.
 
-**Off until you turn it on.** Every account starts read-only: its files cannot be changed here
-(a program that tries is told the folder is read-only), so nothing can drift from OneDrive by
-accident.
+**See why something is downloading?** Run `konedrivectl sync transfers` to see the files; with
+several accounts, `konedrivectl --account <email> sync transfers`. In Plasma, the long ones also
+show in the progress in the tray. A file in a kept folder downloads for that. Any other file
+downloads because a program reads it: Dolphin (see [Known problems](#known-problems)), a search
+tool, an indexer or a backup tool.
 
-Turn it on with **Two-way sync** on OneDrive Settings, or when you choose the folder. The browser
-opens once more, for permission to change your files. From then on, what you add, change, move or
-delete in the folder is added, changed, moved or deleted in your OneDrive.
+**See why something does not upload?** Open **Issues**: **Can't Upload** says why, and what to do.
+Also check that two-way sync is on, and that syncing is not paused. A file a program still has
+open for writing goes up once the program closes it.
 
-- **What goes up**: new files and folders, edits, renames, moves and deletes. A changed file goes
-  up a couple of seconds after the last change, once no program has it open for writing. Status
-  counts what is waiting; Dolphin shows an emblem on each.
-- **Changed on both sides**: both are kept. OneDrive's version keeps the name, and yours stays
-  beside it as `Report-<computer name>.docx` and goes up under that name. Issues lists it under
-  **Kept Both Versions**.
-- **What stays on this computer**, listed on Issues under **Can't Upload**: a file whose name
-  OneDrive refuses (rename it to upload it), a file larger than OneDrive takes, and, while OneDrive
-  is full, every file with new content. Editors' temporary files stay too; the list of such names is
-  on OneDrive Settings ("Never uploaded").
-- **What the folder does not take**: symbolic and hard links, device files, pipes and sockets.
-  OneDrive holds none of them.
-- **Moving a file out of the folder** removes it in OneDrive. The file is copied to where it
-  goes first, so one that was not downloaded is downloaded on the way.
+## Known problems
 
-### Removing files
-
-A file or folder removed here is removed in OneDrive, and goes to **OneDrive's recycle bin**.
-
-- **There is no trash on this computer for the sync folder**, and no question before a large
-  removal: removing a folder with a thousand files removes them in OneDrive.
-- **To get something back**, open the recycle bin in OneDrive on the web and restore it there; it
-  appears in the folder again.
-- **"Move to Trash" in Dolphin** asks whether to delete instead, and then deletes. Nothing is
-  downloaded and nothing lands in the trash of your home directory. Shift+Delete deletes without
-  the detour.
-- **A folder that will not go.** A folder that holds in OneDrive something this computer cannot
-  show (Issues lists it under **Can't Be Shown in the Folder**) cannot be removed here: removing
-  it fails with "directory not empty", though it looks empty. The files shown in it are removed as
-  you asked. A notification and Status's History name the folder; remove it in OneDrive on the
-  web.
-
-### Turning uploading off
-
-Turning **Two-way sync** off does not drop what is still to be sent.
-
-- **Nothing waiting**: the folder is read-only again at once.
-- **Changes still to send**: the account sends them first and then switches by itself. OneDrive
-  Settings says **Switching to read-only: 3 changes still to send** meanwhile.
-- **Switch Now** there switches at once. What is not sent stays on this computer as it is, and is
-  sent when two-way sync is turned on again.
-- **Keep Two-Way Sync** leaves it on.
-
-The wish survives a restart of the service.
-
-## Using another folder
-
-**Use Another Folder…** on OneDrive Settings stops keeping the folder in step, and Status then has
-**Choose Folder…** for another empty one. The old folder becomes a plain folder again: the files that were downloaded
-and your own stay in it, and can be changed; files that were never downloaded are not in it.
-Nothing in OneDrive is deleted.
-
-If changes were not sent to OneDrive yet, the window says how many before it goes on. Leaving the
-folder then leaves them as plain local files, and they are not sent.
-
-If the OneDrive folder itself is moved, renamed or deleted while the service is not running,
-KOneDrive stops syncing that account, and Status says why, with **Try Again**. Move the folder back
-and try again, or choose **Use Another Folder…** right there: the old one is forgotten once you
-picked the new one.
-
-## While the service was not running
-
-What you do in the folder while the service is stopped is not followed as you did it. The folder
-is locked then, to keep that from happening by mistake. If it is changed anyway:
-
-- a new file, and a file whose content you changed, is uploaded once the service runs and
-  uploading is on;
-- a file of OneDrive that you moved is a new file at its new place, and the file is shown again
-  at its old place;
-- a file of OneDrive that you removed is shown again, not downloaded. Nothing is removed in
-  OneDrive.
-
-To move or remove something in OneDrive, do it while the service runs.
-
-## Upgrading and removing
-
-- **Upgrading** is the same `dnf install` with the newer packages. The service and the window
-  restart by themselves. While the service restarts, the folder shows only the files that are on
-  this computer, and a program reading a file in it gets an error: close programs that have files
-  of the folder open first.
-- **Removing**: first **Disconnect This OneDrive…** for every account, then
-  `sudo dnf remove konedrive konedrive-kde`. A folder still registered when the package goes
-  stays locked, and shows only the files that are on this computer.
+- **Move to Trash downloads the file into your home's trash.** This happens with KDE Frameworks
+  before 6.21, as on Debian 13 and openSUSE Leap 16.0. Use Shift+Delete instead.
+  [K34](limitations/K34.md)
+- **Dolphin downloads files you did not open.** It reads a file to find its type when the name has
+  no known extension. Give such files a known extension where you can. [K1](limitations/K1.md)
+- **KRunner and Dolphin's search find nothing in the folder**, because indexing it would download
+  every file. Search by name with `find ~/OneDrive -iname '*report*'`. [W14](limitations/W14.md)
+- **"Open in OneDrive" says you have no access**, with two personal accounts. Sign in to that
+  account in your browser first. [F295](limitations/F295.md)
+- **The folder shows only downloaded files, and refuses changes.** The service is not running.
+  Choose **Start Service** in the window. [F296](limitations/F296.md)
+- **`sudo`, a backup tool or another user gets "Permission denied".** Only you can open the
+  folder. Run backups as yourself. [F301](limitations/F301.md)
+- **Moving a file to another account's folder is slow.** It downloads, goes to the first
+  account's recycle bin, and uploads to the other as a new file. [F124](limitations/F124.md)
+- **Something in OneDrive is not in the folder**: the Personal Vault, OneNote notebooks, folders
+  shared with you, very long names. Issues lists them. Use OneDrive on the web.
+  [P7](limitations/P7.md)
+- **A folder that looks empty will not delete: "Directory not empty".** It holds something the
+  folder cannot show. Delete it on the web. [F299](limitations/F299.md)
+- **"File exists" for a name you do not see.** OneDrive holds the name, in any letter case, with
+  an item the folder cannot show. Use another name. [F304](limitations/F304.md)
+- **A Git checkout or a build fails in the folder.** It takes no links, device files, pipes,
+  sockets or extended attributes. Work outside it. [F300](limitations/F300.md)
+- **`chmod` does nothing.** OneDrive keeps no permissions. Only the executable bit is kept, on
+  this computer alone. [F303](limitations/F303.md)
+- **A file you moved or deleted while the service was stopped comes back.** Move and delete files
+  while the service runs. [F298](limitations/F298.md)
 
 ## Troubleshooting
 
-- The service's log: `journalctl --user -u konedrived -f`; more detail with
-  `systemctl --user edit konedrived` →
-  `Environment=RUST_LOG=konedrived=debug,konedrive_graph=debug,konedrive_tree=debug`.
-- **Every file in the folder fails with "Transport endpoint is not connected".** The service
-  ended without taking its folder off. Start it again (`systemctl --user start konedrived`): it
-  clears the folder and serves it again.
-- **The folder stopped by itself.** After a fault the service takes the folder down, shows the
-  cause on Status and starts it again by itself: after 1 minute, then 5, then 30, then every hour.
-  **Try Again** there tries at once.
-- Files: `~/.config/konedrive/config.toml` (the client ID, and each account with its name and
-  folder; `config.toml.v1` is the single-account file it was migrated from, if any). Each
-  account's state is in `~/.local/state/konedrive/accounts/<id>/`: `account.json` (cached name
-  and quota) and `fuse.sqlite` (the items of the drive, the pins, the activity log and the
-  conflicts). That file can be lost without losing a file: it is made again from OneDrive and
-  the folder, but the pins and the activity log start empty. Each account's refresh token is in
-  KWallet, under `KOneDrive: <email>`, and never leaves it (see SECURITY.md).
+**See the service's log** with `journalctl --user -u konedrived -f`. For more detail, run
+`systemctl --user edit konedrived`, add these lines where the editor says, and save:
+
+```
+[Service]
+Environment=RUST_LOG=konedrived=debug,konedrive_graph=debug,konedrive_tree=debug
+```
+
+Then run `systemctl --user restart konedrived`. To undo it, run `systemctl --user edit konedrived`
+again, delete the two lines, save, and restart the service. (`systemctl --user revert konedrived`
+also undoes it, but removes every other override of the service too.)
+
+**Every file fails with "Transport endpoint is not connected".** The service ended without taking
+its folder off. Run `systemctl --user start konedrived`. [F296](limitations/F296.md)
+
+**Status says "Syncing stopped".** The line below says why. If you moved or deleted the folder
+while the service was stopped, move it back and choose **Try Again**, or **Use Another Folder…**.
+After other faults, the service tries again by itself.
+
+**A file does not open: "Resource temporarily unavailable".** OneDrive asked KOneDrive to wait,
+for seconds or minutes. The window and a notification say how long. Downloaded files still open.
+Open the file again after the wait.
+
+## Report a bug
+
+Look in [Known problems](#known-problems) first. Then open an
+[issue on GitHub](https://github.com/kartas39/konedrive/issues) with:
+
+- the output of `konedrivectl --version`;
+- your system, its release and your desktop;
+- what you did, what you saw, and what you expected;
+- the service's log from that time: `journalctl --user -u konedrived --since "15min ago"`. Turn
+  on more detail first if you can (see [Troubleshooting](#troubleshooting)).
+
+For a problem with the window, choose **Quit KOneDrive** in Settings, run `konedrive` in a
+terminal, and copy what it prints. Logs name your files: check what you paste. Report a security
+problem privately, as [SECURITY.md](../SECURITY.md) says.
+
+## Your own app registration
+
+KOneDrive signs in with its own app registration in Microsoft Entra. Some organizations allow only
+apps their administrator approved. For such an organization, use an app registration made there.
+
+Make it, or ask your administrator to, in the Microsoft Entra admin center: **Entra ID → App
+registrations → New registration**.
+
+- **Name**: anything, such as `KOneDrive`.
+- **Supported account types**, and what to type into **Directory (tenant) ID** in KOneDrive:
+  - *Accounts in this organizational directory only*: the **Directory (tenant) ID** from the
+    registration's Overview, or the organization's domain (`contoso.onmicrosoft.com`);
+  - *Accounts in any organizational directory*: `organizations`;
+  - *Accounts in any organizational directory and personal Microsoft accounts*: nothing;
+  - *Personal Microsoft accounts only*: `consumers`.
+- **Redirect URI**: platform **Public client/native (mobile & desktop)**, address
+  `http://localhost`. The Authentication page calls this platform **Mobile and desktop
+  applications**.
+- **Authentication → Allow public client flows**: **Yes**, for a sign-in with a code on another
+  device (`konedrivectl … --device-code`).
+- **API permissions → Add a permission → Microsoft Graph → Delegated permissions**: `Files.Read`,
+  `Files.ReadWrite`, `User.Read`, `offline_access`. If people may not consent to apps themselves,
+  the administrator chooses **Grant admin consent**.
+- No client secret and no certificate.
+
+Copy the **Application (client) ID** from the Overview. In KOneDrive, choose **Add Account with
+Own Application…** in the menu of **Add Account**, or **Sign In with Own Application…** for the
+first account. To change an existing account's registration, choose **Change…** beside **App
+registration** on Account Settings, and sign in again.
+
+If Microsoft shows an error instead of its sign-in page:
+
+- *AADSTS700016*: the client ID is wrong, or the tenant is not the registration's.
+- *AADSTS50011*: `http://localhost` is missing under **Mobile and desktop applications**.
+- *AADSTS50194*: a registration for one organization needs its tenant.
+- *AADSTS9002331*: a registration for personal accounts only needs `consumers`.
+- *AADSTS90002*: the tenant is misspelt.
+
+If KOneDrive says *AADSTS7000218*, the redirect URI is under **Web**. Move it to **Mobile and
+desktop applications**. If `--device-code` says *AADSTS70002*, set **Allow public client flows** to
+**Yes**.

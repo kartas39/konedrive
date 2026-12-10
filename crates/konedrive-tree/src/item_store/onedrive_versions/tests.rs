@@ -1338,3 +1338,27 @@ mod confirmed_onedrive_version;
 mod listing_under_way;
 /// A row a page leaves to be read again, against all else a page or its end can do.
 mod outdated_row;
+
+#[test]
+fn a_stale_directory_deletion_cannot_erase_a_live_restore_descendant() {
+    use super::RestorePageChecks;
+
+    let mut store = listed_store();
+    let live = file("F", "inner", "file.txt", "restored");
+    let page = [directory("outer", "R", "outer"), directory("inner", "outer", "inner"), live.clone()];
+    assert!(write_page(&mut store, &page, 0, &delta_link("initial")).is_link_written());
+    let listing = listing(&mut store);
+    let stale = [gone("outer")];
+    let checks = RestorePageChecks { verified: std::slice::from_ref(&live), unchecked: &[], from_delta: true };
+    let answer = store.item_store().write_restore_checked_page(listing, &stale, 0, &delta_link("stale"), checks).unwrap();
+    assert_eq!(ids(answer.outdated_items), ["outer"]);
+    assert_eq!(store.delta_link().unwrap().as_deref(), Some("initial"));
+    assert!(listed(&mut store, "F").onedrive.is_some());
+
+    // A check that confirms the descendant really went away no longer protects the directory.
+    let checks = RestorePageChecks { verified: &[gone("F")], unchecked: &[], from_delta: false };
+    let answer = store.item_store().write_restore_checked_page(listing, &stale, 0, &delta_link("current"), checks).unwrap();
+    assert!(answer.is_link_written());
+    assert!(bound(&mut store, "F").is_none_or(|row| row.onedrive.is_none()));
+    assert!(bound(&mut store, "outer").is_none_or(|row| row.onedrive.is_none()));
+}

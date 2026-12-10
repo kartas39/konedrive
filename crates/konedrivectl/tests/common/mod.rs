@@ -21,7 +21,7 @@ pub async fn start_daemon(bus: &TestBus, dir: &Path) -> konedrived::daemon::star
 /// [`start_daemon`], whose accounts' folders show what `drive` gives: a mocked Graph.
 pub async fn start_daemon_showing(bus: &TestBus, dir: &Path, drive: konedrived::daemon::manager::DriveOf) -> konedrived::daemon::startup::Daemon {
     let nowhere = |path: &str| url::Url::parse(&format!("http://127.0.0.1:9/{path}/")).unwrap();
-    let endpoints = konedrive_graph::oauth::Endpoints { authority: nowhere("authority"), graph: nowhere("graph") };
+    let endpoints = konedrive_graph::oauth::Endpoints { login: nowhere("login"), graph: nowhere("graph") };
     start_daemon_with(bus, dir, drive, endpoints).await
 }
 
@@ -29,7 +29,7 @@ pub async fn start_daemon_showing(bus: &TestBus, dir: &Path, drive: konedrived::
 /// succeed.
 pub async fn start_daemon_signing_in(bus: &TestBus, dir: &Path, server: &wiremock::MockServer) -> konedrived::daemon::startup::Daemon {
     let base = url::Url::parse(&format!("{}/", server.uri())).unwrap();
-    let endpoints = konedrive_graph::oauth::Endpoints { authority: base.clone(), graph: base };
+    let endpoints = konedrive_graph::oauth::Endpoints { login: base.clone(), graph: base };
     start_daemon_with(bus, dir, konedrived::daemon::manager::no_drive(), endpoints).await
 }
 
@@ -87,13 +87,13 @@ pub fn err_text(output: &std::process::Output) -> String {
 }
 
 /// A Microsoft account at `server`: the authorization code `code` signs it in, with `email`
-/// and the drive `drive`.
+/// and the drive `drive`, at any tenant.
 pub async fn mock_identity(server: &wiremock::MockServer, code: &str, token: &str, email: &str, drive: &str) {
     use serde_json::json;
-    use wiremock::matchers::{body_string_contains, header, method, path};
+    use wiremock::matchers::{body_string_contains, header, method, path, path_regex};
     use wiremock::{Mock, ResponseTemplate};
     Mock::given(method("POST"))
-        .and(path("/token"))
+        .and(path_regex(r"^/[^/]+/oauth2/v2\.0/token$"))
         .and(body_string_contains("grant_type=authorization_code"))
         .and(body_string_contains(format!("code={code}")))
         .respond_with(ResponseTemplate::new(200).set_body_json(

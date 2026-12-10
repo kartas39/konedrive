@@ -12,9 +12,8 @@ use konedrive_graph::oauth::Endpoints;
 
 use crate::account::{AccountError, AccountService, Siblings};
 use sign_in::SignIns;
-use crate::config::{is_valid_client_id, AccountConfig, AccountId, AccountPaths, ConfigError, ConfigStore, ConfigTrouble, OnBattery, Paths};
+use crate::config::{AccountConfig, AccountId, AccountPaths, ConfigError, ConfigStore, ConfigTrouble, OnBattery, Paths};
 use crate::account::secret::{AccountSecrets, Wallet};
-use crate::account::state::SignInState;
 use crate::desktop::baloo::Baloo;
 use crate::account_folder::menu::{self, Menu};
 use crate::account_folder::registry::Registry;
@@ -96,7 +95,7 @@ pub struct Account {
 /// Why the manager refused.
 #[derive(Debug, thiserror::Error)]
 pub enum ManagerError {
-    /// `InvalidArgs`: a label or a client id the rules refuse.
+    /// `InvalidArgs`: a label, a client ID or a tenant the rules refuse.
     #[error("{0}")]
     InvalidArgs(String),
     /// `Failed`: `config.toml` cannot be read or written, or the call is not possible now.
@@ -107,7 +106,7 @@ pub enum ManagerError {
     /// What the account's folder refused, under the folder's names (`NoRoot`, …).
     #[error(transparent)]
     Sync(#[from] SyncError),
-    /// What `Accounts.SignIn` refuses under a name of `Account.BeginSignIn`'s (`NoClientId`).
+    /// What `Accounts.SignIn` refuses under a name of `Account.BeginSignIn`'s.
     #[error(transparent)]
     SignIn(#[from] AccountError),
 }
@@ -115,7 +114,7 @@ pub enum ManagerError {
 impl From<ConfigError> for ManagerError {
     fn from(error: ConfigError) -> Self {
         match error {
-            ConfigError::InvalidLabel(_) | ConfigError::InvalidClientId => ManagerError::InvalidArgs(error.to_string()),
+            ConfigError::InvalidLabel(_) => ManagerError::InvalidArgs(error.to_string()),
             ConfigError::NoAccount(id) => ManagerError::NoAccount(id.to_string()),
             other => ManagerError::Failed(other.to_string()),
         }
@@ -139,7 +138,7 @@ pub struct AccountManager {
     /// The sign-ins of `Accounts.SignIn`: the one under way belongs to no account, and is
     /// in none of the lists above.
     sign_ins: Mutex<SignIns>,
-    /// [`add`](Self::add), `SignIn` and the making of its account, `Remove`, `SetClientId`,
+    /// [`add`](Self::add), `SignIn` and the making of its account, `Remove`,
     /// `SetPauseOnMetered` and `SetOnBattery`, one at a time.
     changing: tokio::sync::Mutex<()>,
 }
@@ -261,7 +260,7 @@ impl AccountManager {
             self.options.sign_in_timeout,
         )?;
         self.siblings.add(&account);
-        let persist = Persist { store: Arc::clone(&self.config), account: entry.id.clone() };
+        let persist = Persist { store: Arc::clone(&self.config), account: entry.id.clone(), record: paths.folder_record.clone() };
         let config = self.config.snapshot();
         // The folder asks its account for the sign-in, the one quota, the mode
         // worked out again when the folder finds that the account may not write, and tells it
@@ -390,28 +389,6 @@ impl AccountManager {
         self.unlist(&account);
         self.siblings.remove(&account.id);
         tracing::info!("removed the account {} ({path})", account.account.state().get().label);
-        Ok(())
-    }
-
-    /// `Accounts.SetClientId`: refused while any account is signing in or signed in.
-    pub(crate) async fn set_client_id(&self, id: &str) -> Result<(), ManagerError> {
-        let _changing = self.changing.lock().await;
-        let id = id.trim();
-        if !is_valid_client_id(id) {
-            return Err(ConfigError::InvalidClientId.into());
-        }
-        if self.accounts().iter().any(|a| a.account.state().get().state != SignInState::SignedOut) {
-            return Err(ManagerError::Failed(
-                "not possible while an account is signing in or signed in: sign out first".into(),
-            ));
-        }
-        self.config.set_client_id(id)?;
-        // A sign-in for a new account under way signs in with the ID that was: ended, as a
-        // newer `SignIn` ends it, now that nothing refuses this call any more.
-        self.end_sign_in(None).await;
-        for account in self.accounts() {
-            account.account.use_client_id(id);
-        }
         Ok(())
     }
 
@@ -620,11 +597,15 @@ impl HalfRemoved {
     }
 }
 
-/// Removes an account's own directory, with everything the daemon kept in it.
-fn remove_account_dir(dir: &Path) {
-    if let Err(e) = std::fs::remove_dir_all(dir) {
-        if e.kind() != std::io::ErrorKind::NotFound {
+/// Removes an account's own directory, with everything the daemon kept in it. Whether it is
+/// gone.
+fn remove_account_dir(dir: &Path) -> bool {
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => {
             tracing::warn!("cannot remove {}: {e}", dir.display());
+            false
         }
     }
 }
@@ -684,3 +665,4 @@ fn itself<'a>(folders: &'a [(Arc<Account>, PathBuf)], real: &[Option<PathBuf>], 
 mod sign_in;
 #[cfg(test)]
 mod tests;
+mod unowned_tokens;

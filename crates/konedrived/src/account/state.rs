@@ -6,7 +6,7 @@ use tokio::sync::watch;
 
 use crate::account::account_trouble::AccountTrouble;
 use crate::account::quota::QuotaFigures;
-use crate::config::Mode;
+use crate::config::{AppRegistration, Mode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignInState {
@@ -43,7 +43,11 @@ pub struct AccountSnapshot {
     /// `FolderAccount::tell_unsent_count`'s. `Account.ReadOnlyWanted` and
     /// `Account.UnsentBeforeReadOnly`: a state of its own, never in `LastError`.
     pub read_only_wish: Option<ReadOnlyWish>,
-    pub client_id: String,
+    /// The app registration the account signs in with: its one copy in memory, set from
+    /// `config.toml` as the account is made, and changed only by a change of registration
+    /// that went through (`AccountService::set_app_registration`). `Account.ClientId` and
+    /// `Account.Tenant`.
+    pub registration: AppRegistration,
     /// `Account.Label`: what the account is called here, as `config.toml` keeps it.
     pub label: String,
     pub display_name: String,
@@ -76,7 +80,7 @@ impl Default for AccountSnapshot {
             trouble: None,
             mode_note: None,
             read_only_wish: None,
-            client_id: String::new(),
+            registration: AppRegistration::KOneDrive,
             label: String::new(),
             display_name: String::new(),
             email: String::new(),

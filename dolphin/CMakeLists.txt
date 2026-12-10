@@ -8,9 +8,10 @@ project(konedrive-dolphin VERSION 0.1.0 LANGUAGES CXX)
 # this computer downloads it.
 
 set(QT_MIN_VERSION "6.8.0")
-# Below 6.21 KIO's "Move to Trash" copies the file into the home trash, which downloads it
+# Debian 13's, the oldest of the releases with packages (docs/design/packaging.md). Below 6.21
+# KIO's "Move to Trash" copies the file into the home trash, which downloads it
 # (docs/limitations/K34.md).
-set(KF_MIN_VERSION "6.21.0")
+set(KF_MIN_VERSION "6.13.0")
 
 find_package(ECM ${KF_MIN_VERSION} REQUIRED NO_MODULE)
 set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
@@ -44,6 +45,8 @@ qt_add_resources(konedriveoverlay overlay_badges
         icons/online-only.svg
         icons/locally-available.svg
         icons/kept-on-device.svg
+        icons/partly-kept.svg
+        icons/partly-kept-online-only.svg
         icons/syncing.svg
         icons/upload-blocked.svg)
 

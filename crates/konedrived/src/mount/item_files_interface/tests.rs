@@ -7,11 +7,13 @@ use crate::mount::item_download_landing::ItemDownloadLanding;
 use crate::mount::item_fixture::{ContentRefusal, ItemFixture};
 
 fn make_files_interface(fixture: &ItemFixture) -> ItemFilesInterface {
-    let landing = Arc::new(ItemDownloadLanding::new(Arc::clone(&fixture.place_changes), fixture.store.clone(), Arc::clone(&fixture.running_steps), Arc::clone(&fixture.mount_take_down)));
+    let landing = Arc::new(ItemDownloadLanding::new(Arc::clone(&fixture.place_changes), fixture.store.clone(), Arc::clone(&fixture.mount_take_down)));
     let downloader = Arc::new(ItemDownloader::new(
         Arc::clone(&fixture.backing_directory),
         Arc::clone(&fixture.download_states),
+        Arc::clone(&fixture.directories_with_downloads),
         landing,
+        Arc::clone(&fixture.running_steps),
         Arc::clone(&fixture.inotify_bridge),
         Arc::clone(&fixture.write_operation_thread),
         fixture.content_source(),
@@ -218,8 +220,8 @@ fn running_step(item: LocalItemId, class: crate::sync_parts::running_steps::Step
 #[test]
 fn the_nearest_mark_at_a_path_or_above_it_says_whether_a_pin_holds_for_it() {
     let fixture = ItemFixture::new();
-    fixture.show_onedrive_directory("docs");
-    fixture.show_onedrive_directory("docs/deep");
+    let docs = fixture.show_onedrive_directory("docs");
+    let deep = fixture.show_onedrive_directory("docs/deep");
     let file = fixture.show_onedrive_file("docs/deep/report.txt", b"the report");
     let files = make_files_interface(&fixture);
     let run = fixture.runtime();
@@ -227,11 +229,12 @@ fn the_nearest_mark_at_a_path_or_above_it_says_whether_a_pin_holds_for_it() {
     let pins = || [is_pinned("docs/deep/report.txt"), is_pinned("docs/deep"), is_pinned("docs")];
     assert_eq!(pins(), [false, false, false]);
 
-    // The file's own pin; set again, nothing changed. Its change is announced: the emblem is read from the pin.
+    // The file's own pin; set again, nothing changed. Its change is announced, and on the directories above it: the emblem
+    // is read from the pin, and a directory's says whether an exception is below it.
     assert!(run.block_on(files.set_pin(&fixture.disk_path("docs/deep/report.txt"), true)).unwrap());
     assert!(!run.block_on(files.set_pin(&fixture.disk_path("docs/deep/report.txt"), true)).unwrap(), "the pin was there already");
-    let place = file.local.clone().unwrap().place.unwrap();
-    assert_eq!(fixture.inotify_bridge.list_queued(), [vec![ItemAnnouncement::MarksChanged { item: file.local_item_id, place }]], "once: what did not change is not announced");
+    let changed = [&file, &deep, &docs].map(|item| ItemAnnouncement::MarksChanged { item: item.local_item_id, place: item.local.clone().unwrap().place.unwrap() });
+    assert_eq!(fixture.inotify_bridge.list_queued(), [changed.to_vec()], "once: what did not change is not announced; the root has no place");
     assert_eq!(pins(), [true, false, false]);
 
     // A directory above is pinned whole, and one in it is let go: an exception, which a pin below it wins over.
@@ -356,7 +359,7 @@ fn the_unfinished_downloads_are_listed_by_path_with_their_size_and_checkpoint() 
     fixture.download_states.begin_writing(&running, running_file);
     let (_, failed) = start("docs/failed.bin", &[2; 100]);
     fixture.download_states.begin_writing(&failed, unfinished_file("failed", &[2; 7]));
-    fixture.download_states.finish(&failed, Err(libc::EIO));
+    fixture.download_states.finish(&failed, Err(libc::EIO)).answer();
     let _no_file_yet = start("docs/no-file-yet.bin", &[3; 100]);
     let (_, whole) = start("docs/whole.bin", &[4; 100]);
     fixture.download_states.begin_writing(&whole, unfinished_file("whole", &[4; 100]));

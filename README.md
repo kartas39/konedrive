@@ -1,99 +1,98 @@
 # KOneDrive
 
-A OneDrive client for KDE Plasma on Linux, with Windows' "Files On-Demand": your OneDrive is a
-folder of files at their real sizes, and a file downloads when something reads it.
+A OneDrive client for Linux, with files on demand.
+
+Your OneDrive shows up as an ordinary folder. Every file is there with its real size, but it
+takes no space until you open it: then it downloads by itself. You can keep any file or folder on
+this computer, or free up its space again. It works on KDE Plasma, GNOME and other desktops, and
+Dolphin shows the state of every file.
+
+| Status | Issues | Account Settings |
+| --- | --- | --- |
+| ![Status page](docs/screenshots/status.png) | ![Issues page](docs/screenshots/issues.png) | ![Account Settings page](docs/screenshots/account-settings.png) |
 
 ## Features
 
-- **Files on demand.** Every file is there from the start and takes no space until it is read;
-  then it downloads by itself, and the program that opened it just reads it.
-- **Always keep on this device** and **Free up space**, for files and folders.
-- **Uploads.** What you change, move or delete in the folder goes back to OneDrive. Off until you
-  turn it on, account by account; until then the folder is read-only. What you delete goes to
-  OneDrive's recycle bin; there is no second trash on this computer.
-- **Several accounts**, each with its own folder.
-- **Nothing is lost in a conflict.** A file changed on both sides is kept twice, and listed.
-- **Dolphin.** An emblem on every file — online-only, downloading, downloaded, kept — and a
-  right-click menu for keeping files, freeing space, viewing and restoring versions, and opening
-  OneDrive's web interface. Previews of images, videos, PDFs and office documents come from OneDrive
-  without downloading the file.
-- **A window and a tray icon** — one icon per account — with the state of each account, what is
-  being transferred, recent activity, conflicts, and what could not be synced and why.
-- **Pause**, for a few hours or until resumed; and by itself on a metered connection or on battery,
-  if you want.
-- **Notifications and progress** in Plasma, and an entry per account in Places.
-- **Everything from the command line too**: `konedrivectl` does whatever the window does.
-- **Nothing runs as root.** The folder is a FUSE mount the daemon serves as you.
+- **Files on demand.** A file downloads when a program opens it.
+- **Keep on this device** or **Free up space**, for any file or folder.
+- **Two-way sync or read-only**, chosen for each account.
+- **Several accounts**, personal or work and school, each with its own folder.
+- **No lost changes.** A file changed in two places is kept twice.
+- **A window and a tray icon**: what is moving, what needs your attention, and why.
+- **Dolphin emblems and menu**:
+  <img src="dolphin/icons/online-only.svg" width="18" alt="online only">
+  <img src="dolphin/icons/locally-available.svg" width="18" alt="downloaded">
+  <img src="dolphin/icons/kept-on-device.svg" width="18" alt="always kept">
+  <img src="dolphin/icons/syncing.svg" width="18" alt="syncing">
+  <img src="dolphin/icons/upload-blocked.svg" width="18" alt="cannot upload">
+  ([what they mean](docs/user-guide.md#dolphin)).
+- **Version history**: see and restore an earlier OneDrive version in Dolphin or from the command line.
+- **Previews without downloading**: thumbnails of photos, videos and documents come from OneDrive.
+- **Pause** for a few hours, or by itself on a metered connection or on battery.
+- **The command line**: `konedrivectl` does everything the window does.
+- **Nothing runs as root.**
 
-## Screenshots
+## Not supported
 
-| Status | Issues | OneDrive Settings |
-| --- | --- | --- |
-| ![Status page](docs/screenshots/status.png) | ![Issues page](docs/screenshots/issues.png) | ![OneDrive Settings page](docs/screenshots/onedrive-settings.png) |
-
-(Shown with example data from a test daemon, not a real OneDrive account: two accounts,
-"Personal" chosen in the switcher at the top of the sidebar.)
-
-## Status
-
-Alpha. Built for Fedora 44 and 45 with KDE Plasma 6. Personal Microsoft accounts and work or school
-accounts (Microsoft 365, OneDrive for Business).
+- Folders other people shared with you, even when added to your files. They are not shown.
+- The Personal Vault and OneNote notebooks. They are not shown.
+- Choosing which folders to sync. Everything is in the folder, and only what you open downloads.
 
 ## Install
 
-Needs FUSE 3 (`fuse3`, which the package asks for), KDE Plasma 6, Qt 6.8+ and KDE Frameworks
-6.21+.
+KOneDrive is in beta. Packages are built for Debian 12 and 13, Ubuntu 26.04 and 26.10, openSUSE
+Tumbleweed and Leap 16, and Fedora 44 and 45, on x86_64 and arm64.
 
-Download the two RPMs of the latest release for your Fedora (`.fc44` or `.fc45` in the name) from
-the Releases page — `konedrive` (the service and the command line) and `konedrive-kde` (the window
-and the Dolphin plugins), not the `.src.rpm` — and install them:
-
-```
-sudo dnf install ./konedrive-*.rpm
-```
-
-Then open **KOneDrive** from the launcher, sign in and choose an empty folder. There is no package
-repository yet. Upgrading, removing and the details: [the user guide](docs/user-guide.md).
-
-## How it works
+Add KOneDrive's package repository and install. The system's updates then bring every release.
+The first time, dnf and zypper show KOneDrive's key and ask whether to trust it: answer yes only
+if its fingerprint is `145E 4B52 8FDC 2ED9 8ADF 58EE C379 20A8 9213 8E88` (zypper: `a`, trust
+always).
 
 ```
-        the folder: a FUSE mount                D-Bus (org.konedrive.*)
-┌───────────────────┐   reads, changes     ┌───────────────┐   status, actions   ┌──────────┐
-│ your programs      │ ───────────────────► │ konedrived     │ ──────────────────► │ KOneDrive│
-│                    │ ◄─────────────────── │ (your user)    │ ◄────────────────── │ window   │
-└───────────────────┘      the files       └───────────────┘                     └──────────┘
+# Fedora
+sudo dnf install dnf5-plugins
+sudo dnf config-manager addrepo --from-repofile=https://kartas39.github.io/konedrive/rpm/konedrive.repo
+sudo dnf install konedrive konedrive-kde
+
+# openSUSE
+sudo zypper addrepo --refresh https://kartas39.github.io/konedrive/rpm/konedrive.repo
+sudo zypper install konedrive konedrive-kde
 ```
 
-- **The daemon** (`konedrived`) runs as you. It talks to Microsoft Graph, keeps a store with one
-  row per item, and serves the sync folder as a FUSE mount over a backing directory: every name
-  comes from the store, a file's content is fetched when it is read, and the backing directory
-  holds the downloaded copies and what you made here. It sends your changes to OneDrive and
-  serves the D-Bus API. Nothing runs as root. While it is not running the folder shows only what
-  is on disk, and cannot be changed.
-- **The window** (`konedrive`) and `konedrivectl` only talk to the daemon; closing the window does
-  not stop syncing.
+Debian and Ubuntu: download KOneDrive's key first, and look at its fingerprint.
+
+```
+wget -qO ~/konedrive.asc https://kartas39.github.io/konedrive/konedrive.asc
+gpg --show-keys ~/konedrive.asc
+```
+
+The fingerprint it prints must be `145E4B528FDC2ED98ADF58EEC37920A892138E88`. If it is not, delete
+`~/konedrive.asc` and stop. Then put the key where apt takes it, add the repository and install:
+
+```
+sudo install -m 644 ~/konedrive.asc /etc/apt/keyrings/konedrive.asc
+rm ~/konedrive.asc
+sudo wget -qO /etc/apt/sources.list.d/konedrive.sources https://kartas39.github.io/konedrive/deb/konedrive.sources
+sudo apt update
+sudo apt install konedrive konedrive-kde
+```
+
+Without Dolphin, and on Debian 12, install `konedrive` alone.
+
+Open **KOneDrive** from the launcher, choose read-only or two-way sync, sign in, and choose an
+empty folder. The packages on the
+[release page](https://github.com/kartas39/konedrive/releases/latest), upgrading and removing:
+see the [user guide](docs/user-guide.md#install).
 
 ## Documentation
 
-- [User guide](docs/user-guide.md) — installing, the first steps, the window, the tray, Dolphin,
-  uploading, troubleshooting.
-- [Command line](docs/command-line.md) — the same with `konedrivectl`.
-- [Design](docs/design/README.md) — how the pieces fit together and why. It describes the
-  mechanism before the mount and is being rewritten; where it differs, the code map and the code
-  are right.
-- [Code map](docs/code-map.md) — where everything is in the code.
-- [Limitations](docs/limitations/README.md) — what does not work and cannot simply be fixed. Read
-  it before filing a bug.
-- [Developing](docs/developing.md) and [CONTRIBUTING.md](CONTRIBUTING.md) — building, a
-  development install, the tests, the checklist for a change.
-- [SECURITY.md](SECURITY.md) — what runs with which rights, the credentials, and how to report a
-  vulnerability privately.
-
-## Roadmap
-
-1. A package repository (COPR), so that `dnf install` and `dnf upgrade` find the packages.
+- [User guide](docs/user-guide.md): install, everyday use, Dolphin, known problems.
+- [Command line](docs/command-line.md): `konedrivectl`.
+- [SECURITY.md](SECURITY.md): what runs with which rights, your credentials, reporting a
+  vulnerability.
+- For contributors: [CONTRIBUTING.md](CONTRIBUTING.md), [Developing](docs/developing.md),
+  [Design](docs/design/README.md).
 
 ## License
 
-GNU General Public License, version 3 or later (GPL-3.0-or-later). See [LICENSE](LICENSE).
+GPL-3.0-or-later. See [LICENSE](LICENSE).

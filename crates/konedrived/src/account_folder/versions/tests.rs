@@ -234,6 +234,27 @@ fn an_unconfirmed_restore_holds_a_concurrent_edit_across_restart_until_review() 
 }
 
 #[test]
+fn a_confirmed_hold_can_accept_verified_removal_before_sync_sees_it() {
+    let hold = konedrive_tree::VersionRestore {
+        id: "hold".into(),
+        remote: konedrive_tree::OneDriveItemReference {
+            drive_id: konedrive_tree::DriveId::new("drive").unwrap(),
+            item_id: konedrive_tree::OneDriveItemId::new("notes"),
+        },
+        row: konedrive_tree::LocalItemId::ROOT,
+        path: None,
+        removing: false,
+        confirmed: true,
+        cached: Some(RemoteRevision::Present("old-etag".into())),
+        listed: None,
+    };
+    assert_eq!(super::review_kind(&hold, &RemoteRevision::Removed), "removed");
+    assert!(super::reviewed_revision(&hold, RemoteRevision::Removed, "").is_ok());
+    assert!(super::reviewed_revision(&hold, RemoteRevision::Removed, "old-etag").is_err());
+    assert!(super::reviewed_revision(&hold, RemoteRevision::Present("new-etag".into()), "new-etag").is_err());
+}
+
+#[test]
 fn a_deleted_cloud_file_can_be_reviewed_and_its_local_edit_leaves_the_hold() {
     let fixture = ItemFixture::new();
     let file = fixture.show_onedrive_file("notes.txt", b"before");

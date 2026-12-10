@@ -1,21 +1,24 @@
-//! The properties of one account's folder that the daemon announces by itself, in one table:
-//! under which interface and name each goes out, and how it is read
-//! from the published state. The getter of a property answers through its row
-//! ([`Property::of`]), and `signals` compares and sends by the same rows, so a property
-//! cannot be read one way and announced another.
+//! The properties the daemon emits `PropertiesChanged` for by itself, in tables: under which
+//! interface and name each is, and how it is read from what its object publishes. The
+//! folder's tables are here, read from [`Seen`]; the account's is `dbus::account`'s, read
+//! from its state, written with the same [`properties!`]. The getter of a property answers
+//! through its row ([`Property::of`], [`Property::read_from`]), and the emitting compares by
+//! the same rows ([`find_changed`]), so a property cannot be read one way and emitted
+//! another.
 //!
 //! `Overall`, `Trouble` and `NotUpdated` are rows too ([`DECIDED`]): what they say is
 //! decided by `status::overall`, from the published state, the downloads and the account's
 //! sign-in.
 //!
-//! Not here: the properties a call sets and announces itself (`IgnorePatterns`, `FreeSpaceReserve`,
-//! `Thumbnails`), `Source`, which is the folder's record and is announced with `Path`, and
-//! `MachineName`, which nothing changes while the daemon runs.
+//! Not here: the properties a call sets and emits itself (`IgnorePatterns`, `FreeSpaceReserve`,
+//! `Thumbnails`), and those nothing changes while the daemon runs (`MachineName`, the
+//! account's `Id`).
 
 use std::collections::{BTreeMap, HashMap};
 
 use konedrive_dbus::rows;
 use konedrive_dbus::{CONFLICTS_INTERFACE_NAME, FOLDER_INTERFACE_NAME, LOCAL_SCAN_INTERFACE_NAME, TRANSFERS_INTERFACE_NAME, UPLOAD_QUEUE_INTERFACE_NAME};
+use zbus::object_server::SignalEmitter;
 use zbus::zvariant::Value;
 
 use crate::account::state::SignInState;
@@ -51,29 +54,38 @@ impl Seen {
     }
 }
 
-/// One property: where it is on the bus, and its value.
-pub(crate) struct Property<T> {
+/// One property: where it is on the bus, and how its value is read from `S`, what its
+/// object's properties are read from: [`Seen`] for a folder's, the account's state for an
+/// account's.
+pub(crate) struct Property<S, T> {
     pub(crate) interface: &'static str,
     pub(crate) name: &'static str,
-    read: fn(&Seen) -> T,
+    pub(crate) read: fn(&S) -> T,
 }
 
-impl<T> Property<T> {
+impl<S, T> Property<S, T> {
+    /// Its value in `source`: what the property's getter answers from it.
+    pub(crate) fn read_from(&self, source: &S) -> T {
+        (self.read)(source)
+    }
+}
+
+impl<T> Property<Seen, T> {
     /// Its value as `service` publishes it now: what the property's getter answers.
     pub(crate) fn of(&self, service: &SyncService) -> T {
         (self.read)(&Seen::of(service))
     }
 }
 
-/// A [`Property`] of any type, for the code that announces.
-pub(crate) trait Announced: Sync {
+/// A [`Property`] read from `S`, of any type, for the code that emits.
+pub(crate) trait EmittedProperty<S>: Sync {
     fn interface(&self) -> &'static str;
     fn name(&self) -> &'static str;
     /// The value in `new`, when it is not the one in `old`.
-    fn changed(&self, old: &Seen, new: &Seen) -> Option<Value<'static>>;
+    fn changed(&self, old: &S, new: &S) -> Option<Value<'static>>;
 }
 
-impl<T: PartialEq + Into<Value<'static>>> Announced for Property<T> {
+impl<S, T: PartialEq + Into<Value<'static>>> EmittedProperty<S> for Property<S, T> {
     fn interface(&self) -> &'static str {
         self.interface
     }
@@ -82,7 +94,7 @@ impl<T: PartialEq + Into<Value<'static>>> Announced for Property<T> {
         self.name
     }
 
-    fn changed(&self, old: &Seen, new: &Seen) -> Option<Value<'static>> {
+    fn changed(&self, old: &S, new: &S) -> Option<Value<'static>> {
         let now = (self.read)(new);
         ((self.read)(old) != now).then(|| now.into())
     }
@@ -91,9 +103,9 @@ impl<T: PartialEq + Into<Value<'static>>> Announced for Property<T> {
 /// The properties that changed, by interface, then by name, with their values now.
 pub(crate) type Changed = BTreeMap<&'static str, HashMap<&'static str, Value<'static>>>;
 
-/// The properties of `list` whose value in `new` is not the one in `old`. An interface with
-/// nothing changed is not there.
-pub fn changed(list: &[&dyn Announced], old: &Seen, new: &Seen) -> Changed {
+/// Finds the properties of `list` whose value in `new` is not the one in `old`. An interface
+/// with nothing changed is not there.
+pub fn find_changed<S>(list: &[&dyn EmittedProperty<S>], old: &S, new: &S) -> Changed {
     let mut changed = Changed::new();
     for property in list {
         if let Some(value) = property.changed(old, new) {
@@ -103,14 +115,33 @@ pub fn changed(list: &[&dyn Announced], old: &Seen, new: &Seen) -> Changed {
     changed
 }
 
-/// Writes each row as a constant, and the list of them all.
+/// Emits one `PropertiesChanged` for each interface of `changed`, carrying every property
+/// of it that changed with its value, through `fdo::Properties::properties_changed` and not
+/// the `*_changed` each `#[zbus(property)]` generates: those would put a message on the bus
+/// for every property, and a client would read a change half made until the next came.
+pub(crate) async fn emit(emitter: &SignalEmitter<'_>, changed: Changed) -> zbus::Result<()> {
+    for (interface, changed) in changed {
+        zbus::fdo::Properties::properties_changed(
+            emitter,
+            zbus::names::InterfaceName::from_static_str(interface).expect("a valid interface name"),
+            changed,
+            std::borrow::Cow::Borrowed(&[]),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Writes each row as a constant, read from `$source`, and the list of them all.
 macro_rules! properties {
-    ($(#[$about:meta])* $list:ident: $($(#[$doc:meta])* $id:ident: $ty:ty = $interface:expr, $name:literal, $read:expr;)*) => {
-        $($(#[$doc])* pub(crate) const $id: Property<$ty> = Property { interface: $interface, name: $name, read: $read };)*
+    ($(#[$about:meta])* $list:ident<$source:ty>: $($(#[$doc:meta])* $id:ident: $ty:ty = $interface:expr, $name:literal, $read:expr;)*) => {
+        $($(#[$doc])* pub(crate) const $id: $crate::dbus::properties::Property<$source, $ty> =
+            $crate::dbus::properties::Property { interface: $interface, name: $name, read: $read };)*
         $(#[$about])*
-        pub(crate) static $list: &[&dyn Announced] = &[$(&$id),*];
+        pub(crate) static $list: &[&dyn $crate::dbus::properties::EmittedProperty<$source>] = &[$(&$id),*];
     };
 }
+pub(crate) use properties;
 
 const FOLDER: &str = FOLDER_INTERFACE_NAME;
 const QUEUE: &str = UPLOAD_QUEUE_INTERFACE_NAME;
@@ -122,13 +153,19 @@ fn count(n: usize) -> u32 {
 }
 
 properties! {
-    /// Announced the moment they change, each change by itself: a client that reads between
+    /// Emitted the moment they change, each change by itself: a client that reads between
     /// two changes a coalescing window apart would keep the first for good (a pause and its
-    /// resume), and the tray says once that OneDrive is full.
-    AT_ONCE:
+    /// resume), and the tray says once that OneDrive is full. What one change changed of them
+    /// goes out in one message with what it changed of [`DECIDED`].
+    AT_ONCE<Seen>:
     /// From the published state, as `State` and `LastError` are: a folder that could not be
     /// brought up reads `error` and still says which folder it is.
     PATH: String = FOLDER, "Path", |s| s.snapshot.folder.root_path.clone();
+    /// `onedrive` while the folder is acted on, empty with no folder and while it is held
+    /// back. Published with `Path`, in the same update: a folder with a path is never read
+    /// with the source of no folder, nor the other way round. A folder held back keeps its
+    /// path and has no source.
+    SOURCE: String = FOLDER, "Source", |s| s.snapshot.folder.source.clone();
     /// Worked out from the registration and the sync together (`published_state`).
     STATE: String = FOLDER, "State", |s| published_state(&s.snapshot).to_owned();
     LAST_ERROR: String = FOLDER, "LastError", |s| published_error(&s.snapshot);
@@ -150,9 +187,10 @@ properties! {
 }
 
 properties! {
-    /// What the daemon decides of the account as a whole (`status::overall`): each announced
-    /// the moment it changes, and only then — whatever else changed under them.
-    DECIDED:
+    /// What the daemon decides of the account as a whole (`status::overall`): each emitted
+    /// the moment it changes, and only then — whatever else changed under them — with
+    /// [`AT_ONCE`].
+    DECIDED<Seen>:
     /// The state and the reason for it.
     OVERALL: konedrive_dbus::overall::Overall = FOLDER, "Overall", |s| overall::reason(s.sign_in, &s.snapshot, s.downloads.len()).into();
     /// The sentence of the trouble there is now, whatever the reason is; or empty.
@@ -162,12 +200,12 @@ properties! {
 }
 
 properties! {
-    /// Announced at most four times a second, everything that changed of an interface in
+    /// Emitted at most four times a second, everything that changed of an interface in
     /// one message: a listing changes the counters with every page, and a download its
     /// entry with every read.
     /// And once more ahead of an `Overall` that changed, so that its reason never arrives
-    /// before the count a client says with it (`signals::decide`).
-    COALESCED:
+    /// before the count a client says with it (`signals::emit_at_once`).
+    COALESCED<Seen>:
     ITEMS_LISTED: u64 = FOLDER, "ItemsListed", |s| s.snapshot.cycle.items_listed;
     ITEMS_PLACED: u64 = FOLDER, "ItemsPlaced", |s| s.snapshot.cycle.items_placed;
     SKIPPED_COUNT: u64 = FOLDER, "SkippedCount", |s| s.snapshot.cycle.skipped_count;

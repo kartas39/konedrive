@@ -86,3 +86,23 @@ fn an_account_held_back_says_why_over_whatever_its_folder_is() {
         assert_eq!(published.view.wanted, Mode::ReadWrite);
     }
 }
+
+/// `Source` is worked out with `Path`, in the same publication: `onedrive` exactly while the
+/// view has a record, so a client never reads a folder's path with the source of none. An
+/// account held back shows its path, and no source: nothing acts on its folder.
+#[test]
+fn the_source_is_published_with_the_path_while_the_folder_is_acted_on() {
+    let record = || make_record(std::path::Path::new("/home/u/OneDrive"), None);
+    let held_back = Folder { standing: Standing::HeldBack(AccountHold::SameDrive { other: "Home".into() }), ..folder_that(up_with(Sync::Stopped(Why::NotStarted))) };
+    let cases = [
+        (folder_that(Is::Absent), "", ""),
+        (folder_that(Is::Down(record(), Down::NotYetUp)), "/home/u/OneDrive", "onedrive"),
+        (folder_that(up_with(Sync::Stopped(Why::NotStarted))), "/home/u/OneDrive", "onedrive"),
+        (held_back, "/home/u/OneDrive", ""),
+    ];
+    for (folder, path, source) in cases {
+        let published = publish(&folder);
+        assert_eq!((published.path.as_str(), published.source.as_str()), (path, source));
+        assert_eq!(published.view.record.is_some(), !published.source.is_empty(), "the source and the view's record agree");
+    }
+}

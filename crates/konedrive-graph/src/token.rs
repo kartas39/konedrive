@@ -78,8 +78,8 @@ struct Slots {
 pub struct TokenManager {
     secrets: Arc<dyn SecretStore>,
     state: Box<dyn RefreshReport>,
-    /// `None` while no client ID is configured. Its scope is what every refresh asks for:
-    /// the account's mode's (`AccountService::install_oauth`).
+    /// The client every refresh uses, of the account's app registration; `None` until one is
+    /// set. Its scope is what every refresh asks for: the account's mode's (`set_scope`).
     oauth: std::sync::Mutex<Option<OAuthClient>>,
     /// Held across a refresh, so concurrent callers wait for it instead of refreshing again,
     /// and across everything that changes the stored refresh token. A fresh cached token is
@@ -105,6 +105,13 @@ impl TokenManager {
 
     pub fn set_oauth(&self, oauth: Option<OAuthClient>) {
         *crate::lock(&self.oauth) = oauth;
+    }
+
+    /// The installed client asks for `scope` from now on: what the account's mode needs. Its
+    /// app registration stays; only [`replace_client`](Self::replace_client) changes that.
+    pub fn set_scope(&self, scope: &'static str) {
+        let mut oauth = crate::lock(&self.oauth);
+        *oauth = oauth.take().map(|client| client.with_scope(scope));
     }
 
     /// What each refreshed token turns out to be valid for is told to `hook`. It runs with
@@ -172,6 +179,33 @@ impl TokenManager {
         Ok(committed)
     }
 
+    /// The account's app registration changes to `oauth`'s, with the refresh token and the
+    /// tokens (`response`) of a sign-in made with it, all under the refresh lock, so that no
+    /// refresh runs with a refresh token of one registration and the client of another: first
+    /// `write` (the caller's record of the new registration), then `refresh_token` stored,
+    /// then `oauth` installed and `response`'s token cached as asked for with its scope. When
+    /// the store fails, `undo` takes back what `write` did, and the old client and its token
+    /// stay. `write` and `undo` must not ask for a token.
+    pub async fn replace_client<R, E: From<SecretError>>(
+        &self,
+        oauth: OAuthClient,
+        refresh_token: &str,
+        response: &TokenResponse,
+        write: impl FnOnce() -> Result<R, E>,
+        undo: impl FnOnce(&R),
+    ) -> Result<R, E> {
+        let _refreshing = self.refreshing.lock().await;
+        let written = write()?;
+        if let Err(e) = self.secrets.store(refresh_token).await {
+            undo(&written);
+            return Err(e.into());
+        }
+        let asked = oauth.scope();
+        *crate::lock(&self.oauth) = Some(oauth);
+        self.set_own(response, asked);
+        Ok(written)
+    }
+
     /// Drops the cached access tokens, forcing the next call to refresh. Used when a
     /// Graph call rejects the cached token (401) without the refresh token itself being
     /// invalid, e.g. after the daemon was suspended past the token's lifetime, and when the
@@ -221,7 +255,8 @@ impl TokenManager {
         Ok((response.access_token, granted))
     }
 
-    /// An access token that can change nothing (`docs/design/desktop.md` §2.11; SECURITY.md): `TokenExport.ReadOnly`'s,
+    /// An access token that can change nothing (`docs/design/desktop.md` §2.5;
+    /// `docs/developing.md`, "Exporting an access token"): `TokenExport.ReadOnly`'s,
     /// whatever the account's mode. The account's own token when it is read-only already;
     /// otherwise one obtained by a refresh that asks for `Files.Read` only — a subset of what
     /// was granted, which Microsoft allows — kept apart from the account's own, which stays

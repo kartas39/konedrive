@@ -6,15 +6,16 @@
 //! first. Whoever holds a later one never asks for an earlier one.
 //!
 //! 1. **`session`** (async): one sign-in attempt, cancel, sign-out, commit or account-info
-//!    write at a time. Held across the wallet (`commit_sign_in` and `commit_read_write`
-//!    store the refresh token under it, which can show the wallet's unlock prompt, and
-//!    `sign_out` deletes it): on purpose, so that an attempt is checked and stored in one
-//!    step. So nothing that must answer at once waits for it: `begin_sign_in` and the
-//!    switch to read-write refuse what they can before they ask for it.
+//!    write at a time. Held across the wallet (`commit_sign_in`, `commit_read_write` and the
+//!    change of registration's commit store the refresh token under it, which can show the
+//!    wallet's unlock prompt, and `sign_out` deletes it): on purpose, so that an attempt is
+//!    checked and stored in one step. So nothing that must answer at once waits for it:
+//!    `begin_sign_in`, the switch to read-write and the change of registration refuse what
+//!    they can before they ask for it.
 //! 2. **The token manager's refresh lock** (async, `konedrive_graph::token`): taken under
-//!    `session` by `forget`, `seed_as` and `commit_as`, and alone by every refresh. What a
-//!    refresh calls back (`note_granted`) and what `commit_as` runs under it take only the
-//!    locks below, never `session`.
+//!    `session` by `forget`, `seed_as`, `commit_as` and `replace_client`, and alone by every
+//!    refresh. What a refresh calls back (`note_granted`) and what `commit_as` and
+//!    `replace_client` run under it take only the locks below, never `session`.
 //!    - The account's folder is asked under `session` too (`AccountFolder::quota_read`, from
 //!      `refresh_account_info`): what answers there never calls back into what takes
 //!      `session` (a sign-out, a switch of the mode).
@@ -30,12 +31,13 @@
 //!      needs from `config.toml` or `account.json` is read before or written after;
 //!    - `uploads` and `siblings`, each for one read or one assignment;
 //!    - the token manager's own (`oauth`, the cached tokens, the grant's hook), each for one
-//!      read or one assignment, under either of the two above (`install_oauth`).
+//!      read or one assignment, under either of the two above (`set_scope`).
 //!
 //! The file writes of the leaves are blocking and `fsync`ed, also where they run under the
 //! refresh lock on a runtime thread.
 
 pub mod account_trouble;
+mod app_registration_change;
 pub(crate) mod attempt;
 pub mod cache;
 mod mode;
@@ -43,10 +45,12 @@ pub mod quota;
 pub mod secret;
 mod sign_in;
 pub(crate) use account_trouble::Refused;
-pub(crate) use sign_in::{claim_new, signed_in_sentence};
+pub use attempt::UserCode;
+pub(crate) use sign_in::{claim_new, new_account_access, signed_in_sentence, NewAccountAccess};
 pub mod state;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+pub(crate) mod unowned_token;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
@@ -56,27 +60,28 @@ use tokio::sync::{oneshot, Mutex};
 
 use crate::account::cache::AccountInfo;
 use crate::account::quota::Quota;
-use crate::account::account_trouble::{AccountTrouble, ReadWriteFailure, SignInFailure};
-use crate::account::attempt::{Attempt, SignedIn};
-use crate::config::{AccountConfig, AccountId, AccountPaths, Config, ConfigError, ConfigStore, DriveId, Mode, Origin, WriteStanding};
+use crate::account::account_trouble::{AccountTrouble, AppRegistrationFailure, ReadWriteFailure, SignInFailure};
+use crate::account::attempt::{Attempt, BrowserAttempt, DeviceCodeAttempt, SignedIn};
+use crate::config::{
+    AccountConfig, AccountId, AccountPaths, AppRegistration, Config, ConfigError, ConfigStore, DriveId, Mode, Origin, WriteStanding,
+};
 use konedrive_graph::drive::{DriveClient, Status};
 use konedrive_graph::loopback::Answer;
-use konedrive_graph::oauth::{grants_writes, is_read_only, Endpoints, OAuthClient, TokenResponse};
+use konedrive_graph::oauth::{grants_writes, is_read_only, scopes_for, Endpoints, OAuthClient, TokenResponse};
 use crate::account::secret::SecretStore;
 use crate::account::state::{AccountSnapshot, ModeNote, SignInState, StateHandle};
 use konedrive_graph::token::{AuthError, TokenManager};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AccountError {
-    #[error("invalid client ID: expected a GUID like 00000000-0000-0000-0000-000000000000")]
-    InvalidClientId,
+    /// A client ID or a tenant `AppRegistration::parse` refuses, with the reason.
+    #[error("{0}")]
+    InvalidAppRegistration(String),
     /// A label `config::check_label` refuses, with the reason.
     #[error("{0}")]
     InvalidLabel(String),
     #[error("not possible right now: finish or cancel the current sign-in, or sign out first")]
     Busy,
-    #[error("set a client ID first")]
-    NoClientId,
     #[error("{0}")]
     Failed(String),
 }
@@ -84,14 +89,13 @@ pub enum AccountError {
 impl From<ConfigError> for AccountError {
     fn from(error: ConfigError) -> Self {
         match error {
-            ConfigError::InvalidClientId => AccountError::InvalidClientId,
             ConfigError::InvalidLabel(why) => AccountError::InvalidLabel(why),
             other => AccountError::Failed(format!("cannot save the configuration: {other}")),
         }
     }
 }
 
-/// Why `Account.SetMode` or a `TokenExport` token was refused (`docs/design/desktop.md` §2.2, §2.11), each under its own
+/// Why `Account.SetMode` or a `TokenExport` token was refused (`docs/design/desktop.md` §2.4, §2.5), each under its own
 /// D-Bus error name.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ModeError {
@@ -112,7 +116,7 @@ pub enum ModeError {
 }
 
 /// What `TokenExport.ReadWrite` refuses a drive `write_test_drive_ids` does not list with
-/// (`docs/design/desktop.md` §2.11).
+/// (`docs/design/desktop.md` §2.5).
 pub(crate) const EXPORT_NOT_ALLOWED: &str = "a read-write access token is handed out only for the test \
      accounts listed in write_test_drive_ids in config.toml, and this account's drive is not one of \
      them";
@@ -292,18 +296,17 @@ pub struct AccountService {
     me: Weak<AccountService>,
 }
 
-/// An account's own attempt ([`attempt`]): what interrupts its wait for the browser, and
+/// An account's own attempt ([`attempt`]): what interrupts its wait for the tokens, and
 /// the generation it was started with.
 struct SignInAttempt {
-    browser: Attempt,
+    attempt: Attempt,
     cancel: oneshot::Receiver<()>,
     generation: u64,
 }
 
 impl AccountService {
     /// Account `id` of `config`, with its files at `paths` and its refresh token in
-    /// `secrets`. Its label and mode are what `config.toml` says now; the client id is the
-    /// one every account shares.
+    /// `secrets`. Its label, mode and app registration are what `config.toml` says now.
     pub fn new(
         config: Arc<ConfigStore>,
         id: &AccountId,
@@ -314,10 +317,10 @@ impl AccountService {
     ) -> anyhow::Result<Arc<Self>> {
         let http = attempt::http_client()?;
         let label = config.account(id).map(|a| a.label).unwrap_or_default();
-        let client_id = config.client_id();
+        let registration = config.app_registration(id);
         // Read-only until startup has read what the last token was valid for.
         let state = StateHandle::new(AccountSnapshot {
-            client_id: client_id.clone(),
+            registration: registration.clone(),
             label,
             ..AccountSnapshot::default()
         });
@@ -344,7 +347,9 @@ impl AccountService {
             siblings: std::sync::Mutex::new(None),
             retired: std::sync::atomic::AtomicBool::new(false),
         });
-        service.install_oauth(&client_id);
+        // Every refresh goes to the account's app registration; the mode changes only what it
+        // asks for (`recompute_mode`), and a change of registration replaces it.
+        service.tokens.set_oauth(Some(service.oauth_client(&registration, Mode::ReadOnly)));
         // Every refresh says what its token is valid for (`docs/design/accounts.md` §10). Weak: the token
         // manager is the service's own.
         let me = Arc::downgrade(&service);
@@ -414,25 +419,18 @@ impl AccountService {
         &self.graph
     }
 
-    /// A client asking for `mode`'s scope, for the authorization, the code exchange or a
-    /// refresh.
-    fn oauth_client(&self, client_id: &str, mode: Mode) -> OAuthClient {
-        attempt::oauth_client(self.http.clone(), self.endpoints.clone(), client_id, mode)
-    }
-
-    /// Every refresh asks for the scope of the mode the account runs in. A read-write account
-    /// whose token lost `Files.ReadWrite` asks for `Files.Read`: a subset of what it was
-    /// granted, which Microsoft never refuses, where asking for more than the grant would
-    /// fail as `invalid_grant` and sign the account out.
-    fn install_oauth(&self, client_id: &str) {
-        self.tokens
-            .set_oauth((!client_id.is_empty()).then(|| self.oauth_client(client_id, self.mode())));
+    /// A client of `registration` asking for `mode`'s scope, for the authorization, the code
+    /// exchange or a refresh.
+    fn oauth_client(&self, registration: &AppRegistration, mode: Mode) -> OAuthClient {
+        attempt::oauth_client(self.http.clone(), &self.endpoints, registration, scopes_for(mode == Mode::ReadWrite))
     }
 
     /// Works out the mode the account runs in (`docs/design/accounts.md` §10); publishes it, says in
     /// `LastError` why an account runs read-only against `config.toml` — or holds more than
-    /// it asked for — and makes every refresh ask for that mode's scope. Read-write needs
-    /// all of:
+    /// it asked for — and makes every refresh ask for that mode's scope. A read-write account
+    /// whose token lost `Files.ReadWrite` asks for `Files.Read`: a subset of what it was
+    /// granted, which Microsoft never refuses, where asking for more than the grant would
+    /// fail as `invalid_grant` and sign the account out. Read-write needs all of:
     ///
     /// - `config.toml` saying read-write;
     /// - a drive recorded for the account, as the file says now;
@@ -444,6 +442,14 @@ impl AccountService {
     /// account may not write included ([`FolderAccount::recheck_mode`]). The folder follows
     /// `Mode` (`crate::account_folder::mode::watch_account`).
     fn recompute_mode(&self) {
+        self.update_with_mode(|_| {});
+    }
+
+    /// `change` made to the account's state and the mode worked out again after it
+    /// ([`recompute_mode`](Self::recompute_mode)), in ONE update: a client never reads the
+    /// change with the mode, or the `LastError`, from before it — a sign-out's `signed-out`
+    /// with `read-write`, say.
+    fn update_with_mode(&self, change: impl FnOnce(&mut state::AccountSnapshot)) {
         // The mode and the recorded drive, from one reading of the file. A
         // file that cannot be read now fails closed: read-only, and `LastError` says why when
         // the file last read said read-write.
@@ -453,6 +459,7 @@ impl AccountService {
         let WriteStanding { mode: configured, recorded_drive: recorded } =
             standing.unwrap_or(WriteStanding { mode: Mode::ReadOnly, recorded_drive: None });
         self.state.update(|s| {
+            change(s);
             let granted = grants_writes(&s.granted_scopes);
             let same_drive = recorded.as_ref().is_some_and(|drive| *drive == s.live_drive);
             s.mode = if configured == Mode::ReadWrite && same_drive && granted { Mode::ReadWrite } else { Mode::ReadOnly };
@@ -482,7 +489,7 @@ impl AccountService {
             // the note goes, and an error said since stays.
             s.set_mode_note(why);
         });
-        self.install_oauth(&self.state.get().client_id);
+        self.tokens.set_scope(scopes_for(self.mode() == Mode::ReadWrite));
     }
 
     /// A token asked for with `asked` turned out valid for `granted` (`docs/design/accounts.md` §10):
@@ -568,7 +575,7 @@ impl AccountService {
                 // name and this call (D-Bus activation) must not be clobbered back to
                 // `SignedIn` by a wallet check that predates it. The cached info is still
                 // published either way, atomically with the (possibly no-op) transition.
-                self.state.update(|s| {
+                self.update_with_mode(|s| {
                     if s.state == SignInState::SignedOut {
                         s.state = SignInState::SignedIn;
                     }
@@ -583,19 +590,12 @@ impl AccountService {
                         s.live_drive = info.drive_id.clone();
                     }
                 });
-                self.recompute_mode();
                 let this = Arc::clone(self);
                 tokio::spawn(async move { this.refresh_account_info().await });
             }
             Ok(false) => crate::account::cache::remove(&self.cache),
             Err(e) => self.state.update(|s| s.set_error(AccountTrouble::Token { detail: e.to_string() })),
         }
-    }
-
-    /// Signs in with `id` from now on (already validated and saved).
-    pub(crate) fn use_client_id(&self, id: &str) {
-        self.install_oauth(id);
-        self.state.update(|s| s.client_id = id.to_owned());
     }
 
     /// `Account.SetLabel`: the rules of `config::check_label`, `InvalidLabel` otherwise.

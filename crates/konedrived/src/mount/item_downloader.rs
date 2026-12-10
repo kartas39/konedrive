@@ -14,8 +14,10 @@
 //! transfer pool; checked against the content's size and hash; synced — by the
 //! downloader, with no lock held; then landed as ONE job of the write-operation thread
 //! (`ItemDownloadLanding::land`), which links it under the name the row has by then,
-//! syncs the directory and commits conditionally; then announced and its waiters
-//! answered: `ESTALE` when the landing found the row changed.
+//! syncs the directory and commits conditionally; then ended in the download states,
+//! announced once they say it runs no more — whoever reads the file's state on the
+//! announcement reads the end —, and its waiters answered last: `ESTALE` when the
+//! landing found the row changed.
 //!
 //! **What the source refuses, typed.** The download (`download_staged`) answers an errno;
 //! the source it fetches through (`download_source`) keeps what the content source
@@ -76,14 +78,25 @@
 //! **After the stop** (`stop`) nothing is started: an asking answers its waiter `EIO` and
 //! fetches nothing (`ItemDownloadStates::stop`).
 //!
-//! **The plan and another asker of one download.** The landing's condition is the
-//! starter's. Where the plan started it and a stop aborted the plan's step, the landing
-//! answers `StepStopped`; the download, when it still runs then, was asked for by
-//! somebody else too (the plan's cancel aborts one it alone asked for), and its file is
-//! landed for them, as a read's is: by the content alone. Where a read started it and
-//! the plan joined, the landing does not commit as the plan's step: the plan's step is
-//! answered that the rows changed, which they did — the row says on disk — and the next
-//! plan has no download to plan.
+//! **The plan and another asker of one download.** The plan's step gives its asking up
+//! when the plan withdraws it (`RunningSteps::withdraw_downloads`: a stop, a pin taken
+//! off), which its download watches while it waits
+//! ([`download_and_land`](ItemDownloader::download_and_land)): the step ends at once,
+//! as `StepStopped`, and its task is never aborted. The download states give the asking
+//! up as one change (`ItemDownloadStates::withdraw_plan`): a download the plan alone
+//! asked for is aborted, its unfinished file kept for a stop, let go for a pin taken
+//! off; one a read, an open for writing or `Files.Hydrate` asked for too goes on, and
+//! lands for them by the content alone. Its landing decides what it commits as when it
+//! begins (`ItemDownloadStates::begin_landing`): as the plan's step where the plan
+//! started the download and still asks for it, and from then on the withdrawal waits
+//! for its answer; by the content alone otherwise. A landing as the plan's step that
+//! finds no pin holding for the file lands nothing for the plan: for whoever else asked
+//! for the download, by the content alone, in the same job — and where nobody did, the
+//! download is closed with that decision (`ItemDownloadStates::close_unless_asked_beyond_plan`),
+//! so that no program joins one that lands nothing. Where a read started it and the plan
+//! joined, the landing does not commit as the plan's step: the plan's step is answered
+//! that the rows changed, which they did — the row says on disk — and the next plan has
+//! no download to plan.
 //!
 //! **What is shown.** A download is shown under its file's path, and announced by its
 //! item and place; the downloader holds no store, so both are the landing's to read
@@ -100,11 +113,13 @@
 // test: the_file_is_synced_before_the_landing_job_is_queued
 // test: a_download_for_the_plan_commits_as_the_plans_step
 // test: a_sign_out_a_throttle_and_a_missing_item_of_the_source_are_answered_as_such
-// test: the_plans_download_is_cancelled_when_the_plan_alone_asked_for_it
-// test: a_download_a_read_joined_goes_on_after_the_plans_cancel
+// test: the_plans_download_is_aborted_when_the_plan_alone_asked_for_it_and_withdraws
+// test: a_download_a_read_joined_goes_on_when_the_plan_withdraws_and_lands_for_the_read
 // test: a_download_aborted_and_asked_again_is_not_ended_by_the_aborted_tasks_guard
+// test: a_download_the_plan_withdraws_keeps_its_unfinished_file_for_a_stop_and_not_for_a_pin_taken_off_and_is_announced
+// test: a_withdrawal_waits_for_a_landing_that_has_begun
+// test: a_landing_for_the_plan_that_finds_no_pin_lands_for_a_program_that_asked_too_and_nothing_otherwise
 // test: the_pools_class_is_open_for_every_asker_but_the_plans_pin
-// test: the_landing_asks_every_version_for_the_plans_pin_and_the_content_alone_for_anyone_else
 // test: a_stop_aborts_every_download
 // test: a_refusal_of_the_source_is_typed_by_what_the_plans_task_does_about_it
 // test: content_of_another_size_or_version_than_was_asked_for_is_not_the_asked_content
@@ -125,6 +140,7 @@
 // test: a_content_onedrive_keeps_stating_another_one_for_is_told_once
 // test: a_failure_that_stands_for_a_content_onedrive_stated_another_one_for_is_told_once
 // test: a_download_is_shown_from_its_slot_to_its_landing
+// test: the_end_of_a_download_is_announced_once_its_states_say_it_runs_no_more
 // test: a_download_that_fails_is_shown_while_it_is_tried_and_leaves_no_entry
 // test: a_download_that_waits_for_its_slot_is_not_shown
 // test: a_program_is_the_asker_of_every_download_but_the_plans_pin
@@ -141,9 +157,10 @@ use std::sync::Arc;
 use konedrive_graph::pool::{Class, Size, Slot, TransferPool};
 use konedrive_graph::quickxor::decode_base64;
 use konedrive_tree::{ContentVersion, ItemVersions, LocalItemId, OneDriveItemReference};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 use super::backing_directory::BackingDirectory;
+use super::directories_with_downloads::DirectoriesWithDownloads;
 use super::errno::THROTTLE_WAIT_ERRNO;
 use super::item_download_states::Waiter;
 use super::item_announcements::ItemAnnouncement;
@@ -154,9 +171,11 @@ use super::item_inotify_bridge::ItemInotifyBridge;
 use super::write_operation_thread::WriteOperationThread;
 use crate::content_source::source::{download_staged, ContentSource, Share, Split, Version};
 use crate::content_source::tracked::Tracked;
+use crate::sync_parts::running_steps::{RunningSteps, WithdrawalCause};
 use crate::status::activity::{self, Kind as EventKind};
 use crate::status::report::Report;
 use crate::status::throttle_wait::{decide_content_request, ContentAsker, ContentRequest};
+use crate::status::transfers::TransferEntry;
 
 mod download_source;
 
@@ -194,6 +213,14 @@ pub(crate) enum DownloadRefusal {
 /// How one download ended: what its landing answered, or what the source refused.
 pub(super) type DownloadEnd = Result<ItemLandingOutcome, DownloadRefusal>;
 
+/// The slot of the pool a download fetched in, and its entry of `Transfers`: held from the
+/// slot to the landing, however the download ends. The entry goes first, as the slot is
+/// let go: a transfer is never shown without its slot.
+struct FetchedIn {
+    _shown: TransferEntry,
+    slot: Slot,
+}
+
 /// The pool's class a download of `asker` runs in: `Open` for a read, an open for writing
 /// and `Files.Hydrate`, `Download` for the plan's pin. Pure.
 pub(super) fn decide_pool_class(asker: &DownloadAsker) -> Class {
@@ -209,15 +236,6 @@ pub(super) fn decide_content_asker(asker: &DownloadAsker) -> ContentAsker {
     match asker {
         DownloadAsker::Read | DownloadAsker::OpenForWriting | DownloadAsker::FilesInterface => ContentAsker::Program,
         DownloadAsker::PlanPin { .. } => ContentAsker::BackgroundWork,
-    }
-}
-
-/// What the landing of a download of `file` that `asker` started asks of the row: every
-/// version for the plan's pin, the content alone for anyone else. Pure.
-pub(super) fn decide_landing_condition(file: &ItemToDownload, asker: &DownloadAsker) -> LandingCondition {
-    match asker {
-        DownloadAsker::PlanPin { planned_from } => LandingCondition::VersionsUnchanged { item: planned_from.clone() },
-        DownloadAsker::Read | DownloadAsker::OpenForWriting | DownloadAsker::FilesInterface => LandingCondition::ContentUnchanged { item: file.item, downloaded: file.content.clone() },
     }
 }
 
@@ -311,6 +329,28 @@ pub(super) fn decide_waiters_answer(end: &DownloadEnd) -> Result<(), i32> {
     }
 }
 
+/// Ends `run` in the download states as `end`, then announces `end_announcement` through
+/// `announce`, then answers the run's waiters. Whoever reads the file's state on the
+/// announcement reads the end, not `hydrating` (#358), and a waiter hears once everything
+/// is told. After this the key is free for another download; only an answer that stated
+/// another content is remembered as one.
+pub(super) fn end_download(
+    download_states: &ItemDownloadStates,
+    run: &DownloadRun,
+    end: &DownloadEnd,
+    end_announcement: Option<ItemAnnouncement>,
+    announce: impl FnOnce(Vec<ItemAnnouncement>),
+) {
+    let waiters = match end {
+        Err(DownloadRefusal::AnotherContent) => download_states.finish_as_another_content(run),
+        end => download_states.finish(run, decide_waiters_answer(end)),
+    };
+    if let Some(announcement) = end_announcement {
+        announce(vec![announcement]);
+    }
+    waiters.answer();
+}
+
 /// What the plan's step is answered when it joined a download somebody else started, by
 /// what its waiter heard: the landing did not commit as the step. Pure.
 ///
@@ -323,6 +363,20 @@ pub(super) fn decide_joined_end(heard: Result<(), i32>) -> DownloadEnd {
         Ok(()) | Err(libc::ESTALE) => Ok(ItemLandingOutcome::RowsChanged),
         Err(libc::EEXIST) => Ok(ItemLandingOutcome::PlaceHeld { path: PathBuf::new() }),
         Err(errno) => Err(DownloadRefusal::Transient { detail: format!("the download failed: {}", std::io::Error::from_raw_os_error(errno)) }),
+    }
+}
+
+/// Why the plan withdraws the download of its step, once it does
+/// (`RunningSteps::withdraw_downloads`); never, where no step of the item runs. Awaited by
+/// [`ItemDownloader::download_and_land`].
+async fn wait_for_withdrawal(withdrawal: Option<watch::Receiver<Option<WithdrawalCause>>>) -> WithdrawalCause {
+    let told = match withdrawal {
+        Some(mut withdrawal) => withdrawal.wait_for(Option::is_some).await.ok().and_then(|told| *told),
+        None => None,
+    };
+    match told {
+        Some(cause) => cause,
+        None => std::future::pending().await,
     }
 }
 
@@ -343,7 +397,11 @@ impl Drop for RunningDownload {
 pub(crate) struct ItemDownloader {
     backing_directory: Arc<BackingDirectory>,
     download_states: Arc<ItemDownloadStates>,
+    /// Each download counts itself below the directories above its file while it runs.
+    directories_with_downloads: Arc<DirectoriesWithDownloads>,
     download_landing: Arc<ItemDownloadLanding>,
+    /// Watched by the download of the plan's step: the plan withdraws it there.
+    running_steps: Arc<RunningSteps>,
     inotify_bridge: Arc<ItemInotifyBridge>,
     write_operation_thread: Arc<WriteOperationThread>,
     source: Arc<dyn ContentSource>,
@@ -361,7 +419,9 @@ impl ItemDownloader {
     pub fn new(
         backing_directory: Arc<BackingDirectory>,
         download_states: Arc<ItemDownloadStates>,
+        directories_with_downloads: Arc<DirectoriesWithDownloads>,
         download_landing: Arc<ItemDownloadLanding>,
+        running_steps: Arc<RunningSteps>,
         inotify_bridge: Arc<ItemInotifyBridge>,
         write_operation_thread: Arc<WriteOperationThread>,
         source: Arc<dyn ContentSource>,
@@ -371,7 +431,7 @@ impl ItemDownloader {
         folder: PathBuf,
         runtime: tokio::runtime::Handle,
     ) -> Self {
-        Self { backing_directory, download_states, download_landing, inotify_bridge, write_operation_thread, source, pool, split_download_share, report, folder, runtime }
+        Self { backing_directory, download_states, directories_with_downloads, download_landing, running_steps, inotify_bridge, write_operation_thread, source, pool, split_download_share, report, folder, runtime }
     }
 
     /// Downloads `file` for `asker` unless a download of the same item and content runs
@@ -382,17 +442,19 @@ impl ItemDownloader {
     ///
     /// The spawned task holds the `DownloadRun` its start answered and says every word of
     /// its download with it: the abort handle kept (`keep_abort_handle`), the file
-    /// (`begin_writing`), its end (`finish`), and — by a guard it holds from its first
-    /// line, whatever drops it — `abandon`. None of them touches a later download of the
-    /// same item and content.
+    /// (`begin_writing`), its end (`finish`, before the end is announced and its waiters
+    /// answered), and — by a guard it holds from its first line, whatever drops it —
+    /// `abandon`. None of them touches a later download of the same item and content.
     ///
-    /// Called by read at the threshold of bytes read as ranges (`DownloadAsker::Read`, no
-    /// waiter), by a read of a content OneDrive stated another one for (`Read`, with a
+    /// Called by a read as ranges and an open to read when the whole download is due
+    /// (`item_download_states::is_whole_download_due`; `DownloadAsker::Read`, no waiter),
+    /// by a read of a content OneDrive stated another one for (`Read`, with a
     /// waiter: `ItemKernelRequests::fetch_range_after_download`), by the open for writing and the truncation of a file that is not on disk
     /// (`OpenForWriting`), by `ItemFilesInterface::download` (`FilesInterface`), and by
     /// [`download_and_land`](Self::download_and_land) (`PlanPin`, which carries the
-    /// versions the step was planned from). The landing's condition follows from the
-    /// asker that STARTED the download ([`decide_landing_condition`]); one that joins
+    /// versions the step was planned from). The landing commits as the plan's step where
+    /// the plan STARTED the download and asks for it still when the landing begins, by
+    /// the content alone otherwise (`ItemDownloadStates::begin_landing`); one that joins
     /// takes the landing it finds.
     ///
     /// While OneDrive asks the account to wait, an asking a program waits for starts and
@@ -426,48 +488,50 @@ impl ItemDownloader {
         let downloader = Arc::clone(self);
         let task = self.runtime.spawn(async move {
             let running = running;
-            let end = downloader.run_download(&file, &asker, &running.run, unfinished_file).await;
+            let (end, end_announcement) = downloader.run_download(&file, &asker, &running.run, unfinished_file).await;
             if let Some(answer) = answer {
                 let _ = answer.send(end.clone());
             }
-            // The task's last act: after it the key is free for another download. Only
-            // an answer that stated another content is remembered as one.
-            match &end {
-                Err(DownloadRefusal::AnotherContent) => downloader.download_states.finish_as_another_content(&running.run),
-                end => downloader.download_states.finish(&running.run, decide_waiters_answer(end)),
-            }
+            end_download(&downloader.download_states, &running.run, &end, end_announcement, |announcements| downloader.inotify_bridge.announce(announcements));
         });
         self.download_states.keep_abort_handle(&run, task.abort_handle());
     }
 
-    /// One download from its start to what it is shown and announced as: the place and
-    /// the path the folder shows the file at are read, the change announced (the file is
-    /// shown as being downloaded), the content fetched and landed
-    /// ([`fetch_and_land`](Self::fetch_and_land)), the activity told — but for the plan's
-    /// pin, whose step is told by the plan's task —, the space counted again, and the
-    /// change announced.
+    /// One download from its start to what it is shown as: the place and the path the
+    /// folder shows the file at are read, the change announced (the file is shown as
+    /// being downloaded), the download counted below the directories above the file until
+    /// it ends, however it ends (`DirectoriesWithDownloads::begin`), the content fetched
+    /// and landed ([`fetch_and_land`](Self::fetch_and_land)), the activity told for a
+    /// download that lands for a program (`ItemDownloadStates::is_landing_for_program`) —
+    /// one that lands as the plan's step is told by the plan's task —, and the space
+    /// counted again. Answers how it ended, and the change to announce at its end: the
+    /// task announces it once the download states say the download runs no more
+    /// ([`start_or_join`](Self::start_or_join)).
     ///
     /// A download of a key remembered as another content
     /// (`ItemDownloadStates::is_another_content`) is not announced at its start: it asks
     /// OneDrive anew, and nothing is known to change yet. Where it ends as
     /// [`DownloadEndNews::AnotherContentAgain`] or [`DownloadEndNews::SameFailureAgain`],
-    /// nothing is told at its end either.
-    async fn run_download(self: &Arc<Self>, file: &ItemToDownload, asker: &DownloadAsker, run: &DownloadRun, unfinished_file: Option<Arc<File>>) -> DownloadEnd {
-        let Some((place, path)) = self.download_landing.find_shown_place(file.item).await else { return Ok(ItemLandingOutcome::RowsChanged) };
+    /// nothing is told at its end either: no change to announce.
+    async fn run_download(self: &Arc<Self>, file: &ItemToDownload, asker: &DownloadAsker, run: &Arc<DownloadRun>, unfinished_file: Option<Arc<File>>) -> (DownloadEnd, Option<ItemAnnouncement>) {
+        let Some((place, path)) = self.download_landing.find_shown_place(file.item).await else { return (Ok(ItemLandingOutcome::RowsChanged), None) };
         let shown_path = self.folder.join(&path).display().to_string();
         if !self.download_states.is_another_content(run.key()) {
             self.inotify_bridge.announce(vec![ItemAnnouncement::ContentChanged { item: file.item, place: place.clone() }]);
         }
+        // Held to the end of the download, and dropped with its task when it is aborted.
+        let _below = self.directories_with_downloads.begin(self.download_landing.list_directories_above(file.item).await);
         let end = self.fetch_and_land(file, asker, run, unfinished_file, &shown_path).await;
         // Asked before the end is told to the states, which remember the key anew then.
         match decide_end_news(&end, self.download_states.find_another_content(run.key())) {
-            DownloadEndNews::AnotherContentAgain | DownloadEndNews::SameFailureAgain => return end,
+            DownloadEndNews::AnotherContentAgain | DownloadEndNews::SameFailureAgain => return (end, None),
             DownloadEndNews::Changed => {}
         }
         // A program was refused the file because of OneDrive's wait: told as the wait's
         // refusal, once for the wait, and no failure of this file.
         let is_told_as_throttle_refusal = matches!(end, Err(DownloadRefusal::Throttled { .. })) && self.download_states.is_asked_beyond_plan(run) && self.report.throttle_wait.tell_refusal(&shown_path);
-        if !matches!(asker, DownloadAsker::PlanPin { .. }) && !is_told_as_throttle_refusal {
+        // Recorded here for a program; the plan's step records what came of its own.
+        if self.download_states.is_landing_for_program(run) && !is_told_as_throttle_refusal {
             let event = match (&end, decide_waiters_answer(&end)) {
                 (Ok(ItemLandingOutcome::Landed { path, .. }), _) => activity::event(EventKind::Downloaded, self.folder.join(path).display().to_string(), activity::human_size(file.content.size())),
                 (_, Err(errno)) => activity::event(EventKind::Failed, shown_path, activity::failure_reason(errno)),
@@ -480,8 +544,7 @@ impl ItemDownloader {
             Ok(ItemLandingOutcome::Landed { place, .. }) => place.clone(),
             _ => place,
         };
-        self.inotify_bridge.announce(vec![ItemAnnouncement::ContentChanged { item: file.item, place }]);
-        end
+        (end, Some(ItemAnnouncement::ContentChanged { item: file.item, place }))
     }
 
     /// The pool's slot the download `run`, which `asker` started, fetches in: of the
@@ -504,60 +567,25 @@ impl ItemDownloader {
         }
     }
 
-    /// Fetches the content of `file` into a file that has no name — the unfinished file
-    /// of an earlier try, gone on from its checkpoint, or a new one —, in the pool's slot
-    /// ([`acquire_slot`](Self::acquire_slot)), through a source that lets through no
-    /// answer of another content (`download_source`) and, over it, the one that says how
-    /// far the bytes are to the download's entry of `Transfers`, which is held here with
-    /// the slot, from the slot to the landing; checks it is the content asked
-    /// for; gives it the content's time and the marks of a whole copy; syncs it, with no
-    /// lock held; and lands it as one job of the write-operation thread.
-    async fn fetch_and_land(self: &Arc<Self>, file: &ItemToDownload, asker: &DownloadAsker, run: &DownloadRun, unfinished_file: Option<Arc<File>>, shown_path: &str) -> DownloadEnd {
+    /// Fetches the content of `file` ([`fetch`](Self::fetch)), checks it is the content
+    /// asked for, gives it the content's time and the marks of a whole copy, syncs it,
+    /// with no lock held, and lands it as one job of the write-operation thread.
+    ///
+    /// An empty content is whole as it is: nothing is asked of OneDrive for it, so its
+    /// download lands offline and signed out too, and it holds no slot of the pool and
+    /// shows as no transfer. It lands as any other does, against the row's content.
+    async fn fetch_and_land(self: &Arc<Self>, file: &ItemToDownload, asker: &DownloadAsker, run: &Arc<DownloadRun>, unfinished_file: Option<Arc<File>>, shown_path: &str) -> DownloadEnd {
         let fail = |error: std::io::Error| ItemLandingOutcome::Failed { errno: error.raw_os_error().unwrap_or(libc::EIO) };
-        let size = file.content.size();
-        // Given up the moment OneDrive asks the account to wait while a program waits for
-        // this download: the pool hands out no slot until the wait is over.
-        let mut slot = tokio::select! {
-            biased;
-            left = wait_for_throttle_refusal(&self.download_states, run, &self.report.throttle_wait) => return Err(DownloadRefusal::Throttled { retry_after: Some(left) }),
-            slot = self.acquire_slot(asker, run, Size::of(size)) => slot,
-        };
-        let class = slot.class();
-        // Shown as a transfer for as long as the slot is held: this is dropped where the
-        // slot is, whatever ends the download. The size is the row's until the source
-        // says one.
-        let shown = self.report.transfers.start_as(shown_path.to_owned(), size, class == Class::Open);
-        // The file a download is built in has no name: it is in the backing directory's
-        // filesystem and in no directory, so nothing lists a file that is not whole, and
-        // one the daemon leaves behind goes by itself.
-        let staged = match unfinished_file {
-            Some(staged) => staged,
-            None => match self.backing_directory.make_unnamed_file() {
-                Ok(staged) => Arc::new(staged),
+        let (staged, mut held) = match file.content.size() {
+            0 => match unfinished_file.map_or_else(|| self.backing_directory.make_unnamed_file().map(Arc::new), Ok) {
+                Ok(staged) => (staged, None),
                 Err(error) => return Ok(fail(error)),
             },
+            _ => match self.fetch(file, asker, run, unfinished_file, shown_path).await {
+                Ok((staged, held)) => (staged, Some(held)),
+                Err(end) => return end,
+            },
         };
-        // What of the download is on disk in order, for the reads that come meanwhile:
-        // raised by the source alone, and only for answers of the asked content. The
-        // source also tells the states of the first such answer.
-        let written_up_to = self.download_states.begin_writing(run, Arc::clone(&staged));
-        let source = DownloadSource::new(self.source.as_ref(), file.content.clone(), written_up_to, &self.download_states, run, self.report.throttle_wait.clone());
-        let tracked = Tracked::new(&source, shown.handle());
-        // A large file that nothing waits to open (a pinned one) goes in parallel parts,
-        // the slot held here being its first stream's.
-        let split = (class != Class::Open && Size::of(size) == Size::Large).then(|| Split::new(Arc::clone(&self.pool), Arc::clone(&self.split_download_share)));
-        let downloaded = download_staged(&staged, file.onedrive_item.item_id.as_str(), size, &tracked, split.as_ref()).await;
-        let refusal = source.find_refusal();
-        let downloaded = match downloaded {
-            Ok(downloaded) => downloaded,
-            Err(errno) => return decide_download_failure(errno, refusal),
-        };
-        // Every answer was held against the asked content already; asked once more of
-        // what the download says it checked the whole file as.
-        if !decide_is_asked_content(&file.content, Some(downloaded.size), downloaded.version.as_ref()) {
-            tracing::info!("{shown_path}: OneDrive has another content than the one that was asked for; nothing lands");
-            return Err(DownloadRefusal::AnotherContent);
-        }
         // Whole from here on: it may be given a name, and is never gone on from.
         self.download_states.end_writing(run);
         // The time, the marks and the data synced here, by the downloader, with no lock
@@ -574,24 +602,91 @@ impl ItemDownloader {
             Ok(Err(error)) => return Ok(fail(error)),
             Err(_) => return Ok(ItemLandingOutcome::Failed { errno: libc::EIO }),
         }
-        let mut outcome = self.land(&staged, decide_landing_condition(file, asker)).await;
-        if outcome == ItemLandingOutcome::StepStopped {
-            // The plan's step was stopped and this download still runs: somebody else
-            // asked for it too. Their file lands as a read's does.
-            outcome = self.land(&staged, LandingCondition::ContentUnchanged { item: file.item, downloaded: file.content.clone() }).await;
-        }
-        if matches!(outcome, ItemLandingOutcome::Landed { .. }) {
+        let outcome = self.land(&staged, run).await;
+        if let (ItemLandingOutcome::Landed { .. }, Some(FetchedIn { slot, .. })) = (&outcome, &mut held) {
             slot.succeeded();
         }
         Ok(outcome)
     }
 
-    /// The landing of `staged` as one job of the write-operation thread, which is no
-    /// thread of the runtime. A thread that is stopped drops the job: the folder is no
-    /// longer served, and nothing lands.
-    async fn land(&self, staged: &Arc<File>, condition: LandingCondition) -> ItemLandingOutcome {
-        let (landing, staged) = (Arc::clone(&self.download_landing), Arc::clone(staged));
-        self.write_operation_thread.run_and_wait(move || landing.land(&staged, &condition)).await.unwrap_or(ItemLandingOutcome::Failed { errno: libc::EIO })
+    /// Fetches the content of `file` into a file that has no name — the unfinished file
+    /// of an earlier try, gone on from its checkpoint, or a new one —, in the pool's slot
+    /// ([`acquire_slot`](Self::acquire_slot)), through a source that lets through no
+    /// answer of another content (`download_source`) and, over it, the one that says how
+    /// far the bytes are to the download's entry of `Transfers`; checks that the whole is
+    /// the content asked for. Answers the file, and the slot with the entry, which the
+    /// caller holds to the landing; how the download ended where it ends here.
+    async fn fetch(self: &Arc<Self>, file: &ItemToDownload, asker: &DownloadAsker, run: &Arc<DownloadRun>, unfinished_file: Option<Arc<File>>, shown_path: &str) -> Result<(Arc<File>, FetchedIn), DownloadEnd> {
+        let fail = |error: std::io::Error| Ok(ItemLandingOutcome::Failed { errno: error.raw_os_error().unwrap_or(libc::EIO) });
+        let size = file.content.size();
+        // Given up the moment OneDrive asks the account to wait while a program waits for
+        // this download: the pool hands out no slot until the wait is over.
+        let slot = tokio::select! {
+            biased;
+            left = wait_for_throttle_refusal(&self.download_states, run, &self.report.throttle_wait) => return Err(Err(DownloadRefusal::Throttled { retry_after: Some(left) })),
+            slot = self.acquire_slot(asker, run, Size::of(size)) => slot,
+        };
+        let class = slot.class();
+        // Shown as a transfer for as long as the slot is held: this is dropped where the
+        // slot is, whatever ends the download. The size is the row's until the source
+        // says one.
+        let shown = self.report.transfers.start_as(shown_path.to_owned(), size, class == Class::Open);
+        // The file a download is built in has no name: it is in the backing directory's
+        // filesystem and in no directory, so nothing lists a file that is not whole, and
+        // one the daemon leaves behind goes by itself.
+        let staged = match unfinished_file {
+            Some(staged) => staged,
+            None => match self.backing_directory.make_unnamed_file() {
+                Ok(staged) => Arc::new(staged),
+                Err(error) => return Err(fail(error)),
+            },
+        };
+        // What of the download is on disk in order, for the reads that come meanwhile:
+        // raised by the source alone, and only for answers of the asked content. The
+        // source also tells the states of the first such answer.
+        let written_up_to = self.download_states.begin_writing(run, Arc::clone(&staged));
+        let source = DownloadSource::new(self.source.as_ref(), file.content.clone(), written_up_to, &self.download_states, run, self.report.throttle_wait.clone());
+        let tracked = Tracked::new(&source, shown.handle());
+        // A large file that nothing waits to open (a pinned one) goes in parallel parts,
+        // the slot held here being its first stream's.
+        let split = (class != Class::Open && Size::of(size) == Size::Large).then(|| Split::new(Arc::clone(&self.pool), Arc::clone(&self.split_download_share)));
+        let downloaded = download_staged(&staged, file.onedrive_item.item_id.as_str(), size, &tracked, split.as_ref()).await;
+        let refusal = source.find_refusal();
+        let downloaded = match downloaded {
+            Ok(downloaded) => downloaded,
+            Err(errno) => return Err(decide_download_failure(errno, refusal)),
+        };
+        // Every answer was held against the asked content already; asked once more of
+        // what the download says it checked the whole file as.
+        if !decide_is_asked_content(&file.content, Some(downloaded.size), downloaded.version.as_ref()) {
+            tracing::info!("{shown_path}: OneDrive has another content than the one that was asked for; nothing lands");
+            return Err(Err(DownloadRefusal::AnotherContent));
+        }
+        Ok((staged, FetchedIn { _shown: shown, slot }))
+    }
+
+    /// The landing of `staged`, the whole file of the download `run`, as one job of the
+    /// write-operation thread, which is no thread of the runtime. What it commits as is
+    /// decided as it begins (`ItemDownloadStates::begin_landing`): nothing lands for a
+    /// download that runs no more. A landing as the plan's step that finds no pin holding
+    /// for the file (`StepStopped`) lands, in the same job, for whoever else asked for the
+    /// download, by the content alone, as a read's does; where nobody did, the download is
+    /// closed with that decision, and nothing lands
+    /// (`ItemDownloadStates::close_unless_asked_beyond_plan`). A thread that is stopped
+    /// drops the job: the folder is no longer served, and nothing lands.
+    async fn land(&self, staged: &Arc<File>, run: &Arc<DownloadRun>) -> ItemLandingOutcome {
+        let (landing, download_states, staged, run) = (Arc::clone(&self.download_landing), Arc::clone(&self.download_states), Arc::clone(staged), Arc::clone(run));
+        let landed = self.write_operation_thread.run_and_wait(move || {
+            let Some(condition) = download_states.begin_landing(&run) else { return ItemLandingOutcome::StepStopped };
+            match landing.land(&staged, &condition) {
+                ItemLandingOutcome::StepStopped if !download_states.close_unless_asked_beyond_plan(&run) => {
+                    let key = run.key();
+                    landing.land(&staged, &LandingCondition::ContentUnchanged { item: key.item, downloaded: key.content.clone() })
+                }
+                outcome => outcome,
+            }
+        });
+        landed.await.unwrap_or(ItemLandingOutcome::Failed { errno: libc::EIO })
     }
 
     /// As [`download`](Self::download) for the plan's pin (`DownloadAsker::PlanPin {
@@ -601,16 +696,48 @@ impl ItemDownloader {
     /// asking joined a download somebody else started, the answer is made of what the
     /// plan's waiter heard ([`decide_joined_end`]); a download that was aborted, and one
     /// asked for after the stop — the mount stops — is `DownloadRefusal::Transient`.
+    ///
+    /// While it waits, it watches the plan's step (`RunningSteps::watch_withdrawal`): when
+    /// the plan withdraws the download, the plan's asking is given up
+    /// (`ItemDownloadStates::withdraw_plan`; the unfinished file of a download the plan
+    /// alone asked for is kept for `WithdrawalCause::SyncStopped` alone), the file's change
+    /// announced ([`announce_given_up`](Self::announce_given_up)), and the answer is
+    /// `StepStopped` at once, whatever the download does for others. Where its landing has
+    /// begun, or it ended, the answer it gives is waited for.
     pub(crate) async fn download_and_land(self: &Arc<Self>, file: ItemToDownload, planned_from: ItemVersions) -> Result<ItemLandingOutcome, DownloadRefusal> {
+        let key = DownloadKey { item: file.item, content: file.content.clone() };
+        // Watched before the asking: a withdrawal told before it is seen at once.
+        let withdrawal = self.running_steps.watch_withdrawal(file.item);
         let ((waiter, heard), (answer, answered)) = (oneshot::channel(), oneshot::channel());
         self.start_or_join(file, DownloadAsker::PlanPin { planned_from }, Some(waiter), Some(answer));
         // The waiter is answered by the download's last act: awaited also where the typed
         // answer came, so that the download is over, and its key free, when this returns.
-        let (answered, heard) = (answered.await, heard.await);
-        match (answered, heard) {
-            (Ok(end), _) => end,
-            (Err(_), Ok(heard)) => decide_joined_end(heard),
-            (Err(_), Err(_)) => Err(DownloadRefusal::Transient { detail: "the download was given up".into() }),
+        let ended = async {
+            match (answered.await, heard.await) {
+                (Ok(end), _) => end,
+                (Err(_), Ok(heard)) => decide_joined_end(heard),
+                (Err(_), Err(_)) => Err(DownloadRefusal::Transient { detail: "the download was given up".into() }),
+            }
+        };
+        tokio::pin!(ended);
+        let cause = tokio::select! {
+            biased;
+            end = &mut ended => return end,
+            cause = wait_for_withdrawal(withdrawal) => cause,
+        };
+        if !self.download_states.withdraw_plan(&key, cause == WithdrawalCause::SyncStopped) {
+            return ended.await;
+        }
+        self.announce_given_up(key.item).await;
+        Ok(ItemLandingOutcome::StepStopped)
+    }
+
+    /// The change of the file `item`, whose download the plan gave up, is announced
+    /// (`ItemAnnouncement::ContentChanged`): a file manager reads again that nothing
+    /// downloads it — where the download goes on for a program, that it still does.
+    async fn announce_given_up(&self, item: LocalItemId) {
+        if let Some((place, _)) = self.download_landing.find_shown_place(item).await {
+            self.inotify_bridge.announce(vec![ItemAnnouncement::ContentChanged { item, place }]);
         }
     }
 
@@ -632,16 +759,6 @@ impl ItemDownloader {
         if let Some((_, path)) = self.download_landing.find_shown_place(item).await {
             self.report.throttle_wait.tell_refusal(&self.folder.join(path).display().to_string());
         }
-    }
-
-    /// The plan gives the download of `item`'s `content` up — a pause, a sign-out, a stop
-    /// of the sync: aborted when the plan's pin alone asked for it
-    /// (`ItemDownloadStates::abort_if_plan_alone_asked`); one a read, an open for writing
-    /// or `Files.Hydrate` asked for too goes on. Called when the task that awaits
-    /// `download_and_land` is aborted (`RunningSteps::abort_requests`): by a guard that
-    /// task holds.
-    pub(crate) fn cancel(&self, item: LocalItemId, content: &ContentVersion) {
-        self.download_states.abort_if_plan_alone_asked(&DownloadKey { item, content: content.clone() });
     }
 
     /// Every download is aborted and whoever waits for one answered `EIO`, and none is

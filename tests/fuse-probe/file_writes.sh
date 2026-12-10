@@ -649,6 +649,7 @@ pinned_directory_keeps_what_is_in_it_downloaded() {
     daemon refresh > /dev/null
     check_state docs/after.txt hydrated
     check "the pin leaves the file that was freed up alone" "$(state_of docs/sub/b.txt)" online-only
+    check "the folders above say the pin holds with a gap" "$(pin_of docs) $(pin_of docs/sub) $(pin_of docs/sub/b.txt) $(state_of docs/sub)" "partial partial none online-only"
     check_state docs/a.txt hydrated
     check "kept again" "$(daemon pin "$F/docs/sub/b.txt")" "1 pinned"
     check_state docs/sub/b.txt hydrated

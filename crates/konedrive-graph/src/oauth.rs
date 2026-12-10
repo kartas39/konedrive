@@ -49,9 +49,9 @@ pub fn is_read_only(scope: &str) -> bool {
 /// Base URLs, both ending in `/`. Tests point them at a mock server.
 #[derive(Debug, Clone)]
 pub struct Endpoints {
-    /// `https://login.microsoftonline.com/common/oauth2/v2.0/`: personal accounts and work or
-    /// school accounts alike; Microsoft finds the account's directory as it signs in.
-    pub authority: Url,
+    /// `https://login.microsoftonline.com/`: the base of Microsoft's sign-in addresses, each
+    /// under a tenant ([`authority`](Self::authority)).
+    pub login: Url,
     /// `https://graph.microsoft.com/v1.0/`
     pub graph: Url,
 }
@@ -59,9 +59,23 @@ pub struct Endpoints {
 impl Endpoints {
     pub fn microsoft() -> Self {
         Self {
-            authority: Url::parse("https://login.microsoftonline.com/common/oauth2/v2.0/").unwrap(),
+            login: Url::parse("https://login.microsoftonline.com/").unwrap(),
             graph: Url::parse("https://graph.microsoft.com/v1.0/").unwrap(),
         }
+    }
+
+    /// `<login>/<tenant>/oauth2/v2.0/`, where an app registration signs in: `tenant` is
+    /// `common`, `organizations`, `consumers`, a tenant ID or a domain. It is pushed as one
+    /// encoded path segment, so whatever it holds cannot change the rest of the address;
+    /// Microsoft refuses a tenant it does not know.
+    pub fn authority(&self, tenant: &str) -> Url {
+        let mut url = self.login.clone();
+        url.path_segments_mut()
+            .expect("an http address has a path")
+            .pop_if_empty()
+            .push(tenant)
+            .extend(["oauth2", "v2.0", ""]);
+        url
     }
 }
 
@@ -113,16 +127,18 @@ struct ErrorBody {
 #[derive(Clone)]
 pub struct OAuthClient {
     http: reqwest::Client,
-    endpoints: Endpoints,
+    /// Where the app registration signs in ([`Endpoints::authority`]).
+    authority: Url,
     client_id: String,
     /// For the authorization, the code exchange and every refresh alike.
     scope: &'static str,
 }
 
 impl OAuthClient {
-    /// A client asking for the read-only scope ([`SCOPES`]).
-    pub fn new(http: reqwest::Client, endpoints: Endpoints, client_id: String) -> Self {
-        Self { http, endpoints, client_id, scope: SCOPES }
+    /// A client of the app registration `client_id`, signing in at `authority`
+    /// ([`Endpoints::authority`]) and asking for the read-only scope ([`SCOPES`]).
+    pub fn new(http: reqwest::Client, authority: Url, client_id: String) -> Self {
+        Self { http, authority, client_id, scope: SCOPES }
     }
 
     /// The same client asking for `scope` instead ([`scopes_for`]).
@@ -163,7 +179,7 @@ impl OAuthClient {
     }
 
     pub fn authorize_url(&self, redirect_uri: &str, pkce: &Pkce, state: &str) -> Url {
-        let mut url = self.endpoints.authority.join("authorize").unwrap();
+        let mut url = self.authority.join("authorize").unwrap();
         url.query_pairs_mut()
             .append_pair("client_id", &self.client_id)
             .append_pair("response_type", "code")
@@ -204,7 +220,18 @@ impl OAuthClient {
     }
 
     async fn token_request(&self, form: &[(&str, &str)]) -> Result<TokenResponse, OAuthError> {
-        let url = self.endpoints.authority.join("token").unwrap();
+        self.post_form("token", form).await
+    }
+
+    /// The app registration's client ID.
+    pub(crate) fn client_id(&self) -> &str {
+        &self.client_id
+    }
+
+    /// Posts `form` to `endpoint` under the authority (`token`, `devicecode`), and reads the
+    /// answer as a `T`, or Microsoft's error.
+    pub(crate) async fn post_form<T: serde::de::DeserializeOwned>(&self, endpoint: &str, form: &[(&str, &str)]) -> Result<T, OAuthError> {
+        let url = self.authority.join(endpoint).unwrap();
         let response = self
             .http
             .post(url)
@@ -215,12 +242,12 @@ impl OAuthClient {
         let status = response.status();
         if status.is_success() {
             return response
-                .json::<TokenResponse>()
+                .json::<T>()
                 .await
-                .map_err(|e| OAuthError::Transient(format!("unreadable token response: {}", e.without_url())));
+                .map_err(|e| OAuthError::Transient(format!("unreadable {endpoint} response: {}", e.without_url())));
         }
         if status.is_server_error() {
-            return Err(OAuthError::Transient(format!("token endpoint returned {status}")));
+            return Err(OAuthError::Transient(format!("{endpoint} endpoint returned {status}")));
         }
         let body: ErrorBody = response
             .json()

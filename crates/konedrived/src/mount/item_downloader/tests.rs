@@ -1,15 +1,15 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::os::unix::fs::MetadataExt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
-use konedrive_tree::{ContentPresence, Item, LocalVersionChange};
+use konedrive_tree::{ContentPresence, Item, ItemPlace, LocalVersionChange};
 
 use super::download_source::{decide_answer_use, decide_refusal, find_gravest_refusal, AnswerUse};
 use super::*;
-use crate::sync_parts::running_steps::{RunningStep, StepClass};
+use crate::sync_parts::running_steps::{RunningStep, StepClass, WithdrawalCause};
 use crate::mount::item_fixture::ItemFixture;
 use crate::content_source::source::{Fetched, SourceError};
 use crate::status::transfers::Transfer;
@@ -81,11 +81,13 @@ fn make_report(fixture: &ItemFixture) -> Report {
 }
 
 fn make_downloader_reporting_to(fixture: &ItemFixture, source: Arc<dyn ContentSource>, report: Report) -> (Arc<ItemDownloader>, Arc<ItemDownloadLanding>) {
-    let landing = Arc::new(ItemDownloadLanding::new(Arc::clone(&fixture.place_changes), fixture.store.clone(), Arc::clone(&fixture.running_steps), Arc::clone(&fixture.mount_take_down)));
+    let landing = Arc::new(ItemDownloadLanding::new(Arc::clone(&fixture.place_changes), fixture.store.clone(), Arc::clone(&fixture.mount_take_down)));
     let downloader = Arc::new(ItemDownloader::new(
         Arc::clone(&fixture.backing_directory),
         Arc::clone(&fixture.download_states),
+        Arc::clone(&fixture.directories_with_downloads),
         Arc::clone(&landing),
+        Arc::clone(&fixture.running_steps),
         Arc::clone(&fixture.inotify_bridge),
         Arc::clone(&fixture.write_operation_thread),
         source,
@@ -164,7 +166,7 @@ impl ContentSource for QueuedSource {
 /// Download states of its own with one download of `asked` that runs, for a source that
 /// is tested without a downloader.
 fn start_download_alone(asked: &ContentVersion) -> (ItemDownloadStates, DownloadRun) {
-    let download_states = ItemDownloadStates::new(0);
+    let download_states = ItemDownloadStates::new();
     match download_states.start_or_join(&DownloadKey { item: LocalItemId::new(5), content: asked.clone() }, &DownloadAsker::Read, None) {
         ItemDownloadStart::Started { run, .. } => (download_states, run),
         ItemDownloadStart::Joined | ItemDownloadStart::Stopped => panic!("no download of it runs"),
@@ -204,8 +206,12 @@ fn wait_until_it_writes(fixture: &ItemFixture, row: &Item) -> u64 {
     fixture.download_states.find_running_download(&key).expect("the running download").file.metadata().expect("its file").ino()
 }
 
+/// The plan's step of the download of `row`, which a pin holds for: the plan downloads
+/// no other file.
 fn begin_download_step(fixture: &ItemFixture, row: &Item) {
-    assert!(fixture.running_steps.begin(RunningStep { class: StepClass::Download, item: row.local_item_id, other_items: Vec::new(), destination: None, sent: 0, total: 0 }));
+    let item = row.local_item_id;
+    fixture.write_rows(move |store| store.item_store().set_item_pin(item, true));
+    assert!(fixture.running_steps.begin(RunningStep { class: StepClass::Download, item, other_items: Vec::new(), destination: None, sent: 0, total: 0 }));
 }
 
 fn presence_of(fixture: &ItemFixture, row: &Item) -> ContentPresence {
@@ -224,18 +230,6 @@ fn the_pools_class_is_open_for_every_asker_but_the_plans_pin() {
     assert_eq!(decide_pool_class(&DownloadAsker::OpenForWriting), Class::Open);
     assert_eq!(decide_pool_class(&DownloadAsker::FilesInterface), Class::Open);
     assert_eq!(decide_pool_class(&plan_pin(&shown)), Class::Download);
-}
-
-#[test]
-fn the_landing_asks_every_version_for_the_plans_pin_and_the_content_alone_for_anyone_else() {
-    let fixture = ItemFixture::new();
-    let shown = fixture.show_onedrive_file("a.txt", b"a");
-    let file = to_download(&shown);
-    let content_alone = LandingCondition::ContentUnchanged { item: shown.local_item_id, downloaded: file.content.clone() };
-    assert_eq!(decide_landing_condition(&file, &DownloadAsker::Read), content_alone);
-    assert_eq!(decide_landing_condition(&file, &DownloadAsker::OpenForWriting), content_alone);
-    assert_eq!(decide_landing_condition(&file, &DownloadAsker::FilesInterface), content_alone);
-    assert_eq!(decide_landing_condition(&file, &plan_pin(&shown)), LandingCondition::VersionsUnchanged { item: ItemVersions::of(&shown) });
 }
 
 #[test]
@@ -451,7 +445,6 @@ fn a_download_for_the_plan_commits_as_the_plans_step() {
 
     assert_eq!(landed, Ok(ItemLandingOutcome::Landed { place: shown.local.clone().unwrap().place.unwrap(), path: "pinned.txt".into() }));
     assert_eq!(presence_of(&fixture, &shown), ContentPresence::OnDisk);
-    assert_eq!(fixture.running_steps.abort_requests(), Vec::new(), "the step's commit has begun: a stop leaves it");
 
     // Planned from versions the row has not any more: the step's commit refuses.
     let other = fixture.show_onedrive_file("other.txt", b"other");
@@ -486,49 +479,111 @@ fn a_sign_out_a_throttle_and_a_missing_item_of_the_source_are_answered_as_such()
     assert_eq!(hear(ask(&downloader, &shown, DownloadAsker::Read)), Err(libc::EIO));
 }
 
-#[test]
-fn the_plans_download_is_cancelled_when_the_plan_alone_asked_for_it() {
-    let fixture = ItemFixture::new();
-    let shown = fixture.show_onedrive_file("pinned.txt", b"pinned");
-    let source = HeldSource::held(&fixture);
-    let downloader = make_downloader(&fixture, &source);
-    begin_download_step(&fixture, &shown);
-    let (plans, file) = (Arc::clone(&downloader), to_download(&shown));
-    let planned_from = ItemVersions::of(&shown);
-    let step = fixture.runtime().spawn(async move { plans.download_and_land(file, planned_from).await });
-    wait_until_it_writes(&fixture, &shown);
+/// The plan's step for `row`, which a pin holds for, spawned: its download, awaited.
+fn spawn_download_step(fixture: &ItemFixture, downloader: &Arc<ItemDownloader>, row: &Item) -> tokio::task::JoinHandle<DownloadEnd> {
+    begin_download_step(fixture, row);
+    let (plans, file, planned_from) = (Arc::clone(downloader), to_download(row), ItemVersions::of(row));
+    fixture.runtime().spawn(async move { plans.download_and_land(file, planned_from).await })
+}
 
-    downloader.cancel(shown.local_item_id, &to_download(&shown).content);
-
-    assert!(!fixture.download_states.is_downloading(shown.local_item_id), "the download is aborted at once");
-    assert!(matches!(fixture.runtime().block_on(step).expect("the step's task"), Err(DownloadRefusal::Transient { .. })));
-    source.let_go();
-    assert_eq!(fixture.read_disk_file("pinned.txt"), None);
-    assert_eq!(presence_of(&fixture, &shown), ContentPresence::NotOnDisk);
+/// The plan withdraws the download of the step of `row`, for `cause`.
+fn withdraw(fixture: &ItemFixture, row: &Item, cause: WithdrawalCause) {
+    assert_eq!(fixture.running_steps.withdraw_downloads(&BTreeSet::from([row.local_item_id]), cause), [row.local_item_id]);
 }
 
 #[test]
-fn a_download_a_read_joined_goes_on_after_the_plans_cancel() {
+fn the_plans_download_is_aborted_when_the_plan_alone_asked_for_it_and_withdraws() {
     let fixture = ItemFixture::new();
     let shown = fixture.show_onedrive_file("pinned.txt", b"pinned");
     let source = HeldSource::held(&fixture);
     let downloader = make_downloader(&fixture, &source);
-    begin_download_step(&fixture, &shown);
-    let (plans, file) = (Arc::clone(&downloader), to_download(&shown));
-    let planned_from = ItemVersions::of(&shown);
-    let step = fixture.runtime().spawn(async move { plans.download_and_land(file, planned_from).await });
+    let step = spawn_download_step(&fixture, &downloader, &shown);
+    wait_until_it_writes(&fixture, &shown);
+
+    withdraw(&fixture, &shown, WithdrawalCause::PinTakenOff);
+
+    assert_eq!(fixture.runtime().block_on(step).expect("the step's task"), Ok(ItemLandingOutcome::StepStopped), "the step ends at once");
+    assert!(!fixture.download_states.is_downloading(shown.local_item_id), "the download is aborted");
+    source.let_go();
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(fixture.read_disk_file("pinned.txt"), None);
+    assert_eq!(presence_of(&fixture, &shown), ContentPresence::NotOnDisk);
+    assert!(fixture.running_steps.has_running_step(shown.local_item_id), "the step runs until the plan's loop settles it");
+}
+
+/// Its landing is the read's, and so is its event in the activity: the plan's step,
+/// given up, records none.
+#[test]
+fn a_download_a_read_joined_goes_on_when_the_plan_withdraws_and_lands_for_the_read() {
+    let fixture = ItemFixture::new();
+    let shown = fixture.show_onedrive_file("pinned.txt", b"pinned");
+    let (source, report) = (HeldSource::held(&fixture), make_report(&fixture));
+    let (downloader, _) = make_downloader_reporting_to(&fixture, Arc::clone(&source) as Arc<dyn ContentSource>, report.clone());
+    let step = spawn_download_step(&fixture, &downloader, &shown);
     wait_until_it_writes(&fixture, &shown);
     let read = ask(&downloader, &shown, DownloadAsker::Read);
 
-    // The stop of the sync: the step's task is aborted, and its guard gives the download up.
-    assert_eq!(fixture.running_steps.abort_requests(), [shown.local_item_id]);
-    step.abort();
-    downloader.cancel(shown.local_item_id, &to_download(&shown).content);
+    // The stop of the sync: the download is withdrawn, and the step's task not aborted.
+    assert!(fixture.running_steps.abort_requests().is_empty());
 
+    assert_eq!(fixture.runtime().block_on(step).expect("the step's task"), Ok(ItemLandingOutcome::StepStopped));
     assert!(fixture.download_states.is_downloading(shown.local_item_id), "a read asked for it too: it goes on");
     source.let_go();
     assert_eq!(hear(read), Ok(()), "the read's file lands, by the content alone");
     assert_eq!(fixture.read_disk_file("pinned.txt").as_deref(), Some(&b"pinned"[..]));
+    assert_eq!(presence_of(&fixture, &shown), ContentPresence::OnDisk);
+    fixture.assert_rows_and_disk_agree();
+    let downloaded = report.activity.recent(100).expect("the activity kept in memory").iter().filter(|event| event.kind == EventKind::Downloaded).count();
+    assert_eq!(downloaded, 1, "recorded for the read");
+}
+
+/// No pin holds for the files any more, and the plan's loop has not withdrawn their
+/// downloads yet: the landing for the plan finds it, and lands for the program that asked
+/// too, by the content alone, and for nobody else.
+#[test]
+fn a_landing_for_the_plan_that_finds_no_pin_lands_for_a_program_that_asked_too_and_nothing_otherwise() {
+    let fixture = ItemFixture::new();
+    let (alone, asked) = (fixture.show_onedrive_file("alone.bin", b"alone"), fixture.show_onedrive_file("asked.bin", b"asked"));
+    let source = HeldSource::held(&fixture);
+    let downloader = make_downloader(&fixture, &source);
+    let alone_step = spawn_download_step(&fixture, &downloader, &alone);
+    wait_until_it_writes(&fixture, &alone);
+    let asked_step = spawn_download_step(&fixture, &downloader, &asked);
+    // The plan started it, and the read joins it.
+    wait_until("the plan's download of it runs", || fixture.download_states.is_downloading(asked.local_item_id));
+    let read = ask(&downloader, &asked, DownloadAsker::Read);
+    wait_until_it_writes(&fixture, &asked);
+    for item in [alone.local_item_id, asked.local_item_id] {
+        fixture.write_rows(move |store| store.item_store().set_item_pin(item, false));
+    }
+    source.let_go();
+
+    assert_eq!(fixture.runtime().block_on(alone_step).expect("the step's task"), Ok(ItemLandingOutcome::StepStopped), "nobody else asked: nothing lands");
+    assert!(matches!(fixture.runtime().block_on(asked_step).expect("the step's task"), Ok(ItemLandingOutcome::Landed { .. })), "it landed for the read");
+    assert_eq!(hear(read), Ok(()));
+    assert_eq!((fixture.read_disk_file("alone.bin"), fixture.read_disk_file("asked.bin").as_deref()), (None, Some(&b"asked"[..])));
+    assert_eq!((presence_of(&fixture, &alone), presence_of(&fixture, &asked)), (ContentPresence::NotOnDisk, ContentPresence::OnDisk));
+    assert!(!fixture.download_states.is_downloading(alone.local_item_id));
+    assert!(fixture.download_states.list_unfinished_files().is_empty(), "a whole file is not kept");
+    fixture.assert_rows_and_disk_agree();
+}
+
+/// As a stop leaves a step whose commit has begun: once its landing began, the plan's
+/// download lands as the step, and the withdrawal waits for it.
+#[test]
+fn a_withdrawal_waits_for_a_landing_that_has_begun() {
+    let fixture = ItemFixture::new();
+    let shown = fixture.show_onedrive_file("pinned.txt", b"pinned");
+    let source = HeldSource::open(&fixture);
+    let (downloader, landing) = make_downloader_and_landing(&fixture, &source);
+    let (running_steps, item) = (Arc::clone(&fixture.running_steps), shown.local_item_id);
+    landing.run_before_commit(move || {
+        running_steps.withdraw_downloads(&BTreeSet::from([item]), WithdrawalCause::SyncStopped);
+    });
+
+    let step = spawn_download_step(&fixture, &downloader, &shown);
+
+    assert!(matches!(fixture.runtime().block_on(step).expect("the step's task"), Ok(ItemLandingOutcome::Landed { .. })));
     assert_eq!(presence_of(&fixture, &shown), ContentPresence::OnDisk);
     fixture.assert_rows_and_disk_agree();
 }
@@ -565,7 +620,7 @@ fn a_download_aborted_and_asked_again_is_not_ended_by_the_aborted_tasks_guard() 
     let plans = ask(&downloader, &shown, plan_pin(&shown));
     wait_until_it_writes(&fixture, &shown);
 
-    downloader.cancel(shown.local_item_id, &to_download(&shown).content);
+    assert!(fixture.download_states.withdraw_plan(&key_of(&shown), true));
     assert_eq!(hear(plans), Err(libc::EIO), "the plan's waiter is told");
     let read = ask(&downloader, &shown, DownloadAsker::Read);
     // The aborted task is dropped by the runtime in its own time, and its guard with it.
@@ -575,6 +630,38 @@ fn a_download_aborted_and_asked_again_is_not_ended_by_the_aborted_tasks_guard() 
 
     assert_eq!(hear(read), Ok(()));
     assert_eq!(fixture.read_disk_file("pinned.txt").as_deref(), Some(&b"pinned"[..]));
+}
+
+/// The plan withdraws a download it alone asked for: the file it was written into is
+/// kept, to be gone on from, for a stop (a pause), and given back for a pin taken off;
+/// either way the file's change is announced, as nothing downloads it.
+#[test]
+fn a_download_the_plan_withdraws_keeps_its_unfinished_file_for_a_stop_and_not_for_a_pin_taken_off_and_is_announced() {
+    let fixture = ItemFixture::new();
+    let (paused, unpinned) = (fixture.show_onedrive_file("paused.bin", b"paused"), fixture.show_onedrive_file("unpinned.bin", b"unpinned"));
+    let source = HeldSource::held(&fixture);
+    let downloader = make_downloader(&fixture, &source);
+    let count_announcements = |row: &Item| fixture.inotify_bridge.list_queued().iter().flatten().filter(|announcement| matches!(announcement, ItemAnnouncement::ContentChanged { item, .. } if *item == row.local_item_id)).count();
+    let kept = || fixture.download_states.list_unfinished_files().into_iter().map(|(item, _)| item).collect::<Vec<_>>();
+    let give_up = |row: &Item, cause: WithdrawalCause| {
+        let step = spawn_download_step(&fixture, &downloader, row);
+        wait_until_it_writes(&fixture, row);
+        let announced_before = count_announcements(row);
+        withdraw(&fixture, row, cause);
+        assert_eq!(fixture.runtime().block_on(step).expect("the step's task"), Ok(ItemLandingOutcome::StepStopped));
+        wait_until("the file's change is announced", || count_announcements(row) == announced_before + 1);
+    };
+
+    give_up(&paused, WithdrawalCause::SyncStopped);
+    assert_eq!(kept(), [paused.local_item_id], "a stop: what was written is kept");
+    assert_eq!(fixture.download_states.list_plan_unfinished_items(), BTreeSet::from([paused.local_item_id]), "as the plan's");
+    give_up(&unpinned, WithdrawalCause::PinTakenOff);
+    assert_eq!(kept(), [paused.local_item_id], "a pin taken off: nothing is kept of it");
+
+    source.let_go();
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(fixture.read_disk_file("unpinned.bin"), None);
+    assert_eq!(presence_of(&fixture, &unpinned), ContentPresence::NotOnDisk);
 }
 
 #[test]
@@ -884,7 +971,7 @@ fn what_was_remembered_of_a_key_is_void_at_the_first_answer_its_next_download_ac
         ItemDownloadStart::Started { run, .. } => run,
         ItemDownloadStart::Joined | ItemDownloadStart::Stopped => panic!("no download of it runs"),
     };
-    download_states.finish_as_another_content(&first);
+    download_states.finish_as_another_content(&first).answer();
 
     // The one stream: neither a refusal nor an answer of another content voids it.
     let (run_again, inner) = (start(), QueuedSource::default());
@@ -900,7 +987,7 @@ fn what_was_remembered_of_a_key_is_void_at_the_first_answer_its_next_download_ac
     let fetched = run(source.fetch("id", 0, None)).ok().expect("the asked content");
     assert!(!download_states.is_another_content(&key), "void at the answer, before a byte of it is read");
     drop(fetched);
-    download_states.finish_as_another_content(&run_again);
+    download_states.finish_as_another_content(&run_again).answer();
 
     // A part of a download in parts is an answer as well.
     let (run_again, inner) = (start(), QueuedSource::default());
@@ -916,10 +1003,10 @@ fn what_was_remembered_of_a_key_is_void_at_the_first_answer_its_next_download_ac
 fn remember_after(failures: &[i32]) -> Option<AnotherContentFact> {
     let (download_states, first) = start_download_alone(&ItemFixture::onedrive_content_of(b"the content"));
     let key = first.key().clone();
-    download_states.finish_as_another_content(&first);
+    download_states.finish_as_another_content(&first).answer();
     for errno in failures {
         match download_states.start_or_join(&key, &DownloadAsker::Read, None) {
-            ItemDownloadStart::Started { run, .. } => download_states.finish(&run, Err(*errno)),
+            ItemDownloadStart::Started { run, .. } => download_states.finish(&run, Err(*errno)).answer(),
             ItemDownloadStart::Joined | ItemDownloadStart::Stopped => panic!("no download of it runs"),
         }
     }
@@ -1046,6 +1133,82 @@ fn a_content_onedrive_keeps_stating_another_one_for_is_told_once() {
     assert_eq!(hear(ask(&downloader, &shown, DownloadAsker::Read)), Ok(()));
     assert_eq!((count_events(EventKind::Failed), count_events(EventKind::Downloaded), count_announcements() - announced_before), (1, 1, 3));
     assert_eq!(report.transfers.list(), [], "landed: shown no more");
+}
+
+/// Whoever reads the state of a file on the announcement of its download's end reads the
+/// end, whatever the end: the download states say by then that it runs no more. Its waiter
+/// hears after the announcement (#358).
+#[test]
+fn the_end_of_a_download_is_announced_once_its_states_say_it_runs_no_more() {
+    let fixture = ItemFixture::new();
+    let row = fixture.show_onedrive_file("report.txt", b"the report");
+    let (states, item) = (&fixture.download_states, row.local_item_id);
+    let place = ItemPlace { parent_local_item_id: item, name: "report.txt".into() };
+    let landed = ItemLandingOutcome::Landed { place: place.clone(), path: "report.txt".into() };
+    let ends: [DownloadEnd; 4] = [Ok(landed), Ok(ItemLandingOutcome::Failed { errno: libc::EIO }), Err(DownloadRefusal::SignedOut), Err(DownloadRefusal::AnotherContent)];
+    for end in ends {
+        let (waiter, mut heard) = oneshot::channel();
+        let ItemDownloadStart::Started { run, .. } = states.start_or_join(&key_of(&row), &DownloadAsker::Read, Some(waiter)) else { panic!("started") };
+        assert!(states.is_downloading(item));
+
+        let mut read_at_announcement = None;
+        let announcement = ItemAnnouncement::ContentChanged { item, place: place.clone() };
+        end_download(states, &run, &end, Some(announcement), |_| read_at_announcement = Some((states.is_downloading(item), heard.try_recv().is_ok())));
+        assert_eq!(read_at_announcement, Some((false, false)), "{end:?}: no more downloading, and the waiter not told yet");
+        assert_eq!(heard.try_recv(), Ok(decide_waiters_answer(&end)), "{end:?}: the waiter hears last");
+    }
+}
+
+/// What a source refuses every fetch with; `None` for one that answers.
+type Refusal = Option<fn() -> SourceError>;
+
+/// A source that counts what it is asked: it answers through the fixture's, or refuses as
+/// an account offline or signed out is refused.
+struct CountedSource {
+    inner: Arc<dyn ContentSource>,
+    refusal: Refusal,
+    fetches: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl ContentSource for CountedSource {
+    async fn fetch(&self, item_id: &str, from: u64, end: Option<u64>) -> Result<Fetched, SourceError> {
+        self.fetches.fetch_add(1, Ordering::SeqCst);
+        match self.refusal {
+            Some(refusal) => Err(refusal()),
+            None => self.inner.fetch(item_id, from, end).await,
+        }
+    }
+}
+
+/// The whole download of an empty file asks OneDrive nothing: its content is 0 bytes,
+/// whole as it is. It lands as any download does, offline and signed out too: told as
+/// downloaded and never as failed, announced at its start and at its end, with no slot of
+/// the pool and no entry of `Transfers`.
+#[test]
+fn an_empty_file_lands_with_nothing_asked_of_onedrive_offline_and_signed_out_too() {
+    let cases: [(&str, Refusal); 3] = [
+        ("OneDrive answers", None),
+        ("offline", Some(|| SourceError::Transient("connection refused".into()))),
+        ("signed out", Some(|| SourceError::SignedOut("401".into()))),
+    ];
+    for (case, refusal) in cases {
+        let fixture = ItemFixture::new();
+        let empty = fixture.show_onedrive_file("empty.txt", b"");
+        let source = Arc::new(CountedSource { inner: fixture.content_source(), refusal, fetches: AtomicUsize::new(0) });
+        let report = make_report(&fixture);
+        let (downloader, _) = make_downloader_reporting_to(&fixture, Arc::clone(&source) as Arc<dyn ContentSource>, report.clone());
+        let count_events = |kind: EventKind| report.activity.recent(100).expect("the activity kept in memory").iter().filter(|event| event.kind == kind).count();
+        let count_announcements = || fixture.inotify_bridge.list_queued().iter().flatten().filter(|announcement| matches!(announcement, ItemAnnouncement::ContentChanged { item, .. } if *item == empty.local_item_id)).count();
+
+        assert_eq!(hear(ask(&downloader, &empty, DownloadAsker::Read)), Ok(()), "{case}");
+        assert_eq!(source.fetches.load(Ordering::SeqCst), 0, "{case}: nothing is asked of OneDrive");
+        assert_eq!(presence_of(&fixture, &empty), ContentPresence::OnDisk, "{case}");
+        assert_eq!(fixture.read_disk_file("empty.txt").as_deref(), Some(&b""[..]), "{case}");
+        assert_eq!((count_events(EventKind::Downloaded), count_events(EventKind::Failed), count_announcements()), (1, 0, 2), "{case}");
+        assert_eq!((fixture.pool.held(Class::Open), report.transfers.list()), (0, vec![]), "{case}");
+        fixture.assert_rows_and_disk_agree();
+    }
 }
 
 /// `Transfers` shows a download for exactly as long as it holds its slot of the pool.

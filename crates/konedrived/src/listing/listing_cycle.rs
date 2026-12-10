@@ -465,7 +465,7 @@ impl ListingCycle {
     /// Once the user chooses the live revision, resolve that one item from the
     /// point read until the listing agrees. Other files still use the delta page.
     async fn live_restore_checks(&self, listing: ListingId, final_page: bool, changes: Vec<Change>, cancel: &CancellationToken) -> Result<(Vec<Change>, Vec<Change>, Vec<String>), CycleError> {
-        let (mut changes, items) = self.store.read_items(move |reader| {
+        let (changes, items) = self.store.read_items(move |reader| {
             let items = reader.live_restore_checks(listing, final_page, &changes)?;
             Ok((changes, items))
         }).await?;
@@ -485,7 +485,6 @@ impl ListingCycle {
                 unchecked.push(item);
             }
         }
-        changes.retain(|change| !unchecked.iter().any(|item| item == change.id()));
         Ok((changes, verified, unchecked))
     }
 

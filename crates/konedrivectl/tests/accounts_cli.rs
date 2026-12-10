@@ -56,7 +56,7 @@ async fn accounts_are_added_chosen_renamed_and_removed() {
     assert!(told.contains("KONEDRIVE_ACCOUNT names the account \"Test\", and there are no accounts yet"), "{told}");
 
     // `account add` adds a new account: it takes none to act on.
-    let (status, told) = failed(&bus, &["--account", "x", "account", "add"], &[]);
+    let (status, told) = failed(&bus, &["--account", "x", "account", "add", "--mode", "read-only"], &[]);
     assert_eq!(status, 2, "{told}");
     assert!(told.contains("`account add` adds a new account: leave out --account"), "{told}");
     assert!(daemon.manager.accounts().is_empty());
@@ -109,9 +109,9 @@ async fn accounts_are_added_chosen_renamed_and_removed() {
     assert!(succeeded(&bus, &["logout"], &[]).contains("Signed out of Personal."));
 }
 
-/// `account add` signs in and adds the account under its email, with no account and with one
-/// present; a OneDrive account that is added already is not added again; a sign-in that
-/// fails adds nothing.
+/// `account add` signs in and adds the account under its email, in the mode it is told, with
+/// no account and with one present; a OneDrive account that is added already is not added
+/// again; a sign-in that fails adds nothing. With no mode it is refused.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn account_add_signs_in_and_names_the_account_by_its_email() {
     let bus = TestBus::start();
@@ -120,11 +120,21 @@ async fn account_add_signs_in_and_names_the_account_by_its_email() {
     common::mock_identity(&server, "ann-code", "AT1", "ann@outlook.com", "D1").await;
     common::mock_identity(&server, "bob-code", "AT2", "bob@live.com", "D2").await;
     let daemon = common::start_daemon_signing_in(&bus, dir.path(), &server).await;
-    let add = |answer: &'static str| {
+    let add_in = |mode: &'static str, answer: &'static str| {
         let address = bus.address().to_owned();
-        async move { tokio::task::spawn_blocking(move || common::run_signing_in(&address, &["account", "add"], answer)).await.unwrap() }
+        async move {
+            tokio::task::spawn_blocking(move || common::run_signing_in(&address, &["account", "add", "--mode", mode], answer)).await.unwrap()
+        }
     };
+    let add = |answer: &'static str| add_in("read-only", answer);
     let labels = || daemon.manager.accounts().iter().map(|a| a.account.state().get().label).collect::<Vec<_>>();
+
+    // The mode is asked for: none, or one that is not a mode, is refused before anything starts.
+    for args in [&["account", "add"][..], &["account", "add", "--mode", "two-way"]] {
+        let (status, told) = failed(&bus, args, &[]);
+        assert_eq!(status, 2, "{told}");
+        assert!(told.contains("--mode"), "{told}");
+    }
 
     // A sign-in the browser refuses: no account.
     let out = add("error=access_denied").await;
@@ -135,24 +145,27 @@ async fn account_add_signs_in_and_names_the_account_by_its_email() {
     assert!(!config.contains("[[accounts]]"), "a failed sign-in leaves no account: {config}");
     assert!(succeeded(&bus, &["account", "list"], &[]).starts_with("No accounts yet."));
 
-    // With no account: the address is printed, with the built-in client ID, and the
-    // account is named by its email.
+    // With no account: the address is printed, with the built-in client ID and the scope of
+    // the mode, and the account is named by its email.
     let out = add("code=ann-code").await;
     assert!(out.status.success(), "{out:?}");
     let said = out_text(&out);
     assert!(said.contains("Open this address in a browser:"), "{said}");
     let url = said.split_whitespace().find(|w| w.starts_with("http")).unwrap_or_default();
-    assert!(url.contains(DEFAULT_CLIENT_ID), "{said}");
+    assert!(url.contains(DEFAULT_CLIENT_ID) && url.contains("scope=Files.Read+"), "{said}");
     assert!(said.contains("Signed in. The account is called ann@outlook.com"), "{said}");
     assert_eq!(labels(), ["ann@outlook.com"]);
 
-    // With one present: another one, by its own email.
-    let out = add("code=bob-code").await;
+    // With one present: another one, by its own email, read-write.
+    let out = add_in("read-write", "code=bob-code").await;
     assert!(out.status.success(), "{out:?}");
-    assert!(out_text(&out).contains("The account is called bob@live.com"), "{out:?}");
+    let said = out_text(&out);
+    assert!(said.contains("scope=Files.ReadWrite+") && said.contains("The account is called bob@live.com"), "{said}");
     assert_eq!(labels(), ["ann@outlook.com", "bob@live.com"]);
     let list = succeeded(&bus, &["account", "list"], &[]);
-    assert!(list.contains("ann@outlook.com") && list.contains("bob@live.com") && list.contains("signed-in"), "{list}");
+    let line = |label: &str| list.lines().find(|line| line.contains(label)).unwrap_or_default().to_owned();
+    assert!(line("ann@outlook.com").contains("signed-in") && line("ann@outlook.com").contains("read-only"), "{list}");
+    assert!(line("bob@live.com").contains("signed-in") && line("bob@live.com").contains("read-write"), "{list}");
 
     // The same OneDrive account again: not added, and told under which name it is.
     let out = add("code=ann-code").await;
@@ -170,7 +183,8 @@ async fn account_add_ends_when_the_daemon_stops() {
     let dir = tempfile::tempdir().unwrap();
     let daemon = common::start_daemon(&bus, dir.path()).await;
     let address = bus.address().to_owned();
-    let mut waiting = tokio::task::spawn_blocking(move || common::start_signing_in(&address, &["account", "add"])).await.unwrap();
+    let mut waiting =
+        tokio::task::spawn_blocking(move || common::start_signing_in(&address, &["account", "add", "--mode", "read-only"])).await.unwrap();
     assert!(waiting.address.is_some(), "no sign-in address: {}", waiting.printed);
 
     // The daemon leaves the bus, as one that exits does.
@@ -232,4 +246,57 @@ async fn what_the_cli_says_of_a_label_is_what_the_daemon_takes() {
     let (_, told) = failed(&bus, &["account", "rename", "a@b", &"x".repeat(41)], &[]);
     assert!(told.contains("at most 40"), "{told}");
     assert!(!told.contains("no \"@\""), "the CLI says a label has no \"@\", and the daemon takes one: {told}");
+}
+
+/// `account add --client-id --tenant` adds the account with its own app registration, whose
+/// address is the tenant's; `account app-registration` changes it, by a sign-in that must
+/// reach the account's own OneDrive, and says what it is. The command line refuses `--tenant`
+/// alone and `--konedrive` with `--client-id`; the daemon refuses what is not a registration.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_account_is_added_with_its_own_registration_and_changed_back() {
+    const OWN: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    let bus = TestBus::start();
+    let dir = tempfile::tempdir().unwrap();
+    let server = wiremock::MockServer::start().await;
+    common::mock_identity(&server, "ann-code", "AT1", "ann@outlook.com", "D1").await;
+    common::mock_identity(&server, "bob-code", "AT2", "bob@live.com", "D2").await;
+    let _daemon = common::start_daemon_signing_in(&bus, dir.path(), &server).await;
+    let signing_in = |args: &'static [&'static str], answer: &'static str| {
+        let address = bus.address().to_owned();
+        async move { tokio::task::spawn_blocking(move || common::run_signing_in(&address, args, answer)).await.unwrap() }
+    };
+
+    for args in [&["account", "add", "--mode", "read-only", "--tenant", "consumers"][..], &["account", "app-registration", "--tenant", "consumers"]] {
+        assert_eq!(failed(&bus, args, &[]).0, 2, "{args:?}");
+    }
+    let (status, told) = failed(&bus, &["account", "add", "--mode", "read-only", "--client-id", OWN, "--tenant", "a/b"], &[]);
+    assert_eq!(status, 1);
+    assert!(told.contains("cannot start signing in, and no account was added: invalid tenant: expected a Directory"), "{told}");
+
+    let out = signing_in(&["account", "add", "--mode", "read-only", "--client-id", OWN, "--tenant", "contoso.onmicrosoft.com"], "code=ann-code").await;
+    assert!(out.status.success(), "{out:?}");
+    let url = out_text(&out).split_whitespace().find(|w| w.starts_with("http")).unwrap_or_default().to_owned();
+    assert!(url.contains("/contoso.onmicrosoft.com/oauth2/v2.0/authorize") && url.contains(OWN), "{url}");
+    assert!(succeeded(&bus, &["account", "list"], &[]).contains("your own"));
+    assert!(succeeded(&bus, &["account", "app-registration"], &[]).contains("Tenant:     contoso.onmicrosoft.com\n"));
+
+    assert_eq!(failed(&bus, &["account", "app-registration", "--client-id", OWN, "--konedrive"], &[]).0, 2);
+    let (_, told) = failed(&bus, &["account", "app-registration", "--client-id", "abc"], &[]);
+    assert!(told.contains("cannot change the app registration of ann@outlook.com: invalid client ID"), "{told}");
+    let said = succeeded(&bus, &["account", "app-registration", "--client-id", OWN, "--tenant", "contoso.onmicrosoft.com"], &[]);
+    assert_eq!(said, "Already on this app registration.\n");
+
+    // Another OneDrive: refused, and the account keeps its registration.
+    let out = signing_in(&["account", "app-registration", "--konedrive"], "code=bob-code").await;
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(err_text(&out).contains("signed in to a different OneDrive than ann@outlook.com"), "{out:?}");
+    assert!(succeeded(&bus, &["account", "list"], &[]).contains("your own"));
+
+    let out = signing_in(&["account", "app-registration", "--konedrive"], "code=ann-code").await;
+    assert!(out.status.success(), "{out:?}");
+    let said = out_text(&out);
+    assert!(said.starts_with("To change the app registration of ann@outlook.com, sign in on the Microsoft sign-in page."), "{said}");
+    assert!(said.contains(DEFAULT_CLIENT_ID), "{said}");
+    assert!(said.ends_with("Signed in with the new app registration.\n"), "{said}");
+    assert_eq!(succeeded(&bus, &["account", "app-registration"], &[]), "KOneDrive's own app registration\n");
 }

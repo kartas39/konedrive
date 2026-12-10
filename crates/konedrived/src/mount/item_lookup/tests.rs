@@ -27,6 +27,7 @@ fn lookup(fixture: &ItemFixture) -> Arc<ItemLookup> {
         Arc::clone(&fixture.place_changes),
         Arc::clone(&fixture.item_handles),
         Arc::clone(&fixture.download_states),
+        Arc::clone(&fixture.directories_with_downloads),
         Arc::clone(&fixture.access_mode_switch),
         Arc::clone(&fixture.running_steps),
         Arc::clone(&fixture.published_plan),
@@ -195,7 +196,7 @@ fn a_node_whose_row_is_gone_is_answered_from_the_file_of_the_handle_the_request_
     let (writer, _) = fixture.item_handles.add_writer(written.local_item_id, open("written.txt"));
     let reader = fixture.item_handles.add_file(OpenItemFile::ReadingBackingFile { item: read.local_item_id, backing_file: open("read.txt") });
     let (others_writer, _) = fixture.item_handles.add_writer(other.local_item_id, open("other.txt"));
-    let not_on_disk = fixture.item_handles.add_file(OpenItemFile::ReadingNotOnDisk { item: written.local_item_id, content: written.local.clone().unwrap().content.unwrap() });
+    let not_on_disk = fixture.item_handles.add_file(OpenItemFile::ReadingNotOnDisk { item: written.local_item_id, content: written.local.clone().unwrap().content.unwrap(), bytes_read: Default::default() });
     let directory = fixture.item_handles.add_directory();
     // Removed while the programs hold them open: the rows are gone, the files are not.
     fixture.remove_here(written.local_item_id);
@@ -467,15 +468,16 @@ fn the_state_attribute_is_the_rows_sync_state_and_whether_it_is_downloading() {
     let key = DownloadKey { item: node, content: file.local.clone().unwrap().content.unwrap() };
     let crate::mount::item_download_states::ItemDownloadStart::Started { run, .. } = fixture.download_states.start_or_join(&key, &DownloadAsker::Read, None) else { panic!("the download starts") };
     assert_eq!(find_xattr(&fixture, &lookup, node, XATTR_STATE).unwrap(), "hydrating");
-    fixture.download_states.finish(&run, Ok(()));
+    fixture.download_states.finish(&run, Ok(())).answer();
     fixture.land_copy(node, b"hello");
     assert_eq!(find_xattr(&fixture, &lookup, node, XATTR_STATE).unwrap(), "hydrated");
     fixture.change_file_here(node, b"changed here");
     assert_eq!(find_xattr(&fixture, &lookup, node, XATTR_STATE).unwrap(), "hydrated", "changed here: on disk still");
-    // What is no file of OneDrive has no state.
+    // What is not in OneDrive has no state; a directory has its own, by what is below it
+    // (`a_directory_is_answered_by_what_is_below_it`).
     let own = fixture.make_own_file("own.txt", b"abc");
-    let docs = fixture.show_onedrive_directory("docs");
-    for node in [own.local_item_id, docs.local_item_id, ROOT] {
+    let made = fixture.make_own_directory("made");
+    for node in [own.local_item_id, made.local_item_id] {
         assert_eq!(errno_of(find_xattr(&fixture, &lookup, node, XATTR_STATE)), Some(Errno::ENODATA));
     }
 }
@@ -501,6 +503,70 @@ fn the_state_attribute_per_case() {
     for file in [&synced, &modified_here, &remote_only] {
         assert_eq!(decide_state_attribute(file.file_sync_state(), true), Some(State::Hydrating));
     }
+}
+
+#[test]
+fn the_state_attribute_of_a_directory_per_case() {
+    let below = |files, online_only_files| CountsBelow { files, online_only_files, unsent_items: 0 };
+    let (empty, on_disk, online_only) = (below(0, 0), below(3, 0), below(3, 2));
+    for is_pinned in [false, true] {
+        for is_downloading_below in [false, true] {
+            for counts in [empty, on_disk, online_only] {
+                assert_eq!(decide_directory_state(false, is_pinned, is_downloading_below, counts), None, "a directory OneDrive has not yet has none");
+                assert_eq!(decide_directory_state(true, is_pinned, true, counts), Some(State::Hydrating), "a download below comes first");
+            }
+        }
+        assert_eq!(decide_directory_state(true, is_pinned, false, online_only), Some(State::OnlineOnly));
+        assert_eq!(decide_directory_state(true, is_pinned, false, on_disk), Some(State::Hydrated), "every file below is on disk");
+    }
+    assert_eq!(decide_directory_state(true, false, false, empty), Some(State::OnlineOnly), "an empty one keeps nothing on this device");
+    assert_eq!(decide_directory_state(true, true, false, empty), Some(State::Hydrated), "unless a pin holds for it");
+}
+
+#[test]
+fn the_sync_mark_of_a_directory_per_case() {
+    for unsent_items_below in [0, 2] {
+        for own in [None, Some(SyncMark::Pending), Some(SyncMark::Uploading), Some(SyncMark::Blocked)] {
+            assert_eq!(decide_directory_sync_mark(own, true, unsent_items_below), Some(SyncMark::Blocked), "an item below is blocked");
+        }
+        assert_eq!(decide_directory_sync_mark(Some(SyncMark::Blocked), false, unsent_items_below), Some(SyncMark::Blocked));
+        assert_eq!(decide_directory_sync_mark(Some(SyncMark::Uploading), false, unsent_items_below), Some(SyncMark::Uploading));
+        assert_eq!(decide_directory_sync_mark(Some(SyncMark::Pending), false, unsent_items_below), Some(SyncMark::Pending));
+    }
+    assert_eq!(decide_directory_sync_mark(None, false, 2), Some(SyncMark::Pending), "items below are unsent");
+    assert_eq!(decide_directory_sync_mark(None, false, 0), None);
+}
+
+#[test]
+fn a_directory_is_answered_by_what_is_below_it() {
+    let fixture = ItemFixture::new();
+    let lookup = lookup(&fixture);
+    let docs = fixture.show_onedrive_directory("docs").local_item_id;
+    let inner = fixture.show_onedrive_directory("docs/inner").local_item_id;
+    let file = fixture.show_onedrive_file("docs/inner/a.txt", b"hello").local_item_id;
+    let empty = fixture.show_onedrive_directory("empty").local_item_id;
+    let state = |node| find_xattr(&fixture, &lookup, node, XATTR_STATE);
+    let sync_mark = |node| find_xattr(&fixture, &lookup, node, XATTR_SYNC);
+    assert_eq!([state(docs), state(inner)].map(Result::unwrap), ["online-only", "online-only"], "a file below is not on disk, at any depth");
+    assert_eq!(state(empty).unwrap(), "online-only", "no file below it");
+    fixture.write_rows(move |store| store.item_store().set_item_pin(empty, true));
+    assert_eq!(state(empty).unwrap(), "hydrated", "a pin holds for it");
+    assert_eq!(errno_of(sync_mark(docs)), Some(Errno::ENODATA), "nothing below is unsent");
+
+    let place = |node, parent, name: &str| (node, Some(ItemPlace { parent_local_item_id: parent, name: name.into() }));
+    let below = fixture.directories_with_downloads.begin(vec![place(inner, docs, "inner"), place(docs, ROOT, "docs"), (ROOT, None)]);
+    assert_eq!(state(docs).unwrap(), "hydrating");
+    drop(below);
+    fixture.land_copy(file, b"hello");
+    assert_eq!([state(docs), state(inner)].map(Result::unwrap), ["hydrated", "hydrated"]);
+
+    fixture.change_file_here(file, b"changed here");
+    assert_eq!([sync_mark(docs), sync_mark(inner)].map(Result::unwrap), ["pending", "pending"]);
+    fixture.published_plan.publish_blocked_below([docs, inner, ROOT].into());
+    assert_eq!(sync_mark(docs).unwrap(), "blocked");
+    let made = fixture.make_own_directory("made").local_item_id;
+    assert_eq!(errno_of(state(made)), Some(Errno::ENODATA), "OneDrive has not the directory yet");
+    assert_eq!(sync_mark(made).unwrap(), "pending", "its own mark");
 }
 
 #[test]
@@ -532,6 +598,25 @@ fn the_pin_attribute_is_the_rows_pin() {
     assert_eq!(find_xattr(&fixture, &lookup, docs.local_item_id, XATTR_PIN).unwrap(), "1");
     assert_eq!(find_xattr(&fixture, &lookup, inside.local_item_id, XATTR_PIN).unwrap(), "1", "a directory's pin holds for what is in it");
     assert_eq!(errno_of(find_xattr(&fixture, &lookup, outside.local_item_id, XATTR_PIN)), Some(Errno::ENODATA));
+}
+
+#[test]
+fn the_pin_attribute_of_a_directory_says_an_exception_below_it() {
+    let fixture = ItemFixture::new();
+    let lookup = lookup(&fixture);
+    let docs = fixture.show_onedrive_directory("docs").local_item_id;
+    let inner = fixture.show_onedrive_directory("docs/inner").local_item_id;
+    let file = fixture.show_onedrive_file("docs/inner/a.txt", b"hello").local_item_id;
+    let beside = fixture.show_onedrive_directory("docs/beside").local_item_id;
+    let pin = |node| find_xattr(&fixture, &lookup, node, XATTR_PIN);
+    fixture.write_rows(move |store| store.item_store().set_item_pin(docs, true));
+    fixture.write_rows(move |store| store.item_store().set_item_pin(file, false));
+    assert_eq!([pin(docs), pin(inner), pin(beside)].map(Result::unwrap), ["partial", "partial", "1"], "every directory above the exception");
+    assert_eq!(errno_of(pin(file)), Some(Errno::ENODATA), "no pin holds for the excepted file");
+    assert_eq!(errno_of(pin(ROOT)), Some(Errno::ENODATA), "nor for the root, whatever is below it");
+
+    fixture.write_rows(move |store| store.item_store().set_item_pin(file, true));
+    assert_eq!([pin(docs), pin(inner)].map(Result::unwrap), ["1", "1"], "pinned again: whole");
 }
 
 #[test]

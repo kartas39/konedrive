@@ -1,144 +1,160 @@
 # Packaging
 
-KOneDrive installs on Fedora as two RPM packages, built from one spec
-(`packaging/rpm/konedrive.spec`) by `scripts/build-rpm.sh`: on the developer's machine, or, for a
-release, by the release workflow, which publishes them on GitHub Releases (`docs/releasing.md`).
-There is no package repository. "Install" and "Upgrading and removing" in `docs/user-guide.md`
-and "Switching from the developer install to the packages" in `docs/developing.md` are the user's
-side of this page.
+KOneDrive installs as two packages, `konedrive` and `konedrive-kde`. They are built for Debian 12
+and 13, Ubuntu 26.04 LTS and 26.10, openSUSE Tumbleweed, Leap 16.0 and 16.1, and Fedora 44 and 45:
+the latest release of each and the one before it, on x86_64 and aarch64. A release has a `.deb` and
+an `.rpm` of each package for each architecture, on GitHub Releases and in the package repository
+on GitHub Pages (§6). Debian 12 has no KDE Frameworks 6, so it gets `konedrive` alone.
+
+How to install, upgrade and remove: [the user guide](../user-guide.md#install). The files, each
+with comments that say what it does and why:
+
+| File | What it is |
+|---|---|
+| `.github/workflows/release.yml` | The release: build, package repository, install check, GitHub Release, Pages |
+| `scripts/build-deb.sh` | A `.deb` of either package |
+| `scripts/build-rpm.sh`, `packaging/rpm/konedrive.spec` | Both RPMs, from the `.deb`s' binaries or from source |
+| `scripts/build-package-repository.sh` | The package repository: both repositories, signed |
+| `scripts/check-packages.sh` | Installs the packages from the repository in a clean container and starts the programs |
+| `scripts/version.sh` | The version of a build ([releasing.md](../releasing.md#the-version)) |
+| `scripts/install-session-files.sh` | The unit, D-Bus and launcher files, with `/usr/bin` paths |
+| `packaging/debian/` | The control files and the maintainer scripts |
+| `packaging/systemd/`, `packaging/dbus/`, `packaging/applications/` | The session's files |
 
 ## 1. The two packages
 
-| Package | Contents | Relations |
-|---|---|---|
-| `konedrive` | `/usr/bin/konedrived`, `/usr/bin/konedrivectl`; the user unit `/usr/lib/systemd/user/konedrived.service`; the D-Bus activation file `/usr/share/dbus-1/services/org.konedrive.Daemon.service`; README, SECURITY.md, LICENSE and `docs/` | `Requires: fuse3`, since every folder is mounted with `fusermount3`; nothing of KDE or Qt; `Conflicts: konedrive-kde` older than itself, since one before 0.2.1 held only the plugins and required no `konedrive`, so that upgrading `konedrive` alone would take the window away |
-| `konedrive-kde` | `/usr/bin/konedrive` (the window); the launcher entry `/usr/share/applications/org.konedrive.KOneDrive.desktop`; the notification events `/usr/share/knotifications6/konedrive.notifyrc`; the Dolphin plugins, `/usr/lib64/qt6/plugins/kf6/overlayicon/konedriveoverlay.so` and `/usr/lib64/qt6/plugins/kf6/kfileitemaction/konedriveactions.so`; LICENSE | `Requires: konedrive` of the same version and release; `Requires:` the Kirigami, Kirigami Addons, KItemModels, KQuickCharts and Qt Quick QML modules and the desktop style of Qt Quick Controls (`kf6-qqc2-desktop-style`), which no library dependency pulls in; `Requires: kf6-kio-core >= 6.21` (K34); `Requires: dolphin`; `Supplements: (konedrive and plasma-workspace)` |
+**`konedrive`** holds the daemon, `konedrivectl`, the window, the user unit, the D-Bus activation
+file and the launcher entry. It needs nothing of KDE or Qt. Two of its dependencies are easy to
+miss: the libraries the window loads with `dlopen`, which no library dependency names, and the
+desktop portal with a backend, whose file chooser picks the folder.
 
-Nothing is installed as a system service and nothing runs as root: the daemon is a user service,
-and `fusermount3`, the setuid program of `fuse3`, is the only privileged program involved.
+**`konedrive-kde`** holds the Dolphin plugins. They link KIO and Qt, so a desktop without Dolphin
+installs `konedrive` alone. The plugins require `konedrive` of their own version, since the D-Bus
+interfaces carry no version ([desktop.md](desktop.md) §2.1). Where Dolphin is, `dnf` and `zypper`
+install `konedrive-kde` along with `konedrive` (`Supplements:`).
 
-There are no icons of our own: the launcher entry, the autostart entry and the tray menu use the
-theme's `folder-cloud`, and the tray shows the theme's icon for each state.
+**Nothing runs as root.** The daemon is a user service, and `fusermount3` of `fuse3` is the only
+privileged program involved.
 
-**Why the desktop is a package of its own.** The daemon and `konedrivectl` are the whole of the
-sync and need nothing of KDE or Qt, so `konedrive` is all that a machine without Plasma installs.
-What belongs to Plasma is `konedrive-kde`: the window, built on Kirigami, and the Dolphin plugins,
-which load into Dolphin. It requires `konedrive` of its own version and release, since the D-Bus
-interfaces carry no version ([desktop.md](desktop.md) §2), so the two are installed and upgraded
-together. From a repository, `Supplements:` has `dnf` install it with `konedrive` on a Plasma
-desktop; from the downloaded files, `dnf install ./konedrive-*.rpm` installs both.
-`sudo dnf remove konedrive-kde` takes the window and the plugins away and leaves the daemon.
+**A package carries only the license.** The documentation is the repository's, on GitHub. The
+launcher entry and the notifications use the theme's `folder-cloud`, and the window's own icons are
+built into the program ([desktop.md](desktop.md) §5).
 
-## 2. What the build does
+## 2. One build for every distribution
 
-`scripts/build-rpm.sh` runs as the user and builds under `target/rpm/` (rpmbuild's `_topdir`), which
-it empties first, so that the output directories hold this build alone. Only `cargo vendor` reaches
-outside it: it fetches the crates from the network, through the user's cargo home.
+Each package is built once per architecture, on the oldest release it serves, on GitHub's runner of
+that architecture. Nothing is cross-compiled, and the same binaries go into the `.deb` and the
+`.rpm`:
 
-1. **Source0** is `git archive` of `HEAD`: the committed tree, never the working tree.
-2. **Source1** holds the crates of that tree's `Cargo.lock` (`cargo vendor --locked`, into
-   `crates-io/`, since the tree has a `vendor/` of its own for `vendor/fuser`) and the
-   `.cargo/config.toml` that `cargo vendor` prints, which points cargo at them. The spec unpacks it
-   into the source tree.
-3. `rpmbuild -ba` builds the binary packages and the source RPM. A local build keeps Cargo's output
-   in `target/rpm-cargo/`, outside the emptied directory, so that only what changed is compiled
-   again; a release's build compiles everything anew.
+- **`konedrive`** is built on Debian 12, which has the oldest glibc (2.36).
+- **`konedrive-kde`** is built on Debian 13, which has the oldest Qt (6.8) and KDE Frameworks
+  (6.13). Qt loads a plugin built with an older Qt 6 and refuses one built with a newer one, so a
+  plugin built on the oldest loads everywhere. Below KDE Frameworks 6.21, "Move to Trash" in the
+  folder downloads the file into the home trash first (K34): Debian 13 and Leap 16.0 have that.
 
-**The version** is the one in `Cargo.toml` (`[workspace.package]`; `scripts/version.sh`,
-`docs/releasing.md`). A release's `X.Y.Z` is given with `--version`, and must be the file's. Any
-other build takes the file's version with a suffix that sorts below it and grows with the history
-(`0.1.2~dev.57`). The script writes it into the copies of `Cargo.toml`, `Cargo.lock` and the spec
-that Source0 holds — the spec's `Version:`, the `commit` and `build_version` globals that `%build`
-hands to Cargo and CMake, and a `%changelog` entry — and stops if a line it rewrites is not there;
-`cargo vendor --locked` stops it if the rewritten lock file does not fit. The spec's `Version:` in
-git is `0.0.0`, which every build writes over.
-
-**Inside the spec:**
-
-- **Rust.** `cargo build --release --offline --locked -p konedrived -p konedrivectl`, with Fedora's
-  `RUSTFLAGS`, and cargo's home and output inside the build directory. The `fault-injection`
-  feature is the VM suite's alone and is never packaged. `--dev-tools` (`rpmbuild --with
-  dev_tools`), never together with `--version`, builds a local development package whose daemon
-  serves the token export ([desktop.md](desktop.md) §2.11); the build checks the binary both ways,
-  and stops if a release build's `konedrived` holds `org.konedrive.TokenExport` or a `--dev-tools`
-  build's does not.
-- **C++.** `app/` and `dolphin/` are configured with Fedora's `%cmake_kf6` (installed under `/usr`,
-  KDE's system directories, tests off), each in its own build directory, and installed with their
-  own CMake install rules. The window is given the version and the commit it shows.
-- **The unit and the activation file** come from `packaging/`, where they serve the developer
-  install: the unit runs `%h/.local/bin/konedrived`, and the D-Bus file's `Exec=` is `/bin/false`,
-  leaving the start to systemd (`SystemdService=konedrived.service`). `%install` rewrites
-  `ExecStart=`, `ExecStopPost=` and `Exec=` to `/usr/bin/konedrived`, and stops if a line it expects
-  is not there, so the two installs keep one set of files and cannot drift apart silently.
-- **`%check`** runs `desktop-file-validate` on the launcher entry. The test suites do not run in the
-  package build: they run in development (`CONTRIBUTING.md`), and the VM suite needs a VM.
-- **No debuginfo packages** (`%global debug_package %{nil}`): the RPMs are installed with a glob over
-  the output directory, which the debuginfo and debugsource packages would match too, and the
-  debugsource one would carry every vendored crate.
-
-Releases are built the same way by `.github/workflows/release.yml`, in a `fedora:44` and a
-`fedora:45` container; each pair is then installed in a clean container of the same Fedora before
-the release is published: `konedrive` first and alone, which must bring in no Qt, and
-`konedrived --version` and `konedrivectl --version` must run; then `konedrive-kde`, and every
-program must find its libraries and the window must come up.
+The RPMs are made from those binaries with no compiler. They serve Fedora and openSUSE both, so
+each of their dependencies names a library, or a package both distributions have. A release's
+`konedrived` must not serve the token export: the RPM's `%check` stops the build if it does
+([desktop.md](desktop.md) §2.5). The release then installs each architecture's packages from the
+package repository it built (§6) in a clean container of every release, where the programs must
+start.
 
 ## 3. The daemon's unit
 
-`konedrived.service` is a user unit of `Type=dbus` with `BusName=org.konedrive.Daemon`:
-
-- **`Restart=on-failure`**, `RestartSec=5`: the daemon exits with a failure when a task it needs is
-  gone, and each start brings every folder up again, so a failure that comes back is tried every few
-  seconds, not in a tight loop.
-- **`ExecStopPost=konedrived --tidy`**, after the daemon's end however it ended: the tidy step takes
-  off a mount the daemon left on a folder and leaves the folder a plain directory without its write
-  bits that shows the downloaded files, and tells KDE's programs to read it again
-  ([mount.md](mount.md) §8; [desktop.md](desktop.md) §10).
-- **`LimitNOFILE=16384`**, well clear of anything the daemon needs.
-- `WantedBy=default.target`; the package enables nothing: D-Bus starts the daemon on demand.
+`konedrived.service` is a user unit, which D-Bus starts at the first call. The packages enable
+nothing. When the daemon exits with a failure, systemd starts it again after 5 seconds. After its
+end, however it ended, `konedrived --tidy` takes off a mount it left ([mount.md](mount.md) §8).
 
 ## 4. Install, upgrade and removal
 
-The scriptlets are `konedrive`'s, the systemd user-unit macros alone; `konedrive-kde` has none.
+Only `konedrive` has scripts: the RPM's systemd user-unit macros, and the same by hand in the
+`.deb`'s `postinst` and `prerm`, since Debian 12's debhelper cannot restart user units. They reach
+every logged-in user's manager, and do nothing where systemd does not run. A first install starts
+nothing, an upgrade restarts a daemon that runs, and a removal stops it.
 
-| When | `konedrived.service`, per user |
-|---|---|
-| First install | `%systemd_user_post`, which starts nothing: D-Bus starts the daemon on the first call of the window or `konedrivectl` |
-| Upgrade | restarted when the transaction ends, for every logged-in user whose daemon runs (`%systemd_user_postun_with_restart`) |
-| Removal | stopped and disabled for every logged-in user (`%systemd_user_preun`) |
+**An upgrade** takes the folder away while the daemon restarts (F296). Until the new daemon has
+mounted it again, the folder shows only what is on disk and takes no change, and a program that
+held a file of it open gets an error. A running window restarts itself as the new program
+([desktop.md](desktop.md) §4). The package manager cannot warn first, so the user guide says to
+close such programs before upgrading.
 
-**What an upgrade costs.** The daemon is restarted so that the new binary runs. While it restarts
-the folder is not served (F296): the stopping daemon takes its mount off, and until the new one has
-mounted the folder again it is the backing directory, which shows only what is on disk and takes
-nothing. A program that held a file of the folder open gets an error from it. The new daemon mounts
-the folder again and tells KDE's programs to list it again. A running window restarts itself as the
-installed program once the daemon is back ([desktop.md](desktop.md) §4, "After an update"). `dnf`
-asks once for the whole transaction, so the package cannot warn first: the user guide says to close
-programs that have files of the folder open before upgrading.
-
-**What removal leaves.** Each user's `config.toml`, stores, KWallet entries and folders stay. The
-daemon is stopped, so each folder is left the backing directory without its write bits, showing the
-downloaded files, and `konedrivectl`, which could forget it and give the write bits back, goes with
-the package. So `konedrivectl --account <account> sync forget` comes first, for every account's
-folder; the package cannot refuse (R3).
+**A removal** leaves each user's settings, stores, refresh tokens and folders. Each folder is left
+read-only, showing its downloaded files, and `konedrivectl`, which could give the write bits back,
+is gone. So the user guide says to disconnect every account first; the package cannot refuse
+(R3).
 
 ## 5. The developer install and the packages
 
-`scripts/dev-install.sh` builds with the `dev-tools` feature and installs for the user alone. The
-two installs must not be used together: each file of the developer install takes precedence over
-the package's.
+`scripts/dev-install.sh` installs for the user alone, and each of its files takes precedence over
+the package's:
 
 | Developer install | Takes precedence over |
 |---|---|
-| `~/.config/systemd/user/konedrived.service`, running `~/.local/bin/konedrived` | `/usr/lib/systemd/user/konedrived.service` |
-| `~/.local/share/dbus-1/services/org.konedrive.Daemon.service` | `/usr/share/dbus-1/services/org.konedrive.Daemon.service` |
-| `~/.local/bin/konedrive*`, ahead of `/usr/bin` on the usual `PATH` | `/usr/bin/konedrive*` |
-| `~/.local/share/applications/org.konedrive.KOneDrive.desktop`, `~/.local/share/knotifications6/konedrive.notifyrc` | the package's in `/usr/share` |
-| Dolphin plugins installed for the user by hand, with `QT_PLUGIN_PATH` | the `konedrive-kde` plugins |
+| `~/.config/systemd/user/konedrived.service` | `/usr/lib/systemd/user/konedrived.service` |
+| `~/.local/share/dbus-1/services/org.konedrive.Daemon.service` | `/usr/share/dbus-1/services/…` |
+| `~/.local/bin/konedrive*`, ahead on the usual `PATH` | `/usr/bin/konedrive*` |
+| `~/.local/share/applications/org.konedrive.KOneDrive.desktop` | the package's in `/usr/share` |
+| Dolphin plugins installed by hand, with `QT_PLUGIN_PATH` | the `konedrive-kde` plugins |
 
-So the switch removes the developer install first. `scripts/dev-uninstall.sh`, as the user,
-disables the user unit, removes exactly the files `scripts/dev-install.sh` installs, stops the
-daemon, and reloads the user's systemd and D-Bus. It leaves the settings, the stores, the refresh
-tokens and the folders alone, so the packaged daemon starts where this one stopped. It points the
-"Start at login" entry at `/usr/bin/konedrive`, points out per-user Dolphin plugins without removing
-them, and says to restart a window that still runs the removed program. Then `sudo dnf install` of
-both RPMs. Nothing of the developer install needs root to remove.
+So the two must not be used together. `scripts/dev-uninstall.sh` removes the developer install and
+keeps the settings, the stores, the refresh tokens and the folders, so the packaged daemon starts
+where the other stopped
+([developing.md](../developing.md#switching-from-the-developer-install-to-the-packages)).
+
+## 6. The package repository
+
+One site on GitHub Pages, `https://kartas39.github.io/konedrive/`, holds two repositories: an
+rpm-md one for Fedora and openSUSE, and an apt one for Debian and Ubuntu, each with both
+architectures. A person adds it once, as [the user guide](../user-guide.md#install) says, and the
+system's updates bring every release after that.
+
+| Path | What it is |
+|---|---|
+| `konedrive.asc` | The public key |
+| `rpm/konedrive.repo` | What `dnf config-manager addrepo` and `zypper addrepo` add |
+| `rpm/*.rpm`, `rpm/repodata/` | The RPMs, and createrepo_c's metadata with `repomd.xml.asc` |
+| `deb/konedrive.sources` | The apt source (deb822), with `Signed-By` |
+| `deb/pool/main/`, `deb/dists/stable/` | The `.deb` files; `Release`, `InRelease`, `Release.gpg` and the `Packages` of `main` for `amd64` and `arm64` |
+
+**Made by the release, of its own packages**: nothing is built twice. The release's `repository`
+job runs `scripts/build-package-repository.sh` on this run's packages and on those of the two
+releases before it, from 0.3.0 on, which it downloads from their release pages: about 260 MB of
+the 1 GB a Pages site may hold, and a version or two to go back to. The site is built anew each
+time and deployed from an artifact (`actions/deploy-pages`), so no branch keeps the packages'
+history.
+
+**One suite for every release.** The `.deb` files serve Debian 12 and 13 and both Ubuntu releases
+alike, so apt has one suite, `stable`, with one component, `main`. On Debian 12 `konedrive-kde` is
+in the index but cannot be installed, since KDE Frameworks 6 are not there; nothing pulls it in. The
+RPMs serve Fedora and openSUSE alike (§2), so one rpm-md repository holds both architectures, and
+each machine takes its own.
+
+**Signed with a key made for KOneDrive's packages alone**: RSA 4096, for signing only, with no
+expiry. An expiry would make every user import the key again, which no package manager does by
+itself; a key that leaks is revoked instead. Where the key is kept:
+[releasing.md](../releasing.md#the-signing-key).
+
+- Every RPM carries a signature (`rpmsign`), and the RPMs on the release page are the same files.
+- `repomd.xml` has a detached signature, `repomd.xml.asc`. `konedrive.repo` makes dnf and zypper
+  check it and every package.
+- apt's `Release` is signed as `InRelease` and `Release.gpg`. A `.deb` carries no signature: apt
+  checks it against its hash in the signed `Release`, as Debian's own repositories have it.
+
+**Caches.** GitHub Pages lets a cache keep a file for 10 minutes, so for those minutes after a
+deploy a client may read either the new site's files or the old one's.
+
+- apt reads each index by its hash (`Acquire-By-Hash`), and createrepo_c puts the hash in each
+  metadata file's name. So a new `InRelease` or `repomd.xml` never meets an older file.
+- An old `InRelease` or `repomd.xml` still finds its files: the build fetches those the published
+  one names from the live site, checks each against its hash, and keeps them beside the new ones.
+  When it cannot (the first publish, the site out of reach), it builds the site without them and
+  says so in the log; the release goes on.
+- The build stops if an index the new `Release` names is not there by its hash.
+- Only a `repomd.xml` and its signature from different sites can disagree for those minutes, and
+  dnf or zypper then reports a bad signature until its next refresh.
+
+**Checked before it is published.** The release installs each architecture's packages from the
+site in a clean container of every release (`scripts/check-packages.sh`). The site is served over
+HTTP there, and the repository is added as the user guide adds it, so the package manager checks
+every signature. A dry run builds and checks the same site, signed with a key made for the run
+alone: the release key is read only by a tag's run.

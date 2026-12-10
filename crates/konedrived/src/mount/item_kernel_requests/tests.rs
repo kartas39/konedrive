@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use fuser::FileType;
 use konedrive_fs::placeholder::XATTR_ITEM_ID;
-use konedrive_tree::{ContentPresence, ContentVersion, ItemPlace};
+use konedrive_tree::{ContentPresence, ContentVersion, ItemPlace, ItemVersions, StepCommitOutcome};
 
 use super::*;
 use crate::folder::disk::HOLDING;
@@ -55,6 +55,7 @@ impl Requests {
             Arc::clone(&fixture.place_changes),
             Arc::clone(&fixture.item_handles),
             Arc::clone(&fixture.download_states),
+            Arc::clone(&fixture.directories_with_downloads),
             Arc::clone(&fixture.access_mode_switch),
             Arc::clone(&fixture.running_steps),
             Arc::clone(&fixture.published_plan),
@@ -76,11 +77,13 @@ impl Requests {
             crate::status::report::Report::nowhere(),
             fixture.folder(),
         ));
-        let landing = Arc::new(ItemDownloadLanding::new(Arc::clone(&fixture.place_changes), fixture.store.clone(), Arc::clone(&fixture.running_steps), Arc::clone(&fixture.mount_take_down)));
+        let landing = Arc::new(ItemDownloadLanding::new(Arc::clone(&fixture.place_changes), fixture.store.clone(), Arc::clone(&fixture.mount_take_down)));
         let downloader = Arc::new(ItemDownloader::new(
             Arc::clone(&fixture.backing_directory),
             Arc::clone(&fixture.download_states),
+            Arc::clone(&fixture.directories_with_downloads),
             landing,
+            Arc::clone(&fixture.running_steps),
             Arc::clone(&fixture.inotify_bridge),
             Arc::clone(&fixture.write_operation_thread),
             source,
@@ -105,6 +108,7 @@ impl Requests {
             free_up,
             Arc::clone(&fixture.access_mode_switch),
             fixture.store.clone(),
+            DOWNLOAD_AFTER,
         ));
         Requests { requests, write_operations, fixture }
     }
@@ -498,16 +502,16 @@ fn a_read_of_a_file_not_on_disk_reads_its_rows_on_the_mounts_thread_and_fetches_
     assert_eq!((range.item, range.from, range.end), (file, 0, 4096));
     assert_eq!(Some(&range.source.onedrive_item), row.onedrive_item.as_ref());
     assert_eq!(range.source.content, local_content(&row));
-    assert_eq!(range.download_at_threshold, ItemToDownload { item: file, onedrive_item: row.onedrive_item.clone().unwrap(), content: local_content(&row) });
+    assert_eq!(range.download_when_due, ItemToDownload { item: file, onedrive_item: row.onedrive_item.clone().unwrap(), content: local_content(&row) });
     assert!(mount.list_fetched_ranges().is_empty(), "the mount's thread fetches nothing");
 
-    // Fetched on the runtime. Below the threshold no download is started.
+    // Fetched on the runtime. Below `download_after` no download is due.
     assert_eq!(mount.fetch(range).unwrap(), &content[..4096]);
     assert_eq!(mount.list_fetched_ranges(), [(0, Some(4096))]);
     assert!(!mount.fixture.download_states.is_downloading(file));
     assert_eq!(mount.row(file).content_presence, ContentPresence::NotOnDisk);
 
-    // The threshold reached: the whole file is downloaded, and no read waits for it.
+    // `download_after` reached: the whole file is downloaded, and no read waits for it.
     assert_eq!(mount.read(opened.fh, 4096, DOWNLOAD_AFTER as u32).unwrap(), &content[4096..4096 + DOWNLOAD_AFTER as usize]);
     mount.wait_until_on_disk(file);
     assert_eq!(mount.fixture.read_disk_file("big.bin").as_deref(), Some(&content[..]));
@@ -532,6 +536,20 @@ fn a_read_of_a_small_file_not_on_disk_downloads_it_once_all_of_it_was_read() {
     assert_eq!(mount.read(fh, 4, 100).unwrap(), b"456789", "the read ends at the content's end");
     mount.wait_until_on_disk(file);
     assert_eq!(mount.fixture.read_disk_file("small.txt").as_deref(), Some(&b"0123456789"[..]));
+}
+
+/// No read of an empty file asks for a byte: its open is all a program does with it, and
+/// 0 bytes of 0 is the whole file (#358).
+#[test]
+fn an_open_of_an_empty_file_not_on_disk_downloads_it() {
+    let mount = Requests::new();
+    let file = mount.fixture.show_onedrive_file("empty.txt", b"").local_item_id;
+    assert_eq!(mount.row(file).content_presence, ContentPresence::NotOnDisk);
+    let fh = mount.open_to_read(file).unwrap().fh;
+    mount.wait_until_on_disk(file);
+    assert_eq!(mount.fixture.read_disk_file("empty.txt").as_deref(), Some(&b""[..]));
+    mount.release(fh);
+    mount.fixture.assert_rows_and_disk_agree();
 }
 
 #[test]
@@ -1092,8 +1110,8 @@ fn a_read_through_a_handle_is_never_answered_from_a_download_of_another_content(
     let file = row.local_item_id;
     let fh = mount.open_to_read(file).unwrap().fh;
 
-    // The program reads the first MiB as ranges, which reaches the threshold: the whole
-    // file is downloaded, and what OneDrive answers that download is the other content.
+    // The program reads the first MiB as ranges, which makes the whole download due: the
+    // whole file is downloaded, and what OneDrive answers that download is the other content.
     assert!(mount.read(fh, 0, DOWNLOAD_AFTER as u32).unwrap().iter().all(|byte| *byte == b'a'));
     let key = DownloadKey { item: file, content: local_content(&row) };
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -1122,7 +1140,7 @@ fn a_read_through_a_handle_is_never_answered_from_a_download_of_another_content(
 }
 
 #[test]
-fn a_read_past_the_threshold_starts_no_download_again_while_downloads_end_without_landing() {
+fn a_due_whole_download_is_not_started_again_while_downloads_end_without_landing() {
     let mount = Requests::new();
     let content = vec![b'a'; 2 << 20];
     let file = mount.fixture.show_onedrive_file("big.bin", &content).local_item_id;
@@ -1133,13 +1151,61 @@ fn a_read_past_the_threshold_starts_no_download_again_while_downloads_end_withou
 
     assert_eq!(mount.read(fh, 0, DOWNLOAD_AFTER as u32).unwrap().len(), DOWNLOAD_AFTER as usize);
     mount.wait_until_not_downloading(file);
-    assert_eq!(count_whole_fetches(), 1, "the threshold starts the download");
+    assert_eq!(count_whole_fetches(), 1, "the due whole download starts");
     for read in 0..5u64 {
         assert_eq!(mount.read(fh, DOWNLOAD_AFTER + read * 4096, 4096).unwrap().len(), 4096);
         mount.wait_until_not_downloading(file);
     }
     assert_eq!(count_whole_fetches(), 1, "the reads that follow start none");
     assert_eq!(mount.fixture.read_disk_file("big.bin").as_deref(), Some(&b"nobody's"[..]));
+}
+
+/// Each open counts the bytes read through it, and the reads of separate opens never add
+/// up, whether one comes after the other or both are open at once: the count lives as long
+/// as its open.
+#[test]
+fn the_reads_of_separate_opens_of_a_file_do_not_add_up() {
+    let mount = Requests::new();
+    let file = mount.fixture.show_onedrive_file("big.bin", &vec![b'a'; 2 << 20]).local_item_id;
+    let count_whole_fetches = || mount.list_fetched_ranges().into_iter().filter(|fetch| fetch.1.is_none()).count();
+    // More than half of `download_after` through each: two of them would reach it.
+    let more_than_half = DOWNLOAD_AFTER as u32 / 2 + 1;
+    let (one, other) = (mount.open_to_read(file).unwrap().fh, mount.open_to_read(file).unwrap().fh);
+    assert_eq!(mount.read(one, 0, more_than_half).unwrap().len(), more_than_half as usize);
+    assert_eq!(mount.read(other, 0, more_than_half).unwrap().len(), more_than_half as usize);
+    mount.release(one);
+    let after = mount.open_to_read(file).unwrap().fh;
+    assert_eq!(mount.read(after, 0, more_than_half).unwrap().len(), more_than_half as usize);
+    mount.wait_until_not_downloading(file);
+    assert_eq!((count_whole_fetches(), mount.row(file).content_presence), (0, ContentPresence::NotOnDisk), "no open reached `download_after` by itself");
+
+    // One of them reads on, and reaches it.
+    assert_eq!(mount.read(other, more_than_half as u64, more_than_half).unwrap().len(), more_than_half as usize);
+    mount.wait_until_on_disk(file);
+    assert_eq!(count_whole_fetches(), 1);
+}
+
+/// An open reads the content it was opened as, and counts toward that content's whole
+/// download alone: once the folder shows a new content, a read through it is refused and
+/// counts nothing, and an open of the new content counts from nothing.
+#[test]
+fn an_open_counts_toward_the_content_it_was_opened_as_alone() {
+    let mount = Requests::new();
+    let file = mount.fixture.show_onedrive_file("big.bin", &vec![b'a'; 2 << 20]).local_item_id;
+    let count_whole_fetches = || mount.list_fetched_ranges().into_iter().filter(|fetch| fetch.1.is_none()).count();
+    let old = mount.open_to_read(file).unwrap().fh;
+    let Ok(ReadAnswer::Range(range)) = mount.decide_read(old, 0, 4096) else { panic!("a range to fetch") };
+    assert_eq!(range.download_when_due.content, local_content(&mount.row(file)), "its whole download is of the content opened");
+    assert_eq!(mount.read(old, 0, DOWNLOAD_AFTER as u32 - 1).unwrap().len(), DOWNLOAD_AFTER as usize - 1);
+
+    // A listing's step takes OneDrive's new content.
+    let versions = ItemVersions::of(&mount.fixture.list_onedrive_file("big.bin", &vec![b'b'; 2 << 20]));
+    assert_eq!(mount.fixture.write_rows(move |store| store.item_store().commit_take_onedrive_content(&versions, None)), StepCommitOutcome::Written);
+    assert_eq!(mount.read(old, DOWNLOAD_AFTER - 1, 4096).err(), Some(Errno::ESTALE));
+    let new = mount.open_to_read(file).unwrap().fh;
+    assert_eq!(mount.read(new, 0, 4096).unwrap(), vec![b'b'; 4096]);
+    mount.wait_until_not_downloading(file);
+    assert_eq!(count_whole_fetches(), 0, "nothing read of the old content counts toward the new one");
 }
 
 #[test]
@@ -1247,7 +1313,7 @@ fn a_read_of_a_content_onedrive_answered_with_another_once_asks_anew_and_succeed
     let key = DownloadKey { item: file, content: local_content(&row) };
     let fh = mount.open_to_read(file).unwrap().fh;
 
-    // The first MiB as ranges; the threshold starts the download, whose one answer
+    // The first MiB as ranges make the whole download due; it starts, and its one answer
     // states another content.
     assert!(mount.read(fh, 0, DOWNLOAD_AFTER as u32).unwrap().iter().all(|byte| *byte == b'a'));
     mount.wait_until_not_downloading(file);
@@ -1292,7 +1358,7 @@ fn every_read_is_stale_and_costs_one_asking_while_onedrive_states_another_conten
     let fh = mount.open_to_read(file).unwrap().fh;
     assert_eq!(mount.read(fh, 0, DOWNLOAD_AFTER as u32).map(|bytes| bytes.len()), Ok(DOWNLOAD_AFTER as usize));
     mount.wait_until_not_downloading(file);
-    assert_eq!(source.count_fetches(), 1, "the download the threshold started");
+    assert_eq!(source.count_fetches(), 1, "the whole download that was due");
     let ranges = mount.list_fetched_ranges().len();
 
     for (read, offset) in [0u64, 1 << 20, (SIZE - 16) as u64].into_iter().enumerate() {

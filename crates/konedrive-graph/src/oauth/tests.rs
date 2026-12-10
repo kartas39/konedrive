@@ -5,9 +5,29 @@ use super::*;
 fn client() -> OAuthClient {
     OAuthClient::new(
         reqwest::Client::new(),
-        Endpoints::microsoft(),
+        Endpoints::microsoft().authority("common"),
         "0f8fad5b-d9cb-469f-a165-70867728950e".into(),
     )
+}
+
+/// Each kind of tenant signs in under its own address, and the tenant is one path segment
+/// whatever it holds.
+#[test]
+fn each_tenant_has_its_own_authority() {
+    let endpoints = Endpoints::microsoft();
+    let authority = |tenant: &str| endpoints.authority(tenant).to_string();
+    assert_eq!(authority("common"), "https://login.microsoftonline.com/common/oauth2/v2.0/");
+    assert_eq!(authority("consumers"), "https://login.microsoftonline.com/consumers/oauth2/v2.0/");
+    assert_eq!(
+        authority("72f988bf-86f1-41af-91ab-2d7cd011db47"),
+        "https://login.microsoftonline.com/72f988bf-86f1-41af-91ab-2d7cd011db47/oauth2/v2.0/"
+    );
+    assert_eq!(authority("contoso.onmicrosoft.com"), "https://login.microsoftonline.com/contoso.onmicrosoft.com/oauth2/v2.0/");
+    assert_eq!(authority("a/b?c"), "https://login.microsoftonline.com/a%2Fb%3Fc/oauth2/v2.0/");
+    let pkce = Pkce::from_verifier("verifier".into());
+    let url = OAuthClient::new(reqwest::Client::new(), endpoints.authority("consumers"), "cid".into())
+        .authorize_url("http://localhost:1", &pkce, "s");
+    assert_eq!(url.as_str().split('?').next().unwrap(), "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize");
 }
 
 #[test]
@@ -73,18 +93,18 @@ use serde_json::json;
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-fn mock_client(server: &MockServer) -> OAuthClient {
+fn mock_endpoints(server: &MockServer) -> Endpoints {
     let base = Url::parse(&format!("{}/", server.uri())).unwrap();
-    OAuthClient::new(
-        reqwest::Client::new(),
-        Endpoints { authority: base.clone(), graph: base },
-        "cid".into(),
-    )
+    Endpoints { login: base.clone(), graph: base }
+}
+
+fn mock_client(server: &MockServer) -> OAuthClient {
+    OAuthClient::new(reqwest::Client::new(), mock_endpoints(server).authority("common"), "cid".into())
 }
 
 async fn mock_token(server: &MockServer, status: u16, body: serde_json::Value) {
     Mock::given(method("POST"))
-        .and(path("/token"))
+        .and(path("/common/oauth2/v2.0/token"))
         .respond_with(ResponseTemplate::new(status).set_body_json(body))
         .expect(1)
         .mount(server)
@@ -95,7 +115,7 @@ async fn mock_token(server: &MockServer, status: u16, body: serde_json::Value) {
 async fn exchange_code_posts_pkce_verifier_and_parses_tokens() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/token"))
+        .and(path("/common/oauth2/v2.0/token"))
         .and(body_string_contains("grant_type=authorization_code"))
         .and(body_string_contains("code=the-code"))
         .and(body_string_contains("code_verifier=the-verifier"))
@@ -113,6 +133,22 @@ async fn exchange_code_posts_pkce_verifier_and_parses_tokens() {
     assert_eq!(tokens.access_token, "AT");
     assert_eq!(tokens.expires_in, 3600);
     assert_eq!(tokens.refresh_token.as_deref(), Some("RT"));
+}
+
+/// The exchange and the refresh go to the token endpoint of the client's own tenant.
+#[tokio::test]
+async fn token_requests_go_to_the_tenants_endpoint() {
+    let server = MockServer::start().await;
+    let tokens = json!({"token_type": "Bearer", "access_token": "AT", "expires_in": 3600, "refresh_token": "RT"});
+    Mock::given(method("POST"))
+        .and(path("/contoso.onmicrosoft.com/oauth2/v2.0/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(tokens))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let client = OAuthClient::new(reqwest::Client::new(), mock_endpoints(&server).authority("contoso.onmicrosoft.com"), "cid".into());
+    client.exchange_code("the-code", "the-verifier", "http://localhost:1").await.unwrap();
+    client.refresh("RT").await.unwrap();
 }
 
 #[tokio::test]
@@ -141,11 +177,6 @@ async fn server_errors_are_transient() {
 
 #[tokio::test]
 async fn a_token_endpoint_that_does_not_answer_is_unreachable() {
-    let base = Url::parse("http://127.0.0.1:9/").unwrap();
-    let client = OAuthClient::new(
-        reqwest::Client::new(),
-        Endpoints { authority: base.clone(), graph: base },
-        "cid".into(),
-    );
+    let client = OAuthClient::new(reqwest::Client::new(), Url::parse("http://127.0.0.1:9/common/oauth2/v2.0/").unwrap(), "cid".into());
     assert!(matches!(client.refresh("RT").await, Err(OAuthError::Unreachable(message)) if message.starts_with("cannot reach Microsoft")));
 }

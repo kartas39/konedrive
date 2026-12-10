@@ -61,10 +61,20 @@
 //! **The stop.** When `stop` comes the loop itself ends its steps and then returns:
 //! `SendingHolds::set_stopping`; `RunningSteps::abort_requests` — the tasks of the steps
 //! towards the network and of the rows whose request or hash is in flight, none of which
-//! has written anything; a step whose commit has begun (`RunningSteps::begin_commit`,
-//! said by its runner) is left, as every step towards the folder is; then it goes on
-//! taking and settling the outcomes of the steps that still run, until none does
-//! (`RunningSteps::count_steps_to_settle`). Nobody else ends a step.
+//! has written anything, and every download withdrawn (`WithdrawalCause::SyncStopped`),
+//! which ends its step at once but where its landing has begun; a step whose commit has
+//! begun (`RunningSteps::begin_commit`, said by its runner) is left, as every step towards
+//! the folder is; then it goes on taking and settling the outcomes of the steps that
+//! still run, until none does (`RunningSteps::count_steps_to_settle`). Nobody else ends
+//! a step.
+//!
+//! **A pin taken off.** Every round that makes a plan first withdraws the running
+//! downloads whose file no pin holds any more, as the stop withdraws a download, and
+//! lets go the unfinished files the plan's downloads left of such files
+//! ([`give_up_unpinned_downloads`](SyncPlanTask::give_up_unpinned_downloads)): an unpin,
+//! and a free-up, which unpins first, wake such a round (`WakeCause::UserAnswered`); the
+//! steps of the last plan left to start are replaced by its plan's. A download that
+//! comes to its landing before that lands nothing for the plan (`ItemDownloader::land`).
 //!
 //! **Tested without the rest**, over the fixture (`mount::item_fixture`) with its stand-in
 //! for the runners (`step_runners_stand_in`), its poll handle and a clock the test
@@ -78,6 +88,7 @@
 // test: what_a_settlement_wrote_is_announced_and_the_conflicts_counted_again_unless_the_loop_is_stopping
 // test: a_download_that_would_not_leave_the_free_space_kept_is_held_and_said
 // test: the_pool_reaches_its_ceiling_while_there_is_work_beyond_its_slots_and_not_without
+// test: the_folders_above_a_blocked_item_with_a_mark_are_blocked_and_none_above_one_left_here
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -90,7 +101,7 @@ use konedrive_tree::{FolderStep, FullListingCause, LocalItemId, OneDriveStep, Pl
 use tokio_util::sync::CancellationToken;
 
 use crate::sync_parts::published_plan::{decide_is_shown_blocked, ItemAnswer, PublishedPlan};
-use crate::sync_parts::running_steps::{RunningStep, RunningSteps, StepClass};
+use crate::sync_parts::running_steps::{RunningStep, RunningSteps, StepClass, WithdrawalCause};
 use crate::sync_parts::step_outcome::{StepFailure, StepObstacle, StepOutcome, StepRefusal};
 use crate::sync_parts::sync_plan_wake::{SyncPlanWake, WakeCause};
 use crate::mount::StartCheckFindings;
@@ -313,7 +324,7 @@ pub(crate) fn decide_round(causes: &BTreeSet<WakeCause>, settled: SettledSteps, 
 }
 
 /// What the end of a step's task that answered no outcome is settled as: nothing for a
-/// task that was aborted (a stop: `RunningSteps::abort_requests` took its step off
+/// task that was aborted (a stop, `RunningSteps::abort_requests`, took its step off
 /// already), a failure for any other end — a panic of the runner —, so that the step
 /// ends, counts a try and waits. Pure.
 pub(crate) fn decide_outcome_of_ended_task(is_cancelled: bool, detail: String) -> Option<StepOutcome> {
@@ -385,6 +396,8 @@ impl SyncPlanTask {
             let mut has_made_plan = false;
             match decide_round(&causes, settled, steps_left_to_start.len()) {
                 RoundDecision::MakePlan => {
+                    // First of all, before anything the round waits for: the plan it makes downloads no file no pin holds for.
+                    self.give_up_unpinned_downloads().await;
                     let now = (parts.clock)();
                     if now.saturating_sub(old_openings_forgotten_at) >= OLD_OPENINGS_FORGOTTEN_EVERY {
                         parts.session_cancellations.forget_old_openings().await;
@@ -557,6 +570,48 @@ impl SyncPlanTask {
             }
         }
         self.start_session_cancellations(stop);
+    }
+
+    /// Gives up the downloads of the plan whose file no pin holds any more, first in every
+    /// round that makes a plan: after an unpin, and a free-up, which unpins first
+    /// (`WakeCause::UserAnswered`), at once. Which files of the running downloads a pin
+    /// still holds is read in one read of the store (`ItemReader::is_pinned`); the others
+    /// are withdrawn (`RunningSteps::withdraw_downloads`, `WithdrawalCause::PinTakenOff`):
+    /// each download gives the plan's asking up, aborted where the plan alone asked for it,
+    /// nothing of it kept, and gone on with where a read, an open for writing or
+    /// `Files.Hydrate` asked for it too, which then lands for them; its step ends as
+    /// `NotRun(SendingStopped)` and is settled. One whose landing has begun is waited for:
+    /// the landing asks the pin itself (`ItemDownloader::land`). A download waiting at the
+    /// pool is a running step too. Then the
+    /// unfinished files the plan's downloads left of files no pin holds for — after a
+    /// pause, a failure — are let go (`StepRunners::forget_unpinned_unfinished_files`).
+    /// The steps of the last plan not started yet are replaced by the plan this round
+    /// makes, which plans no download of these files. A read that fails gives up nothing:
+    /// the next round that makes a plan reads again.
+    async fn give_up_unpinned_downloads(&self) {
+        let parts = &self.parts;
+        let downloads: Vec<LocalItemId> = parts.running_steps.list_steps().into_iter().filter(|step| step.class == StepClass::Download).map(|step| step.item).collect();
+        if !downloads.is_empty() {
+            let read = move |items: &konedrive_tree::ItemReader<'_>| {
+                let mut unpinned = BTreeSet::new();
+                for item in downloads {
+                    if !items.is_pinned(item)? {
+                        unpinned.insert(item);
+                    }
+                }
+                Ok(unpinned)
+            };
+            match parts.store.read_items(read).await {
+                Ok(unpinned) => {
+                    let given_up = parts.running_steps.withdraw_downloads(&unpinned, WithdrawalCause::PinTakenOff);
+                    if !given_up.is_empty() {
+                        tracing::info!("{}: {} download(s) of files no pin holds any more are given up", parts.folder.display(), given_up.len());
+                    }
+                }
+                Err(error) => tracing::warn!("cannot read which downloads of {} a pin still holds: {error}", parts.folder.display()),
+            }
+        }
+        (parts.step_runners.forget_unpinned_unfinished_files)().await;
     }
 
     /// Cancels the upload sessions left to cancel, removes the items uploads left with
@@ -1019,7 +1074,7 @@ impl SyncPlanTask {
         // What the mark of an item is answered from changes with the answers: the items whose answer turned to or from "blocked" are said to whoever watches the folder.
         let has_refusal_for_good = |item: &LocalItemId| round.memories.get(item).is_some_and(|memory| memory.refusal.is_some());
         let answers_before = parts.published_plan.list_answers();
-        let marks_changed: Vec<LocalItemId> = answers_before
+        let mut marks_changed: Vec<LocalItemId> = answers_before
             .keys()
             .chain(answers.keys())
             .copied()
@@ -1027,6 +1082,11 @@ impl SyncPlanTask {
             .into_iter()
             .filter(|item| decide_is_shown_blocked(answers_before.get(item), has_refusal_for_good(item)) != decide_is_shown_blocked(answers.get(item), has_refusal_for_good(item)))
             .collect();
+        // And a folder's mark says "blocked" by what is below it: the directories above a blocked item turn with it.
+        let blocked: Vec<LocalItemId> = answers.keys().chain(round.memories.keys()).copied().collect::<BTreeSet<LocalItemId>>().into_iter().filter(|item| decide_is_shown_blocked(answers.get(item), has_refusal_for_good(item))).collect();
+        if let Some(blocked_below) = find_directories_above_blocked(&parts.store, blocked).await {
+            marks_changed.extend(parts.published_plan.publish_blocked_below(blocked_below));
+        }
         parts.published_plan.publish(answers);
         parts.published_plan.publish_unsent_not_to_send_count(round.unsent_not_to_send_count);
         if !marks_changed.is_empty() {
@@ -1073,6 +1133,29 @@ impl SyncPlanTask {
             }
         }
     }
+}
+
+
+/// The directories above each of `blocked` that the folder shows, is unsent and is not left
+/// here — what a sync mark is shown on (`decide_sync_mark`) —, in one read of the rows; none
+/// to read for none blocked.
+/// `None` when the rows cannot be read: the directories published before stay.
+async fn find_directories_above_blocked(store: &Store, blocked: Vec<LocalItemId>) -> Option<BTreeSet<LocalItemId>> {
+    if blocked.is_empty() {
+        return Some(BTreeSet::new());
+    }
+    let read = store.read_items(move |reader| {
+        let mut directories = BTreeSet::new();
+        for item in blocked {
+            let row = reader.find_item(item)?;
+            let has_mark = row.is_some_and(|row| row.local.is_some() && row.unsent_since.is_some()) && !reader.is_ignored(item)?;
+            if has_mark {
+                directories.extend(reader.list_directories_above(item)?.into_iter().map(|directory| directory.local_item_id));
+            }
+        }
+        Ok(directories)
+    });
+    read.await.inspect_err(|error| tracing::warn!("the folders above the blocked items could not be read: {error}")).ok()
 }
 
 #[cfg(test)]

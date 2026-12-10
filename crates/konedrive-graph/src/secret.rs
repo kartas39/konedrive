@@ -48,7 +48,8 @@ impl MemoryStore {
         store
     }
 
-    /// Simulates a locked wallet whose unlock prompt the user refuses.
+    /// Simulates a locked wallet whose unlock prompt the user refuses: nothing is read or
+    /// stored.
     pub fn set_locked(&self, locked: bool) {
         *crate::lock(&self.locked) = locked;
     }
@@ -73,6 +74,9 @@ impl SecretStore for MemoryStore {
     }
 
     async fn store(&self, refresh_token: &str) -> Result<(), SecretError> {
+        if *crate::lock(&self.locked) {
+            return Err(SecretError::Locked);
+        }
         *crate::lock(&self.token) = Some(refresh_token.to_owned());
         Ok(())
     }

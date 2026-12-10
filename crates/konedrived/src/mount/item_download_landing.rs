@@ -6,7 +6,8 @@
 //! **Answers for:** the order for a landing (`docs/design/mount.md` §3.3, §5.4): the file
 //! is synced, given its name, its directory synced, and then the row says `OnDisk`; and a
 //! landing is conditional (`docs/design/sync.md` §7.1) — it checks the versions it was
-//! downloaded as, and otherwise changes nothing. The marks: the item id, the whole-copy state and the cTag the copy
+//! downloaded as, and the plan's that a pin still holds for the file, and otherwise
+//! changes nothing. The marks: the item id, the whole-copy state and the cTag the copy
 //! was downloaded as (the check at start reads an id-only mark as "holds nothing").
 //!
 //! **Who syncs what:** the downloader syncs the file's data BEFORE the job is queued,
@@ -45,8 +46,7 @@
 // test: a_landing_of_an_item_the_folder_does_not_show_any_more_is_dropped
 // test: a_landing_at_a_place_the_disk_holds_though_the_row_says_not_on_disk_replaces_nothing
 // test: a_landing_for_the_plan_asks_every_version_and_one_for_a_read_the_content_alone
-// test: a_landing_for_the_plan_says_its_commit_begins_before_anything_is_recorded_or_linked
-// test: a_landing_for_a_step_a_stop_aborted_records_links_and_writes_nothing
+// test: a_landing_for_the_plan_of_a_file_no_pin_holds_for_any_more_records_links_and_writes_nothing
 // test: the_decision_of_a_landing_has_a_case_for_each_row_it_can_meet
 // test: a_landing_of_content_the_row_says_is_on_disk_already_links_nothing
 // test: a_death_after_the_record_or_after_the_link_is_settled_by_the_check_at_start
@@ -60,10 +60,10 @@ use std::sync::Arc;
 
 use konedrive_tree::{ContentPresence, ContentVersion, Item, ItemKind, ItemPlace, ItemVersions, LocalItemId, OneDriveItemId, PlaceChangeRecord, PlaceChangeRecordId, StepCommitOutcome, Store, TreeError};
 
+use super::directories_with_downloads::DirectoryAbove;
 use super::item_content_files::{to_content_time, write_whole_copy_marks};
 use super::mount_take_down::{MountTakeDown, TakeDownCause};
 use super::place_changes::{DirectoryMarks, PlaceChange, PlaceChanges, PlaceRefusal, PlaceUndo};
-use crate::sync_parts::running_steps::RunningSteps;
 
 /// Who asked for the download that lands, which says what its commit asks of the row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,9 +101,11 @@ pub(crate) enum ItemLandingOutcome {
     PlaceHeld { path: PathBuf },
     /// The disk or the store refused: the errno.
     Failed { errno: i32 },
-    /// The plan's step this landing commits as runs no more: a stop of the sync aborted
-    /// it before the landing began. Nothing was recorded, linked or written; the next run
-    /// of the sync plans the download again.
+    /// The plan's step gave this download up: no pin holds for the file now, as the
+    /// landing for that step found (`ItemDownloader::land` then lands it for whoever else
+    /// asked for it), or the step withdrew it before the landing began — a stop of the
+    /// sync, a pin taken off (`ItemDownloadStates::begin_landing`). Nothing was recorded,
+    /// linked or written; after a stop the next run of the sync plans the download again.
     StepStopped,
 }
 
@@ -154,9 +156,6 @@ struct LinkedFile {
 pub(crate) struct ItemDownloadLanding {
     place_changes: Arc<PlaceChanges>,
     store: Store,
-    /// Told when the landing of the plan's download begins to commit: from then on a
-    /// stop leaves that step alone.
-    running_steps: Arc<RunningSteps>,
     /// Asked when a file that was named cannot be removed again.
     mount_take_down: Arc<MountTakeDown>,
     /// What a test runs between the link and the commit of the next landing, as a
@@ -170,13 +169,11 @@ fn to_errno(error: &std::io::Error) -> i32 {
 }
 
 impl ItemDownloadLanding {
-    /// Made by the mount's build, with the folder's running steps and the mount's
-    /// take-down.
-    pub fn new(place_changes: Arc<PlaceChanges>, store: Store, running_steps: Arc<RunningSteps>, mount_take_down: Arc<MountTakeDown>) -> Self {
+    /// Made by the mount's build, with the mount's take-down.
+    pub fn new(place_changes: Arc<PlaceChanges>, store: Store, mount_take_down: Arc<MountTakeDown>) -> Self {
         Self {
             place_changes,
             store,
-            running_steps,
             mount_take_down,
             #[cfg(test)]
             before_commit: std::sync::Mutex::new(None),
@@ -184,29 +181,24 @@ impl ItemDownloadLanding {
     }
 
     /// Lands the unnamed file `file`, whole, checked and synced, as the copy of the item
-    /// of `condition`. For the plan's download (`VersionsUnchanged`), first of all: its
-    /// commit begins (`RunningSteps::begin_commit` of the step's item) — a stop of the
-    /// sync aborts the step's task no more, and the plan's loop settles what this landing
-    /// answers; told that the step runs no more (a stop aborted it before this job),
-    /// nothing is recorded, linked or written: `StepStopped`. Then: one job of the store
-    /// reads the row and its path now (the item may
+    /// of `condition`: one job of the store reads the row and its path now (the item may
     /// have been renamed during the download, `ItemReader::find_path_with_marks`) and
     /// writes the record (`LinkFile { item, place, content }`), when the row is still the
-    /// one the download was for ([`decide_landing`]); a
-    /// place change is begun; the file's time is set to the content's and it is marked;
-    /// it is linked under its name (`PlaceChange::link_file`: the directories above made
-    /// and marked, nothing replaced, the directory synced); then the commit `condition`
-    /// names, which takes the record; on `RowsChanged` the undo (the named file removed
-    /// again) and the record taken by itself; the change ended.
+    /// one the download was for ([`decide_landing`]) — for the plan's download
+    /// (`VersionsUnchanged`), also when a pin still holds for the file
+    /// (`ItemReader::is_pinned`; none does: `StepStopped`, nothing recorded or linked: an
+    /// unpin, or a free-up, whose own job comes after this one on the write-operation
+    /// thread, finds the file not on disk); a place change is begun; the file's time is
+    /// set to the content's and it is marked; it is linked under its name
+    /// (`PlaceChange::link_file`: the directories above made and marked, nothing replaced,
+    /// the directory synced); then the commit `condition` names, which takes the record;
+    /// on `RowsChanged` the undo (the named file removed again) and the record taken by
+    /// itself; the change ended.
     ///
     /// Called as a job of the write-operation thread, under the tree lock, by
-    /// `ItemDownloader` alone.
+    /// `ItemDownloader` alone, which decided `condition` when the landing began
+    /// (`ItemDownloadStates::begin_landing`).
     pub(super) fn land(&self, file: &File, condition: &LandingCondition) -> ItemLandingOutcome {
-        if let LandingCondition::VersionsUnchanged { item } = condition {
-            if !self.running_steps.begin_commit(item.local_item_id) {
-                return ItemLandingOutcome::StepStopped;
-            }
-        }
         match self.link_on_record(file, condition) {
             Ok((change, linked)) => {
                 #[cfg(test)]
@@ -233,14 +225,18 @@ impl ItemDownloadLanding {
         let read = self.store.call_blocking(move |store| {
             let row = store.item_store().reader().find_item(item)?;
             let decision = decide_landing(&judged, row.as_ref());
-            let Some((path, marks)) = store.item_store().reader().find_path_with_marks(item)? else { return Ok((LandingDecision::RowsChanged, PathBuf::new(), DirectoryMarks::new(), None)) };
+            // The plan downloads a file for a pin: once none holds for it, its download lands nothing.
+            if matches!((&judged, &decision), (LandingCondition::VersionsUnchanged { .. }, LandingDecision::Link { .. })) && !store.item_store().reader().is_pinned(item)? {
+                return Ok(None);
+            }
+            let Some((path, marks)) = store.item_store().reader().find_path_with_marks(item)? else { return Ok(Some((LandingDecision::RowsChanged, PathBuf::new(), DirectoryMarks::new(), None))) };
             let record = match &decision {
                 LandingDecision::Link { place, downloaded, .. } => Some(store.item_store().record_place_change(&PlaceChangeRecord::LinkFile { item, place: place.clone(), content: downloaded.clone() })?),
                 LandingDecision::AlreadyOnDisk { .. } | LandingDecision::RowsChanged => None,
             };
-            Ok((decision, path, marks, record))
+            Ok(Some((decision, path, marks, record)))
         });
-        let (decision, path, marks, record) = read.map_err(fail)?;
+        let Some((decision, path, marks, record)) = read.map_err(fail)? else { return Err(ItemLandingOutcome::StepStopped) };
         let (place, onedrive_item_id, downloaded, record) = match (decision, record) {
             (LandingDecision::Link { place, onedrive_item_id, downloaded }, Some(record)) => (place, onedrive_item_id, downloaded, record),
             (LandingDecision::AlreadyOnDisk { place }, _) => return Err(ItemLandingOutcome::Landed { place, path }),
@@ -315,6 +311,21 @@ impl ItemDownloadLanding {
         read.await.unwrap_or_else(|error| {
             tracing::warn!("the place of item {item} could not be read: {error}");
             None
+        })
+    }
+
+    /// The directories above `item`, its own first and the root last, each with the place
+    /// the folder shows it at (`ItemReader::list_directories_above`), on the store's
+    /// reading connection; none when the rows cannot be read. Called by the downloader,
+    /// which holds no store, for the directories a download runs below.
+    pub(super) async fn list_directories_above(&self, item: LocalItemId) -> Vec<DirectoryAbove> {
+        let read = self.store.read_items(move |reader| {
+            let directories = reader.list_directories_above(item)?;
+            Ok(directories.into_iter().map(|directory| (directory.local_item_id, directory.local.and_then(|local| local.place))).collect())
+        });
+        read.await.unwrap_or_else(|error| {
+            tracing::warn!("the directories above item {item} could not be read: {error}");
+            Vec::new()
         })
     }
 

@@ -4,7 +4,7 @@
 //! **State owned:** none; it holds the parts it asks. A path is turned into an item by
 //! ONE reader (`ItemReader::find_item_by_path`), here and nowhere else in `mount`.
 //!
-//! **Answers for:** `org.konedrive.Files` (`docs/design/desktop.md` §2.9) and `Folder.FreeUpSpace`,
+//! **Answers for:** `org.konedrive.Files` (`docs/design/desktop.md` §2.3) and `Folder.FreeUpSpace`,
 //! `PinnedCount`, `PinnedBytes`: download now, free up, pin and unpin, the status of a path.
 //!
 //! **Tested without the rest**, over a store in memory and a temporary backing directory:
@@ -253,21 +253,28 @@ impl ItemFilesInterface {
     /// `Files.Pin` / `Unpin` / `FreeUp`: `ItemStore::set_item_pin` as one job of the
     /// store — a pin holds for the item from now on, or does not, whatever a directory
     /// above it has, and every mark below a directory is off — then the plan woken
-    /// (`WakeCause::UserAnswered`), which downloads what the pin holds, and the change
-    /// announced to whoever watches the folder (`ItemInotifyBridge::announce` with
-    /// `ItemAnnouncement::MarksChanged` of the item at its place: the emblem is read from
-    /// `user.konedrive.pin`). Answers whether a mark changed: `false` where a pin held for
-    /// the item already, or held not, and there was no mark below it.
+    /// (`WakeCause::UserAnswered`), which downloads what the pin holds and gives up its
+    /// downloads of what no pin holds any more (`SyncPlanTask::give_up_unpinned_downloads`),
+    /// and the change announced to whoever watches the folder (`ItemInotifyBridge::announce` with
+    /// `ItemAnnouncement::MarksChanged` of the item at its place, and of each directory
+    /// above it: the emblem is read from `user.konedrive.pin`, and a directory's says
+    /// whether an exception is below it). Answers whether a mark changed: `false` where a
+    /// pin held for the item already, or held not, and there was no mark below it.
     pub(crate) async fn set_pin(&self, path: &Path, is_pinned: bool) -> Result<bool, FilesRefusal> {
         let (item, _) = self.find_onedrive_item(path).await?;
         let id = item.local_item_id;
         match self.store.call(move |store| store.item_store().set_item_pin(id, is_pinned)).await.map_err(to_refusal)? {
             PinChange::Written => {
                 self.sync_plan_wake.wake(WakeCause::UserAnswered);
-                // The emblem is read from the pin: whoever watches the folder is told it changed.
-                if let Some(place) = item.local.and_then(|local| local.place) {
-                    self.inotify_bridge.announce(vec![ItemAnnouncement::MarksChanged { item: id, place }]);
-                }
+                // The emblem is read from the pin: whoever watches the folder is told it
+                // changed, on the item and on the directories above it. A failed read of
+                // those leaves them as a file manager last read them.
+                let above = self.store.read_items(move |reader| reader.list_directories_above(id)).await.unwrap_or_default();
+                let changed = std::iter::once(item)
+                    .chain(above)
+                    .filter_map(|changed| Some(ItemAnnouncement::MarksChanged { item: changed.local_item_id, place: changed.local?.place? }))
+                    .collect();
+                self.inotify_bridge.announce(changed);
                 Ok(true)
             }
             PinChange::AlreadySo => Ok(false),

@@ -1,3 +1,5 @@
+use konedrive_graph::oauth::{READ_WRITE_SCOPES, SCOPES};
+
 use super::*;
 
 /// What the identity guard refuses whichever account signs in (`docs/design/accounts.md` §6.2): a drive that an
@@ -22,18 +24,51 @@ pub(crate) fn signed_in_sentence(email: Option<&str>) -> String {
     }
 }
 
+/// What the sign-in of a new account asks Microsoft for, and the mode `config.toml` records
+/// for it, by the mode the person chose as they added it (`docs/design/writes.md`
+/// §2.1). Which mode it then runs in is its token's to say, as for any account
+/// ([`AccountService::recompute_mode`]): a read-write account whose sign-in granted no writes
+/// runs read-only, and `LastError` says why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NewAccountAccess {
+    /// The scope of the authorization and of the code exchange.
+    pub(crate) scope: &'static str,
+    /// The mode written in the account's entry.
+    pub(crate) mode: Mode,
+}
+
+/// The [`NewAccountAccess`] of the mode `chosen`.
+pub(crate) fn new_account_access(chosen: Mode) -> NewAccountAccess {
+    match chosen {
+        Mode::ReadOnly => NewAccountAccess { scope: SCOPES, mode: Mode::ReadOnly },
+        Mode::ReadWrite => NewAccountAccess { scope: READ_WRITE_SCOPES, mode: Mode::ReadWrite },
+    }
+}
+
 /// The identity guard for a sign-in that belongs to no account yet (`Accounts.SignIn`),
 /// and the account it allows, in one change of `config` — so one `ConfigStore` update, as
 /// [`AccountService::claim`] is: when no other account has `drive`, a new account after
-/// every other, under a fresh id, with the drive, the `email` as its `login_hint`, and
-/// its label ([`crate::config::signed_in_label`]). `Err` says why the sign-in is refused, and nothing was
-/// added.
-pub fn claim_new(config: &mut Config, drive: &DriveId, email: Option<&str>, unsettled: &[AccountId]) -> Result<AccountConfig, Refused> {
+/// every other, under a fresh id, with the drive, the `email` as its `login_hint`, the app
+/// `registration` it signed in with, the `mode` chosen for it, and its label
+/// ([`crate::config::signed_in_label`]). A top-level client ID not moved yet goes first to the
+/// accounts that sign in with it ([`Config::take_old_client_id`]), so that the new account does
+/// not take it too. `Err` says why the sign-in is refused, and nothing was added.
+pub fn claim_new(
+    config: &mut Config,
+    drive: &DriveId,
+    email: Option<&str>,
+    registration: &AppRegistration,
+    mode: Mode,
+    unsettled: &[AccountId],
+) -> Result<AccountConfig, Refused> {
     drive_is_free(config, None, drive, unsettled)?;
+    config.take_old_client_id();
     let id = AccountId::fresh(config.accounts.iter().map(|a| &a.id));
     let label = crate::config::signed_in_label(config, &id, email);
     let mut account = AccountConfig::new(id, label, Origin::Added);
     account.drive_id = Some(drive.clone());
+    account.mode = mode;
+    account.set_app_registration(registration);
     if let Some(email) = email.filter(|email| !email.is_empty()) {
         account.login_hint = email.to_owned();
     }
@@ -67,19 +102,37 @@ pub(super) async fn settle(accounts: Vec<Arc<AccountService>>) -> Vec<AccountId>
 }
 
 impl AccountService {
-    /// Starts a sign-in and returns the URL the user must open in a browser.
+    /// Starts a sign-in in the browser and returns the URL the user must open in a browser
+    /// ([`begin`](Self::begin)).
+    pub async fn begin_sign_in(self: &Arc<Self>) -> Result<String, AccountError> {
+        self.begin(async |oauth| self.start_in_browser(oauth).await).await
+    }
+
+    /// Starts a sign-in with a device code and returns the code, where to enter it and how
+    /// long it works ([`begin`](Self::begin)): it ends as [`begin_sign_in`](Self::begin_sign_in)'s
+    /// does.
+    pub async fn begin_sign_in_with_device_code(self: &Arc<Self>) -> Result<UserCode, AccountError> {
+        self.begin(async |oauth| Self::start_with_device_code(oauth).await).await
+    }
+
+    /// Starts a sign-in with `start` — in the browser or with a device code — and returns
+    /// what it gave to tell the user.
     ///
     /// The start is one step under the session lock: the state becomes `signing-in`, the
     /// generation is bumped and the cancel channel becomes this attempt's, with nothing of a
     /// cancel or a sign-out in between. So an attempt is live only while the account shows
     /// `signing-in`, and whatever ends that state ends the attempt. A start that is refused
-    /// leaves the state as it was.
+    /// leaves the state as it was; one that `start` cannot make says why in `LastError`.
     ///
     /// What can be refused without the lock is refused before it is taken: the lock is held
     /// across a wallet prompt (a commit) and across a refresh in flight (a sign-out), and an
     /// account that is signed in or signing in answers `Busy` at once, not after them. The
-    /// same is asked again under the lock, which is what decides.
-    pub async fn begin_sign_in(self: &Arc<Self>) -> Result<String, AccountError> {
+    /// same is asked again under the lock, which is what decides. A device code is asked of
+    /// Microsoft under it: a cancel or a sign-out meanwhile waits for that answer.
+    async fn begin<A>(
+        self: &Arc<Self>,
+        start: impl AsyncFnOnce(OAuthClient) -> Result<(Attempt, A), SignInFailure>,
+    ) -> Result<A, AccountError> {
         self.may_begin_sign_in()?;
         if self.state.get().state != SignInState::SignedOut {
             return Err(AccountError::Busy);
@@ -87,14 +140,14 @@ impl AccountService {
         let mut session = self.session.lock().await;
         // Asked again under the lock: a removal's sign-out, a sign-in or a restored session
         // that came first leaves no attempt behind.
-        let client_id = self.may_begin_sign_in()?;
+        let registration = self.may_begin_sign_in()?;
         if !self.state.try_transition(SignInState::SignedOut, SignInState::SigningIn) {
             return Err(AccountError::Busy);
         }
         self.state.update(|s| s.clear_error());
         // A read-write account signing in again asks for Files.ReadWrite again (§10).
-        let browser = match Attempt::bind(self.oauth_client(&client_id, self.sign_in_mode())).await {
-            Ok(browser) => browser,
+        let (attempt, told) = match start(self.oauth_client(&registration, self.sign_in_mode())).await {
+            Ok(started) => started,
             Err(failure) => {
                 let trouble = AccountTrouble::SignIn(Refused::Failed(failure));
                 let message = trouble.to_string();
@@ -105,29 +158,40 @@ impl AccountService {
                 return Err(AccountError::Failed(message));
             }
         };
-        let url = self.authorize_url(&browser);
         let (cancel_tx, cancel_rx) = oneshot::channel();
         session.generation += 1;
         session.cancel = Some(cancel_tx);
         let generation = session.generation;
         drop(session);
-        let attempt = SignInAttempt { browser, cancel: cancel_rx, generation };
+        let attempt = SignInAttempt { attempt, cancel: cancel_rx, generation };
         let this = Arc::clone(self);
         tokio::spawn(async move { this.finish_sign_in(attempt).await });
-        Ok(url)
+        Ok(told)
     }
 
-    /// What refuses a sign-in whatever the state is, in the order it is said; otherwise the
-    /// client id the sign-in uses. Changes nothing.
-    fn may_begin_sign_in(&self) -> Result<String, AccountError> {
+    /// An attempt in the browser with `oauth`, and the URL to open ([`authorize_url`](Self::authorize_url)).
+    pub(super) async fn start_in_browser(&self, oauth: OAuthClient) -> Result<(Attempt, String), SignInFailure> {
+        let browser = BrowserAttempt::bind(oauth).await?;
+        let url = self.authorize_url(&browser);
+        Ok((browser.into(), url))
+    }
+
+    /// An attempt with a device code from Microsoft for `oauth`, and the code. It cannot be
+    /// pinned to an account, as a sign-in in the browser is: the drive it reaches is checked
+    /// once it is made, as for every sign-in.
+    pub(super) async fn start_with_device_code(oauth: OAuthClient) -> Result<(Attempt, UserCode), SignInFailure> {
+        let attempt = DeviceCodeAttempt::request(oauth).await?;
+        let code = attempt.user_code();
+        Ok((attempt.into(), code))
+    }
+
+    /// What refuses a sign-in whatever the state is; otherwise the app registration the
+    /// sign-in uses. Changes nothing.
+    fn may_begin_sign_in(&self) -> Result<AppRegistration, AccountError> {
         if self.is_retired() {
             return Err(AccountError::Failed(RETIRED.into()));
         }
-        let client_id = self.state.get().client_id;
-        if client_id.is_empty() {
-            return Err(AccountError::NoClientId);
-        }
-        Ok(client_id)
+        Ok(self.state.get().registration)
     }
 
     /// The authorization URL of the attempt `browser`: Microsoft's account picker for a
@@ -135,7 +199,7 @@ impl AccountService {
     /// asks for `Files.ReadWrite` — its password asked for again, with its email
     /// filled in when it is known: from the state, `account.json`, or — after a sign-out,
     /// which forgets both — the `login_hint` `config.toml` keeps.
-    pub(super) fn authorize_url(&self, browser: &Attempt) -> String {
+    pub(super) fn authorize_url(&self, browser: &BrowserAttempt) -> String {
         if !grants_writes(browser.scope()) {
             return browser.picker_url();
         }
@@ -216,14 +280,13 @@ impl AccountService {
         // rotated refresh token to the wallet before this deletes it.
         self.tokens.forget().await.map_err(|e| AccountError::Failed(e.to_string()))?;
         crate::account::cache::remove(&self.cache);
-        self.state.update(|s| {
+        // Nothing is granted any more: read-only until the next sign-in, which asks for the
+        // mode config.toml keeps; said with the sign-out.
+        self.update_with_mode(|s| {
             s.state = SignInState::SignedOut;
             s.clear_error();
             s.clear_account();
         });
-        // Nothing is granted any more: read-only until the next sign-in, which asks for the
-        // mode config.toml keeps.
-        self.recompute_mode();
         Ok(())
     }
 
@@ -275,7 +338,11 @@ impl AccountService {
             info.drive_id = drive.id.clone();
         });
         let mut signed_in = false;
-        self.state.update(|s| {
+        // Says again, with the name, why a read-write account runs read-only, if it does: the
+        // drive may have just been recorded, or be another than config.toml's, and clearing the
+        // error cleared the reason. A drive that is not the recorded one turns a read-write
+        // account read-only.
+        self.update_with_mode(|s| {
             if s.state == SignInState::SignedIn {
                 signed_in = true;
                 s.display_name = display_name.clone();
@@ -289,10 +356,6 @@ impl AccountService {
         if signed_in {
             self.quota.read(&drive.quota);
         }
-        // Says again why a read-write account runs read-only, if it does: the drive may have
-        // just been recorded, or be another than config.toml's, and the line above cleared the
-        // reason. A drive that is not the recorded one turns a read-write account read-only.
-        self.recompute_mode();
         // The folder's upload queue decides by the quota just read whether OneDrive is still full.
         let uploads = crate::panic::lock(&self.uploads).as_ref().and_then(Weak::upgrade);
         if let Some(uploads) = uploads {
@@ -342,20 +405,18 @@ impl AccountService {
             // Wallet locked: the token manager already set `LastError` and the state is
             // still `SignedIn`, so a later unlock lets a retry succeed without user action.
             Err(AuthError::Locked) => Err(()),
-            // `SignedOut` covers three different situations in the token manager:
+            // `SignedOut` covers two different situations in the token manager:
             //   - invalid_grant: it already moved the state to `SignedOut` with
             //     `SESSION_EXPIRED`. The `still signed-in` guard below then does nothing,
             //     leaving that message alone.
-            //   - no refresh token in the wallet, or
-            //   - no client ID configured
-            // For the latter two the state was never touched, so it is still `SignedIn`
-            // here even though there is no way to actually refresh anything; that is the
-            // "signed in with a lost wallet item" / "signed in with no client ID" bug this
-            // guards against. Tell them apart from the account layer's own client ID.
+            //   - no refresh token in the wallet: the state was never touched, so it is
+            //     still `SignedIn` here even though there is no way to actually refresh
+            //     anything; that is the "signed in with a lost wallet item" bug this guards
+            //     against.
             Err(AuthError::SignedOut) => {
                 self.state.update(|s| {
                     if s.state == SignInState::SignedIn {
-                        s.set_error(if s.client_id.is_empty() { AccountTrouble::NoClientId } else { AccountTrouble::StoredSignInLost });
+                        s.set_error(AccountTrouble::StoredSignInLost);
                         s.state = SignInState::SignedOut;
                         s.clear_account();
                     }
@@ -366,17 +427,18 @@ impl AccountService {
     }
 
     async fn finish_sign_in(&self, attempt: SignInAttempt) {
-        let (generation, asked) = (attempt.generation, attempt.browser.scope());
+        let (generation, asked) = (attempt.generation, attempt.attempt.scope());
         match self.complete_sign_in(attempt).await {
             Ok((tokens, browser)) => self.commit_sign_in(generation, asked, tokens, browser).await,
             Err(failure) => self.abort_sign_in(generation, Refused::Failed(failure), None).await,
         }
     }
 
-    /// Waits for the browser and exchanges the code, without touching shared state: the
-    /// caller decides whether the result still applies.
-    pub(super) async fn complete_sign_in(&self, attempt: SignInAttempt) -> Result<(TokenResponse, Answer), SignInFailure> {
-        attempt.browser.tokens(self.sign_in_timeout, attempt.cancel).await
+    /// Waits for the tokens — the browser and the exchange of its code, or the polls of a
+    /// device code — without touching shared state: the caller decides whether the result
+    /// still applies. The browser's request comes with them, still unanswered.
+    pub(super) async fn complete_sign_in(&self, attempt: SignInAttempt) -> Result<(TokenResponse, Option<Answer>), SignInFailure> {
+        attempt.attempt.tokens(self.sign_in_timeout, attempt.cancel).await
     }
 
     /// The other accounts the guard cannot tell apart from this drive ([`settle`]).
@@ -432,13 +494,14 @@ impl AccountService {
     /// without ever touching Secret Service. The guard is fail-closed: a drive that cannot
     /// be asked for refuses the sign-in too.
     ///
-    /// `browser` is told what came of it: signed in, or the sentence `LastError` gets. A
-    /// sign-in that is dropped says nothing, and the browser reads to look at KOneDrive.
-    async fn commit_sign_in(&self, generation: u64, asked: &'static str, tokens: TokenResponse, browser: Answer) {
+    /// `browser`, a sign-in in the browser's, is told what came of it: signed in, or the
+    /// sentence `LastError` gets. A sign-in that is dropped says nothing, and the browser reads
+    /// to look at KOneDrive.
+    async fn commit_sign_in(&self, generation: u64, asked: &'static str, tokens: TokenResponse, browser: Option<Answer>) {
         let signed_in = match attempt::confirm(tokens, self.graph()).await {
             Ok(signed_in) => signed_in,
             Err(failure) => {
-                self.abort_sign_in(generation, Refused::Failed(failure), Some(browser)).await;
+                self.abort_sign_in(generation, Refused::Failed(failure), browser).await;
                 return;
             }
         };
@@ -455,8 +518,8 @@ impl AccountService {
         let state = self.state.get().state;
         if state != SignInState::SigningIn {
             tracing::warn!(
-                "the sign-in of account {:?} is dropped: the browser answered, but the account was {state:?} by \
-                 then, no longer signing in; signing in again works",
+                "the sign-in of account {:?} is dropped: its tokens came, but the account was {state:?} by then, \
+                 no longer signing in; signing in again works",
                 self.id
             );
             return;
@@ -465,7 +528,7 @@ impl AccountService {
             Ok(recorded) => recorded,
             Err(refused) => {
                 drop(session);
-                self.abort_sign_in(generation, refused, Some(browser)).await;
+                self.abort_sign_in(generation, refused, browser).await;
                 return;
             }
         };
@@ -474,12 +537,14 @@ impl AccountService {
                 self.unclaim(&identity.drive);
             }
             drop(session);
-            self.abort_sign_in(generation, e, Some(browser)).await;
+            self.abort_sign_in(generation, e, browser).await;
             return;
         }
         drop(session);
         // Said before the name and the quota are asked for: the sign-in is decided.
-        browser.say(&signed_in_sentence(identity.email.as_deref()));
+        if let Some(browser) = browser {
+            browser.say(&signed_in_sentence(identity.email.as_deref()));
+        }
         self.refresh_account_info().await;
     }
 
@@ -493,15 +558,15 @@ impl AccountService {
         }
         self.secrets.store(refresh_token).await.map_err(|e| Refused::NotStored { detail: e.to_string() })?;
         self.tokens.seed_as(tokens, asked).await;
-        self.state.update(|s| {
+        // What the sign-in granted, and the drive it reached, decide the mode (§10): a
+        // read-write account that signed in again with Files.ReadWrite, to its own drive, is
+        // read-write again, said with `signed-in`. Neither is on the bus by itself.
+        self.record_live_drive(identity.drive.as_str());
+        self.record_granted(asked, &tokens.granted(asked));
+        self.update_with_mode(|s| {
             s.state = SignInState::SignedIn;
             s.clear_error();
         });
-        // What the sign-in granted, and the drive it reached, decide the mode (§10): a
-        // read-write account that signed in again with Files.ReadWrite, to its own drive, is
-        // read-write again.
-        self.record_live_drive(identity.drive.as_str());
-        self.note_granted(asked, &tokens.granted(asked));
         Ok(())
     }
 
@@ -534,3 +599,6 @@ impl AccountService {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

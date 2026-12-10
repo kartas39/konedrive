@@ -52,7 +52,9 @@ fn lock_config(config_file: &Path) -> anyhow::Result<nix::fcntl::Flock<std::fs::
 ///    records for it taken up;
 /// 4. `/org/konedrive/Accounts` and every account's object exported, and only then
 ///    `org.konedrive.Daemon` claimed;
-/// 5. every folder brought up: mounted, and its sync started.
+/// 5. every folder brought up: mounted, and its sync started; beside it, the refresh tokens
+///    no account owns any more deleted from the wallet
+///    ([`AccountManager::remove_unowned_tokens`]).
 ///
 /// The connection answers calls from the moment it is there: see `connect`.
 ///
@@ -81,9 +83,17 @@ pub async fn start_on(
     let config = Arc::new(ConfigStore::open(&paths, legacy_token).await);
     crate::config::migrate::finish_file_moves(&config, &paths);
     crate::config::migrate::move_hold_settings(&config);
+    crate::config::migrate::move_client_id(&config);
     let manager = AccountManager::new(config, paths, options, registry, Some(connection.clone()));
     manager.load().await;
     serve(&connection, &manager).await?;
+    // Weak: a daemon that stops meanwhile is not kept for it.
+    let cleaning = Arc::downgrade(&manager);
+    tokio::spawn(async move {
+        if let Some(manager) = cleaning.upgrade() {
+            manager.remove_unowned_tokens().await;
+        }
+    });
     manager.resume_all().await;
     Ok(Daemon { connection, manager, _lock: lock })
 }

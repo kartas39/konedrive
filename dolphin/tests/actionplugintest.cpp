@@ -489,7 +489,7 @@ private Q_SLOTS:
         m_fake->menuAnswer = QVariantMap{{QStringLiteral("version-history-path"), path}};
         m_fake->history = {QStringLiteral("D"), QStringLiteral("F"), QStringLiteral("revision"), {},
                            {{QStringLiteral("2.0"), QStringLiteral("2026-03-01T10:00:00Z"), QStringLiteral("Ada"), 5},
-                            {QStringLiteral("1.0"), {}, {}, -1}}};
+                            {QStringLiteral("1.0"), {}, {}, -1}}, {}};
         QWidget window;
         auto *plugin = createPlugin();
         QVERIFY(plugin);

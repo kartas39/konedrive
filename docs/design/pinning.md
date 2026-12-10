@@ -1,228 +1,187 @@
 # Pinning: "Always keep on this device"
 
-What it means to keep a file or a folder on this device, as Windows' Files On-Demand does: the
-pin in the store, what the plan downloads for it, freeing up space around pins, and how the bus,
-the command line, Dolphin and the window show it. How a download runs and lands, and how a copy is
-freed up, is [mount.md](mount.md) §5 and §6; the plan itself is [sync.md](sync.md) §6.
+A pin keeps a file or a folder on this computer, as "Always keep on this device" does in Windows'
+Files On-Demand. This document covers the pin in the store, what the plan downloads for it, and
+freeing up space around pins. How a download runs and lands, and how a copy is freed, is in
+[mount.md](mount.md) §5 and §6. The plan itself is in [sync.md](sync.md) §6. The D-Bus calls, the
+command line, Dolphin and the window are in [desktop.md](desktop.md).
 
 ## 1. What the user sees
 
-- Dolphin's menu has, for files and folders in a OneDrive folder, **Always Keep on This Device**,
-  a checkbox, and **Free Up Space**. There is no separate "Download": pinning is how something is
-  downloaded on purpose, and it stays downloaded.
+- Dolphin's menu has **Always Keep on This Device**, a checkbox, and **Free Up Space**. There is
+  no separate "Download": a pin is how a file is downloaded on purpose, and it stays downloaded.
 - Pinning asks for no confirmation, however big the folder is. What a pinned folder gains later,
   in OneDrive or here, is downloaded too.
-- A pinned item has an emblem of its own; so has a folder a pin holds for.
-- Unchecking "Always keep on this device" only removes the pin; what it kept stays downloaded, as
-  on Windows. "Free up space" is the action that frees anything.
-- Unchecking it for something inside a pinned folder lets that one thing go and keeps the folder
-  pinned. "Free up space" on it does the same and frees it.
-- A pinned file is not downloaded while its download would leave less free space on the disk than
-  the account keeps free (10 GiB by default); the window says how many wait.
+- A pinned item has an emblem of its own, and so has a folder a pin holds for.
+- Unchecking the box only removes the pin, as on Windows. What the pin kept stays downloaded. What
+  it was still downloading stops, unless a program asked for that file too. Only "Free up space"
+  frees anything.
+- Unchecking it for an item inside a pinned folder lets that item go and keeps the folder pinned.
+  "Free up space" on the item does the same, and frees it.
+- A pinned file is not downloaded while its download would leave less free space than the account
+  keeps free (10 GiB by default). The window says how many files wait.
 
 ## 2. The pin
 
 ### 2.1 In the store
 
-A pin is a mark in the store's table `pins` (`crates/konedrive-tree/src/item_store/item_pins.rs`),
-by the OneDrive item id of the item it is on. A mark is one of two (`PinMark`):
+The store's table `pins` holds marks by OneDrive item id
+(`crates/konedrive-tree/src/item_store/item_pins.rs`). A mark is one of two:
 
-- **a pin** (`is_kept` 1): "always keep on this device", for the item and what the folder shows
-  below it;
+- **a pin** (`is_kept` 1): keep the item, and everything the folder shows below it;
 - **an exception** (`is_kept` 0): "not this one", below a pinned directory.
 
-**Whether a pin holds** for an item is the nearest mark at it or above it in the folder
-(`ItemStore::is_pinned`): an exception below a pin wins over the pin, and a pin below an exception
-over the exception. A pin holds for no item the folder does not show.
+The nearest mark at or above an item decides whether a pin holds for it. An exception below a pin
+wins over the pin, and a pin below an exception wins over the exception. A pin holds for nothing the
+folder does not show.
 
-**One writer.** `ItemStore::set_item_pin(item, is_pinned)` makes a pin hold for an item or not, in
-one transaction: for a directory every mark below it comes off — what is asked of a directory is
-asked of all of it — and the item gets the mark of its own that says so against the marks above
-(`decide_own_pin_mark`): none where those say so already, else the one that says otherwise. It
-answers whether a mark changed, that the item has no binding, or that the row is gone.
+**One writer.** `ItemStore::set_item_pin` makes a pin hold for an item or not, in one transaction.
+On a directory it takes off every mark below: what is asked of a directory is asked of all of it.
+Then the item gets a mark of its own only where the marks above say otherwise.
 
-**A mark follows the binding.** Kept by the OneDrive item id, a pin stays with the item when
-OneDrive renames or moves it, and with the binding when it moves to another item here
-([sync.md](sync.md) §4). It goes, in the transaction of the statement that does it, when OneDrive
-ceases to have the item — a removal OneDrive confirmed, a listing's removal and what it takes
-below, what a full listing did not see — and when the row of its binding is deleted. So no mark
-outlives what it was of, and nothing calls to clean marks.
+**A mark follows the binding.** A pin stays with its item when OneDrive renames or moves it, and
+moves with the binding to another item here ([sync.md](sync.md) §4). The mark goes, in the same
+transaction, when OneDrive no longer has the item or the binding's row is deleted. So no mark
+outlives its item, and nothing has to clean marks up.
 
-**What can be pinned**: an item OneDrive has, a file, a directory or the folder itself. An item
-made here and not yet sent has no binding, and is refused (`NotManaged`).
+**What can be pinned:** any item OneDrive has: a file, a directory or the folder itself. An item
+made here and not uploaded yet has no binding, and is refused `NotManaged`.
 
-**Lost with the store.** The pins are rows of the store, and a store that is rebuilt loses them
-(D36).
+The pins are rows of the store, so a store that is rebuilt loses them (D36).
 
 ### 2.2 What the mount answers
 
-The mount answers the extended attribute `user.konedrive.pin` with `1` on every item a pin holds
-for, its own or a directory's above, and has no such attribute on anything else
-(`mount/item_lookup.rs`, `decide_xattr_value`). Nothing is written on disk. A change of a pin is
-announced to whoever watches the folder (`ItemAnnouncement::MarksChanged`), so that a file
-manager reads the emblem again ([mount.md](mount.md) §9).
+The mount answers the extended attribute `user.konedrive.pin` (`mount/item_lookup.rs`):
+
+- `1` on every item a pin holds for, by its own mark or by a directory's above;
+- `partial` on a pinned directory with an exception somewhere below it, which its emblem shows
+  ([desktop.md](desktop.md) §11.1);
+- nothing on any other item.
+
+Nothing is written on disk. A change of a pin is announced on the item and on each directory above
+it, so that a file manager reads the emblems again ([mount.md](mount.md) §9).
 
 ## 3. What a pin downloads
 
-A pinned file whose content is not on disk is a case of the plan like any other ([sync.md](sync.md) §6): when the two sides agree on everything else, the
-plan answers `FolderStep::DownloadContent` for it (`sync_plan/item_decision.rs`).
+A pinned file whose content is not on disk is one more case of the plan ([sync.md](sync.md) §6).
+When the two sides agree on everything else, the plan answers `FolderStep::DownloadContent` for it.
 
-**How the plan is given them.** A pinned file that agrees on everything is neither unsent nor
-changed in OneDrive, so the plan's bounded readers do not find it. One more reader does,
-`ItemStore::list_pinned_files_to_download`: from the pins down, every row the folder shows below
-a pinned directory, a bounded number at a time. It is the one reader of a plan that no index
-bounds, so `MissingPinnedFiles` (`sync_plan_task/missing_pinned_files.rs`) asks it only while a
-pinned file may be missing its content: from the task's start, and after whatever can leave one
-so — a page of a listing or its end, a pin set, a refresh the user asked for, a download that did
-not land, any step that was written. A reading that finds none missing stops the scans until the
-next such cause. The journal says once when a download of pinned files begins, with how many
-files and bytes, and once when it ends.
+**Finding the files.** Such a file is neither unsent nor changed in OneDrive, so the plan's usual
+readers miss it. One more reader lists the files below the pinned directories, a bounded number at
+a time (`ItemStore::list_pinned_files_to_download`). No index bounds this reader, so the plan's
+task asks it only while a pinned file may be missing its content
+(`sync_plan_task/missing_pinned_files.rs`): from the task's start, and after anything that can
+leave a file so, such as a listing's page, a new pin, a refresh, a failed download or a written
+step. A reading that finds none missing stops the scans until the next such cause. The journal
+says once when a download of pinned files begins, and once when it ends.
 
-**The step.** `FolderSteps::run_download_content` (`folder_steps/mod.rs`) hands the file to the
-mount's downloader (`ItemDownloader::download_and_land`), which joins a download of the same
-content that runs already; the download takes a download slot of the account's transfer pool, so
-that a program's read never waits behind a big pinned folder, and a large file may run in several
-streams ([mount.md](mount.md) §5). Only its landing is a job of the write-operation thread. A
-download that fails is tried again later, as any failed step ([sync.md](sync.md) §7); OneDrive
-answering another content than the row's asks for a listing, and the next download asks anew.
+**The download.** The step hands the file to the mount's downloader, which joins a download of the
+same content that already runs. The download takes a slot of the account's transfer pool, so a
+program's read never waits behind a big pinned folder ([mount.md](mount.md) §5). A failed download
+is tried again like any failed step ([sync.md](sync.md) §7).
 
-**What holds it back:**
+**An unpin gives the download up.** Every round that makes a plan first checks which running
+downloads a pin still holds for, and withdraws the others. An unpin or a free-up wakes such a round
+at once. The withdrawal gives up only the plan's request, in one decision under the lock of the
+download states:
 
-| What | Owner | |
-|---|---|---|
-| the folder's sync stopping, the sign-out, the user's pause or the automatic hold, no answer from Microsoft | `SendingHolds` ([writes.md](writes.md) §6) | a download is held by these alone, not by a read-only folder or a throttle of uploads |
-| the free space the account keeps | `sync_plan_task/disk_space.rs` | a download that would leave less than the reserve is not started; a smaller one after it still is |
+- a download only the plan asked for is aborted, whether it waits for a slot or runs;
+- a download a program asked for too (a read, an open for writing, `Files.Hydrate`) goes on, and
+  lands for that program by its content alone;
+- a download whose landing has begun is not given up: the step waits for the landing.
+
+The step that was withdrawn ends as not run. The sync's stop withdraws every download the same way
+([sync.md](sync.md) §8.5).
+
+**What a withdrawn download leaves.** After a stop, its partial file is kept, so that the download
+resumes later. After an unpin, nothing is kept and the space is given back at once. Every round
+also deletes the partial files the plan alone left for files no pin holds any more, so an unpin
+after a pause keeps nothing either. A partial file a program's download left is kept. A file that
+is pinned again is downloaded from its start.
+
+**The landing checks the pin once more.** A download lands in one job of the write-operation
+thread ([mount.md](mount.md) §5.4). For a download the plan started, the job checks the pin before
+it records or links anything:
+
+- no pin holds any more and only the plan asked: nothing lands, and the download is closed;
+- a program asked too: the file lands for that program by its content alone;
+- the job read the pin before the unpin: the landing goes on to its end, since the file was whole
+  by then. A free-up that comes during this landing leaves the file as busy (§4.1); the next
+  free-up frees it.
+
+**What holds a download back:**
+
+- the folder's sync stopping, the sign-out, the user's pause, the automatic hold, or no answer
+  from Microsoft (`SendingHolds`, [writes.md](writes.md) §6). Of its holds, only these hold a
+  download: a read-only folder or a throttle of uploads does not;
+- the free space the account keeps (`sync_plan_task/disk_space.rs`): a download that would leave
+  less free is not started, and a smaller one after it still is.
 
 **The free space kept** is `free_space_reserve_gb` in the account's section of `config.toml`, 10 by
-default (`Folder.SetFreeSpaceReserve`, `konedrivectl sync free-space`, OneDrive Settings). It is
-measured anew for every choice, on the filesystem the backing directory is on; a download that
-runs counts with its whole size; space that cannot be measured holds nothing. After a plan that
-held a download for space, the next is made 60 seconds later. `Folder.LastError` and `Trouble` say
-how many wait. A read of a file and `Files.Hydrate` are never held: the disk answers them
-`ENOSPC` itself.
+default. `Folder.SetFreeSpaceReserve`, `konedrivectl sync free-space` and Account Settings change
+it. The free space is measured anew for every choice, on the filesystem of the backing directory.
+A running download counts with its whole size, and space that cannot be measured holds nothing.
+After a plan held a download for space, the next plan is made a minute later. `Folder.LastError`
+and `Trouble` say how many files wait. A program's read and `Files.Hydrate` are never held: the
+disk answers them `ENOSPC` itself.
 
-**New and changed items.** What OneDrive adds to a pinned directory, and what is moved into one,
-is a file the pin holds for whose content is not on disk: the next plan downloads it. A pinned
-file that changes in OneDrive takes OneDrive's content as any downloaded file does — its copy goes
-(`FolderStep::TakeOneDriveContent`) — and is then downloaded again.
+**New and changed items.** What OneDrive adds to a pinned directory, or what moves into one, is a
+pinned file not on disk, and the next plan downloads it. A pinned file that changes in OneDrive
+loses its old copy, as any downloaded file does, and is then
+downloaded again.
 
 ## 4. The calls
 
-The bus's `org.konedrive.Files` at `/org/konedrive/Accounts` routes each path to the account
-whose folder holds it; one call may span several accounts' folders. Every account checks its
-paths before any account changes anything, and the counts are summed
-([accounts.md](accounts.md)). The owner is `account_folder/pins.rs` and `free_up.rs`; the mount's
-side is `ItemFilesInterface` (`mount/item_files_interface.rs`), the one place that turns a path
-into an item (`ItemReader::find_item_by_path`).
+`Pin`, `Unpin` and `FreeUp` are members of `org.konedrive.Files`. What each does to the marks,
+and what it answers, is in `dbus/org.konedrive.Files.xml`. The owners are `account_folder/pins.rs`
+and `free_up.rs`. What the interface does not say:
 
-| Member | Signature | What it does |
-|---|---|---|
-| `Pin(paths)` | `as → u` | A pin holds for each path from now on. A directory is pinned whole: a pin or an exception below it comes off. A path a directory above pins gets no mark of its own and loses an exception it had. The plan is woken, and downloads what the pin holds. Answers how many paths a mark changed for |
-| `Unpin(paths)` | `as → u` | No pin holds for each path from now on, and nothing else changes: what is downloaded stays. A path a directory above pins gets an exception. A directory is let go whole. Answers how many paths a mark changed for |
-| `FreeUp(paths)` | `as → (u files, t bytes, u skipped_pinned)` | As `Unpin`, and then everything at and below each path is freed up |
-| `Menu(paths)` | `as → a{sv}` | What a context menu may offer for a selection (§4.2) |
-| `Folder.PinnedCount` | `u` | How many pins there are, the exceptions not among them, of bindings rows still have (`ItemReader::count_pins`) |
-| `Folder.PinnedBytes` | `t` | The sizes the folder shows of the files a pin holds for, a file made here among them (`ItemReader::sum_pinned_file_sizes`); published with `PinnedCount` |
-
-Every path is checked before any mark changes: one outside every folder, or one OneDrive has no
-item for, refuses the whole call. A mark that cannot be written stops the call with that failure;
-the marks written before it stay, and `PinnedCount` says so. The mark is written first and the
-downloads follow, so a crash in between loses nothing: the plan of the next start finds the
-pinned files that are not on disk.
+- Every path is checked before any mark changes. A mark that cannot be written stops the call, and
+  the marks written before it stay.
+- The mark is written first and the downloads follow, so a crash in between loses nothing: the
+  plan of the next start finds the pinned files that are not on disk.
+- `Unpin` gives up the plan's downloads of the files no pin holds any more (§3). Unpinning the
+  account's folder itself lets every pin and exception go: the window's **Unpin All…** does that.
 
 ### 4.1 Freeing up around pins
 
-A free-up of a file is the mount's (`mount/item_free_up.rs`, [mount.md](mount.md) §6): the row
-says not on disk first, then the copy goes. Its decision (`decide_item_free_up`), the first that
-holds: a file a pin holds for is left; a file changed here, or open for writing, or that a
-download or a step is busy with, is left; a clean copy is freed.
+The mount frees a file ([mount.md](mount.md) §6): the row says "not on disk" first, then the copy
+goes. Its decision (`decide_item_free_up`) takes the first rule that holds:
 
-- **`FreeUp(paths)`** takes the pins off first (as `Unpin`), then frees each path, a directory
-  file by file, each in its own job of the write-operation thread, so that a program's write
-  waits for one file of a long free-up and not for all of them. A file named itself that holds a
-  change not uploaded yet, or is open for writing, refuses the whole call `NotUploaded` before
-  anything changes; one inside a directory is left and counted. A pin below a freed directory
-  comes off with it: the directory is let go whole. `skipped_pinned` counts every downloaded file
-  left — one a download or a step is busy with, one changed here or open for writing. One
-  `freed` event per path that freed anything.
-- **`Files.Dehydrate(path)`**, the single file, is refused `NotAllowed` for a file a pin holds
-  for, with the message `<path> is pinned: unpin it first`, which `konedrivectl` reads back.
-- **`Folder.FreeUpSpace()`** frees every downloaded file of the folder and leaves every file a
-  pin holds for, counted with what else it left.
+1. a file a pin holds for is left;
+2. a file changed here, open for writing, or busy with a download or a step is left;
+3. a clean copy is freed.
+
+The three calls that free:
+
+- **`FreeUp(paths)`** takes the pins off first, as `Unpin` does, then frees each path. It frees a
+  directory file by file, each in its own job of the write-operation thread, so a program's write
+  waits for one file of a long free-up, not for all of them. A file the plan alone was downloading
+  has nothing on disk to free: it does not land, and its partial file is deleted (§3). One whose
+  landing had begun lands, and is left. Each path that freed anything gets one `freed` event.
+- **`Files.Dehydrate(path)`** frees one file. It is refused `NotAllowed` for a file a pin holds for,
+  with the message `<path> is pinned: unpin it first`, which `konedrivectl` reads back.
+- **`Folder.FreeUpSpace()`** frees every downloaded file of the folder. It leaves every file a pin
+  holds for, and counts it with the others it left.
 
 ### 4.2 What the menu is told
 
-`Files.Menu(paths)` (`account_folder/menu.rs`) answers, without changing anything or opening a
-file, what `Pin`, `Unpin`, `FreeUp` and `WebUrl` would do with a selection, so that the menu and
-the calls cannot drift apart. It asks the mount the same questions the calls ask, on the store's
-reading connection, which never waits for a sync that is writing. The keys:
+`Files.Menu(paths)` (`account_folder/menu.rs`) answers what `Pin`, `Unpin`, `FreeUp` and `WebUrl`
+would do with a selection, so the menu and the calls cannot drift apart. It asks the mount the same
+questions the calls ask, on the store's reading connection, which never waits for a sync that is
+writing. Its keys are in `dbus/org.konedrive.Files.xml`.
 
-- `paths`: the selected paths `Pin` takes, in the order given — what the menu then calls with.
-  A path in no account's folder and an account's folder itself are left out: the folder itself
-  is pinned from the command line only;
-- `always-keep`: `hidden` when `paths` is empty, `on` when a pin holds for every path, else
-  `off`;
-- `free-up`: shown for any directory, any downloaded file and any file a pin holds for, as on
-  Windows; `disabled`, with `free-up-why` `not-uploaded`, when a downloaded file among them holds
-  a change not uploaded yet;
-- `open-online`, `open-online-path`: "Open in OneDrive", for one selected path
-  ([desktop.md](desktop.md)).
+## 5. The clients
 
-## 5. The command line
+- `konedrivectl sync pin`, `unpin`, `free`, `menu`, `dehydrate`, `free-up-space` and
+  `free-space` call the members above ([command-line.md](../command-line.md)).
+- Dolphin shows the emblems and the menu ([desktop.md](desktop.md) §11.1, §11.2).
+- The window's Status shows the pins and **Unpin All…**, and Account Settings has the free space
+  to keep ([desktop.md](desktop.md) §4).
 
-The commands take paths in any account's folder and go through `Files`; the paths decide the
-accounts.
-
-- `konedrivectl sync pin <paths…>`, `sync unpin <paths…>`, `sync free <paths…>`;
-- `sync menu <paths…>`: the answer of `Files.Menu`, one line per key — the command-line path of a
-  right click;
-- `sync dehydrate <path>`, `sync free-up-space`;
-- `sync free-space [<GiB>]`: the free space the downloads of pinned files leave;
-- `sync unpin <folder>`, the folder itself, lets every pin and exception in it go;
-- `sync status` has a line `Always on this device: N (<size>)` for each folder that is up: the
-  pins, and the sizes of the files they hold.
-
-A refused `dehydrate` of a pinned file names the path and says to unpin it first.
-
-## 6. The Dolphin plugin
-
-**Emblems** (`dolphin/src/filestate.cpp`): the plugin reads the item's state and pin attributes,
-and the pin attribute of the directories above it up to the folder's root, with `lgetxattr`, and
-never opens a file.
-
-| State | Emblem |
-|---|---|
-| not on disk, not pinned | the cloud |
-| not on disk, pinned | the syncing emblem: it is to be downloaded |
-| downloaded, not pinned | an outline check |
-| downloaded and pinned | a filled check |
-| a directory a pin holds for | a filled check |
-| a directory, not pinned | none |
-
-A file being downloaded shows the syncing emblem. A change waiting to be uploaded, or one that
-cannot be, comes before all of these, for a file and a directory ([writes.md](writes.md) §7).
-
-**The menu** (`dolphin/src/actionplugin.cpp`) reads nothing of a pin itself: it asks the daemon
-once per menu (`Files.Menu`), shows the entries disabled until the answer comes, and drops them
-when none comes within 2 seconds; the call never starts a daemon that is not running.
-`inode/directory` is in the plugin's MIME types, or Dolphin never offers it for a folder.
-Checking "Always keep on this device" calls `Pin` with the answer's `paths`, unchecking it calls
-`Unpin`, never `FreeUp`; "Free up space" calls `FreeUp`. Each is one asynchronous call for the
-whole selection, and a refusal is explained in the daemon's own words.
-
-## 7. The window
-
-Status says what is always kept beside the space the folder takes on this device: "37 GB on this
-device · 3 items always kept (12 GB)" (`PinnedCount`, `PinnedBytes`). While anything is pinned it
-has **Unpin All…**: a question naming the count and the size, then `Files.Unpin` of the folder
-itself, as `sync unpin <folder>` (§5). The files stay downloaded until their space is freed up.
-OneDrive Settings has the free space to keep on this computer's disk. Why a pinned file waits for
-space is in the folder's `LastError` and `Trouble`, which the window shows as it shows any other
-([desktop.md](desktop.md)).
-
-## 8. Known limits
+## 6. Known limits
 
 - The pins are lost with the store (D36).
-- Pinning a big folder downloads everything in it, with no prompt; the free space kept is the one
+- Pinning a big folder downloads everything in it, with no prompt. The free space kept is the only
   bound.
-- Dolphin opens some files just to show them, which downloads them whether pinned or not (K1).
+- Dolphin opens some files just to show them, which downloads them, pinned or not (K1).

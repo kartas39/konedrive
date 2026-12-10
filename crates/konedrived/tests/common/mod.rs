@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use konedrived::account::testing::single_account;
 use konedrived::account::AccountService;
-use konedrived::config::{ConfigStore, Paths};
+use konedrived::config::{AccountId, AppRegistration, ConfigError, ConfigStore, Paths, Tenant};
 use konedrive_graph::oauth::Endpoints;
 use konedrive_graph::secret::MemoryStore;
 use konedrived::account::state::{AccountSnapshot, StateHandle};
@@ -18,9 +18,27 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 pub const CLIENT_ID: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
+/// Where a sign-in at `common` exchanges its code and refreshes its token.
+pub const TOKEN_PATH: &str = "/common/oauth2/v2.0/token";
+
 pub fn endpoints(server: &MockServer) -> Endpoints {
     let base = Url::parse(&format!("{}/", server.uri())).unwrap();
-    Endpoints { authority: base.clone(), graph: base }
+    Endpoints { login: base.clone(), graph: base }
+}
+
+/// [`CLIENT_ID`] at `common`: the app registration of the tests' own accounts.
+pub fn own_registration() -> AppRegistration {
+    AppRegistration::Own { client_id: CLIENT_ID.into(), tenant: Tenant::Common }
+}
+
+/// Account `id` of `config` signs in with `registration`.
+pub fn give_registration(config: &ConfigStore, id: &AccountId, registration: &AppRegistration) {
+    config
+        .update_account(id, |account| {
+            account.set_app_registration(registration);
+            Ok::<_, ConfigError>(())
+        })
+        .unwrap();
 }
 
 fn tokens_body() -> serde_json::Value {
@@ -30,14 +48,14 @@ fn tokens_body() -> serde_json::Value {
 /// Token endpoint (code `good-code` and any refresh) plus `/me` and `/me/drive` for `AT1`.
 pub async fn mock_microsoft(server: &MockServer) {
     Mock::given(method("POST"))
-        .and(path("/token"))
+        .and(path(TOKEN_PATH))
         .and(body_string_contains("grant_type=authorization_code"))
         .and(body_string_contains("code=good-code"))
         .respond_with(ResponseTemplate::new(200).set_body_json(tokens_body()))
         .mount(server)
         .await;
     Mock::given(method("POST"))
-        .and(path("/token"))
+        .and(path(TOKEN_PATH))
         .and(body_string_contains("grant_type=refresh_token"))
         .respond_with(ResponseTemplate::new(200).set_body_json(tokens_body()))
         .mount(server)
@@ -60,8 +78,48 @@ pub async fn mock_microsoft(server: &MockServer) {
         .await;
 }
 
-/// One account, signed out, in a directory of its own, with [`CLIENT_ID`] in its `config.toml`
-/// and Microsoft mocked.
+/// Where a sign-in at `common` asks for a device code.
+pub const DEVICE_CODE_PATH: &str = "/common/oauth2/v2.0/devicecode";
+
+/// The code [`mock_device_code`] gives to enter.
+pub const USER_CODE: &str = "FQK3ZJ9PL";
+
+/// Microsoft gives a device code at `common`, polled with no wait between polls and working
+/// for `expires_in` seconds; the person enters [`USER_CODE`].
+pub async fn mock_device_code(server: &MockServer, expires_in: u64) {
+    Mock::given(method("POST"))
+        .and(path(DEVICE_CODE_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "device_code": "DC", "user_code": USER_CODE, "verification_uri": "https://microsoft.com/devicelogin",
+            "expires_in": expires_in, "interval": 0, "message": "To sign in, …"
+        })))
+        .mount(server)
+        .await;
+}
+
+/// The next `times` polls of the device code are answered `answer`: an error of RFC 8628
+/// §3.5, such as `authorization_pending`, or `None` for the tokens of `AT1`
+/// ([`mock_microsoft`]'s `/me` and `/me/drive` answer for it).
+pub async fn mock_device_code_poll(server: &MockServer, answer: Option<&str>, times: u64) {
+    // An error is answered a little late, so that polls with no wait between them do not run
+    // the mock hot.
+    let response = match answer {
+        Some(error) => ResponseTemplate::new(400)
+            .set_body_json(json!({"error": error, "error_description": "said"}))
+            .set_delay(Duration::from_millis(20)),
+        None => ResponseTemplate::new(200).set_body_json(tokens_body()),
+    };
+    Mock::given(method("POST"))
+        .and(path(TOKEN_PATH))
+        .and(body_string_contains("device_code=DC"))
+        .respond_with(response)
+        .up_to_n_times(times)
+        .mount(server)
+        .await;
+}
+
+/// One account, signed out, in a directory of its own, on [`own_registration`], and Microsoft
+/// mocked.
 pub struct Fixture {
     pub server: MockServer,
     pub dir: tempfile::TempDir,
@@ -75,7 +133,9 @@ impl Fixture {
         mock_microsoft(&server).await;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(MemoryStore::default());
-        ConfigStore::open(&Paths::in_dir(dir.path()), async { false }).await.set_client_id(CLIENT_ID).unwrap();
+        let config = ConfigStore::open(&Paths::in_dir(dir.path()), async { false }).await;
+        let id = config.add_account("Personal").unwrap().id;
+        give_registration(&config, &id, &own_registration());
         let svc = single_account(dir.path(), endpoints(&server), store.clone(), sign_in_timeout).await.unwrap();
         Self { server, dir, store, svc }
     }
@@ -223,4 +283,36 @@ pub async fn wait_for(state: &StateHandle, pred: impl Fn(&AccountSnapshot) -> bo
     })
     .await
     .unwrap_or_else(|_| panic!("timed out; last state: {:?}", state.get()))
+}
+
+/// The `org.freedesktop.DBus.Properties` of the account at `path`, read by `client`: its
+/// `PropertiesChanged` and its `GetAll`.
+pub async fn account_properties(client: &zbus::Connection, path: &zbus::zvariant::ObjectPath<'_>) -> zbus::fdo::PropertiesProxy<'static> {
+    zbus::fdo::PropertiesProxy::builder(client).destination(konedrive_dbus::SERVICE_NAME).unwrap().path(path.to_owned()).unwrap().build().await.unwrap()
+}
+
+/// The properties of `Account`, as their names and values, that the next `PropertiesChanged`
+/// of `Account` saying `property` is `value` carries; those before it are passed over.
+pub async fn receive_carrying(
+    changes: &mut (impl futures_util::Stream<Item = zbus::fdo::PropertiesChanged> + Unpin),
+    property: &str,
+    value: zbus::zvariant::Value<'_>,
+) -> std::collections::BTreeMap<String, zbus::zvariant::OwnedValue> {
+    use futures_util::StreamExt;
+    loop {
+        let signal = tokio::time::timeout(Duration::from_secs(10), changes.next()).await.expect("a PropertiesChanged within 10 s").expect("the bus goes on");
+        let args = signal.args().unwrap();
+        if args.interface_name.as_str() == konedrive_dbus::ACCOUNT_INTERFACE_NAME && args.changed_properties.get(property) == Some(&value) {
+            return args.changed_properties.iter().map(|(name, value)| (name.to_string(), value.try_to_owned().unwrap())).collect();
+        }
+    }
+}
+
+/// Every one of `together` is in `carried`, with the value the daemon answers now.
+pub async fn assert_carried(properties: &zbus::fdo::PropertiesProxy<'_>, carried: &std::collections::BTreeMap<String, zbus::zvariant::OwnedValue>, together: &[&str]) {
+    let interface = zbus::names::InterfaceName::from_static_str(konedrive_dbus::ACCOUNT_INTERFACE_NAME).unwrap();
+    let answered = properties.get_all(interface).await.unwrap();
+    for name in together {
+        assert_eq!(carried.get(*name), answered.get(*name), "{name} in {:?}", carried.keys().collect::<Vec<_>>());
+    }
 }

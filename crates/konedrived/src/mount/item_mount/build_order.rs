@@ -16,8 +16,11 @@
 //!    `PlaceChanges::remove_aside_entries`: what is still set aside then goes (before
 //!    it, the entry the check is to put back would be deleted);
 //! 4. `ReadConnections::new(store_path)`; `ItemHandles::new`;
-//!    `ItemDownloadStates::new(download_after)`;
-//! 5. `ItemInotifyBridge::new` (its queue; its thread starts when the mount is served);
+//!    `ItemDownloadStates::new`;
+//! 5. `ItemInotifyBridge::new` (its queue; its thread starts when the mount is served),
+//!    and the store's watcher of the counts below each directory given to it
+//!    (`TreeStore::watch_counts_below`: a folder whose emblem may have changed is
+//!    announced); `DirectoriesWithDownloads::new`;
 //!    `RangeReaders` and `ItemRangeFetcher::new`;
 //!    `ItemDownloadLanding::new`; `ItemDownloader::new`;
 //! 6. `ItemFreeUp::new`; `ItemContentFiles::new`; `ItemLookup::new`;
@@ -31,10 +34,14 @@
 //! **State owned:** none.
 
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
+
+use konedrive_tree::Store;
 
 use super::super::access_mode_switch::{AccessMode, AccessModeSwitch};
 use super::super::backing_directory::{remove_write_bits, BackingDirectory};
+use super::super::directories_with_downloads::DirectoriesWithDownloads;
+use super::super::item_announcements::ItemAnnouncement;
 use super::super::item_content_files::ItemContentFiles;
 use super::super::item_download_landing::ItemDownloadLanding;
 use super::super::item_download_states::ItemDownloadStates;
@@ -102,16 +109,20 @@ fn build_over(backing_directory: Arc<BackingDirectory>, setup: ItemMountSetup, r
 
     let read_connections = Arc::new(ReadConnections::new(store_path.clone()));
     let item_handles = Arc::new(ItemHandles::new());
-    let download_states = Arc::new(ItemDownloadStates::new(download_after));
+    let download_states = Arc::new(ItemDownloadStates::new());
 
     let inotify_bridge = Arc::new(ItemInotifyBridge::new(folder.clone()));
+    watch_counts_below(&store, &inotify_bridge, &mount_take_down)?;
+    let directories_with_downloads = Arc::new(DirectoriesWithDownloads::new(Arc::clone(&inotify_bridge)));
     let range_readers = Arc::new(RangeReaders::new(Arc::clone(&pool), runtime.clone()));
     let range_fetcher = Arc::new(ItemRangeFetcher::new(range_readers, Arc::clone(&source), report.throttle_wait.clone()));
-    let download_landing = Arc::new(ItemDownloadLanding::new(Arc::clone(&place_changes), store.clone(), Arc::clone(&running_steps), Arc::clone(&mount_take_down)));
+    let download_landing = Arc::new(ItemDownloadLanding::new(Arc::clone(&place_changes), store.clone(), Arc::clone(&mount_take_down)));
     let downloader = Arc::new(ItemDownloader::new(
         Arc::clone(&backing_directory),
         Arc::clone(&download_states),
+        Arc::clone(&directories_with_downloads),
         download_landing,
+        Arc::clone(&running_steps),
         Arc::clone(&inotify_bridge),
         Arc::clone(&write_operation_thread),
         source,
@@ -129,6 +140,7 @@ fn build_over(backing_directory: Arc<BackingDirectory>, setup: ItemMountSetup, r
         Arc::clone(&place_changes),
         Arc::clone(&item_handles),
         Arc::clone(&download_states),
+        directories_with_downloads,
         Arc::clone(&access_mode_switch),
         Arc::clone(&running_steps),
         published_plan,
@@ -190,6 +202,7 @@ fn build_over(backing_directory: Arc<BackingDirectory>, setup: ItemMountSetup, r
         free_up,
         Arc::clone(&access_mode_switch),
         store.clone(),
+        download_after,
     );
     let mount = ItemMount {
         backing_directory,
@@ -212,4 +225,23 @@ fn build_over(backing_directory: Arc<BackingDirectory>, setup: ItemMountSetup, r
         is_stopped: AtomicBool::new(false),
     };
     Ok((mount, kernel_requests))
+}
+
+/// Gives the store the watcher of the directories whose count below turned to or from 0
+/// (`TreeStore::watch_counts_below`): each is announced to whoever watches the folder, as
+/// a change of its own, at the place it has then — but not once a take-down was asked,
+/// nor after the bridge is gone. The watcher holds neither the bridge nor the mount: a
+/// mount built later gives its own.
+fn watch_counts_below(store: &Store, inotify_bridge: &Arc<ItemInotifyBridge>, mount_take_down: &Arc<MountTakeDown>) -> Result<(), ItemMountError> {
+    let (inotify_bridge, mount_take_down): (Weak<ItemInotifyBridge>, Weak<MountTakeDown>) = (Arc::downgrade(inotify_bridge), Arc::downgrade(mount_take_down));
+    let watcher = move |turned: Vec<(konedrive_tree::LocalItemId, konedrive_tree::ItemPlace)>| {
+        let (Some(inotify_bridge), Some(mount_take_down)) = (inotify_bridge.upgrade(), mount_take_down.upgrade()) else { return };
+        if mount_take_down.is_asked() {
+            return;
+        }
+        for (item, place) in turned {
+            inotify_bridge.announce(vec![ItemAnnouncement::MarksChanged { item, place }]);
+        }
+    };
+    store.call_blocking(move |tree| tree.watch_counts_below(Box::new(watcher))).map_err(ItemMountError::Store)
 }

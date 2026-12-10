@@ -23,6 +23,9 @@
     <method name="Dehydrate">
       <arg name="path" type="s" direction="in"/>
     </method>
+    <!-- The item's user.konedrive.state, read by name through the mount:
+         "online-only", "hydrating" or "hydrated"; a folder's says what is
+         below it. "not-managed" for what OneDrive has not yet. -->
     <method name="ItemState">
       <arg name="path" type="s" direction="in"/>
       <arg name="state" type="s" direction="out"/>

@@ -150,6 +150,16 @@ impl Registry {
         true
     }
 
+    /// Holds every registration of a folder off until the answer is dropped, which says the
+    /// folders of every account then — registered, held, or only recorded in `config.toml`:
+    /// for the start's clean-up, which gives back the folder of an account that is gone only
+    /// while none of these is it (`daemon/manager/unowned_tokens.rs`).
+    pub(crate) async fn hold_registrations(&self) -> HeldRegistrations<'_> {
+        let held = self.registering.lock().await;
+        let folders = self.accounts().iter().flat_map(|account| account.folders()).collect();
+        HeldRegistrations { _held: held, folders }
+    }
+
     /// The label of an account other than `me` whose folder `path` is, is
     /// inside, or contains (`docs/design/accounts.md` §6.3): compared by component on the
     /// resolved paths, and by `(st_dev, st_ino)` for the same directory
@@ -181,6 +191,13 @@ impl Registry {
             nests.then(|| other.label())
         })
     }
+}
+
+/// No folder is registered while this is held ([`Registry::hold_registrations`]).
+pub(crate) struct HeldRegistrations<'a> {
+    _held: tokio::sync::MutexGuard<'a, ()>,
+    /// The folders of every account when it was taken.
+    pub(crate) folders: Vec<std::path::PathBuf>,
 }
 
 /// Tells one account something, on a task that tells every account: a panic of `tell` is

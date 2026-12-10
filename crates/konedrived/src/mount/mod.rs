@@ -5,7 +5,8 @@
 //! directory — the folder on disk — holds only the downloaded copies and what the user made
 //! here, and is reached through the descriptor opened before the mount, never through the
 //! mount. A file with no downloaded copy is read by fetching the bytes asked for from OneDrive
-//! as a range, and once more than a threshold of it was read it is downloaded whole.
+//! as a range, and it is downloaded whole once its whole download is due: once `download_after`
+//! bytes of it were read through one open, or the whole of a smaller file.
 //!
 //! The mount is built of parts that own their state, each usable and tested without a mount;
 //! [`ItemMount`] holds them (`item_mount/build_order.rs` has the order they are built in).
@@ -26,7 +27,8 @@
 //! - A file that is not on disk: [`item_read_origin`] says where its bytes are read from,
 //!   [`item_range_fetcher`] fetches ranges ([`range_readers`] holds the files being read so),
 //!   [`item_downloader`] downloads a file whole, by [`item_download_states`], and
-//!   [`item_download_landing`] lands it; [`item_free_up`] removes a downloaded copy.
+//!   [`item_download_landing`] lands it; [`directories_with_downloads`] says which
+//!   directories have a download below them; [`item_free_up`] removes a downloaded copy.
 //! - Who else asks: [`item_files_interface`] answers the bus interface `Files`;
 //!   [`item_content_files`] gives a step towards OneDrive the local content;
 //!   `crate::folder_steps` runs the sync plan's steps towards the folder, made of the parts
@@ -40,6 +42,7 @@
 mod access_mode_switch;
 mod backing_directory;
 mod backing_directory_check;
+mod directories_with_downloads;
 mod errno;
 mod range_readers;
 mod stale_mount;
@@ -83,8 +86,9 @@ pub(crate) use item_free_up::FreeUpDecision;
 pub(crate) use item_handles::ItemHandles;
 pub(crate) use item_mount::{ItemMount, ItemMountError, ItemMountSetup};
 pub(crate) use mount_take_down::{MountTakeDown, TakeDownCause, TakeDownReport};
-pub(crate) use stale_mount::unmount_stale_mount;
+pub(crate) use stale_mount::{is_stale_mount_at, take_off_stale_mount, unmount_stale_mount};
 pub(crate) use start_check::StartCheckFindings;
+pub(crate) use tidy_step::give_back_folder;
 pub use tidy_step::{list_directories, tidy_folder, tidy_served_folders};
 
 // What the runner of the plan's steps towards the folder (`crate::folder_steps`) is made of and

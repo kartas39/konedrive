@@ -52,6 +52,7 @@ enum Release {
     },
     UseLive { listing: u64, etag: String, removing: bool },
     FollowLive,
+    NeedsReview,
 }
 
 /// The post-confirmation state of this Graph item, read in the verified account.
@@ -344,15 +345,17 @@ fn can_adopt_live(row: &Item, removing: bool) -> bool {
 
 /// A candidate for review must have been supplied by this enumeration, not only
 /// retained in the rows from before the restore or read from an unfinished page.
-pub(crate) fn record_listed<'a>(tx: &Transaction<'_>, listing: ListingId, changes: impl Iterator<Item = &'a Change>) -> Result<(), TreeError> {
+pub(crate) fn record_listed<'a>(tx: &Transaction<'_>, listing: ListingId, changes: impl Iterator<Item = (&'a Change, bool)>) -> Result<(), TreeError> {
     let mut pending = holds(tx)?;
     if !pending.iter().any(|hold| hold.is_confirmed() || matches!(hold.release, Release::FollowLive)) {
         return Ok(());
     }
     let listing = listing.as_u64();
     let mut dirty = false;
-    for change in changes {
-        if let Some(hold) = pending.iter_mut().find(|hold| hold.item == change.id() && (hold.is_confirmed() || matches!(hold.release, Release::FollowLive))) {
+    for (change, written) in changes {
+        if let Some(hold) = pending.iter_mut().find(|hold| {
+            hold.item == change.id() && (matches!(hold.release, Release::FollowLive) || written && hold.is_confirmed())
+        }) {
             if matches!(hold.release, Release::AfterConfirmation { listing: after, .. } if listing <= after) {
                 continue;
             }
@@ -383,7 +386,7 @@ pub(crate) fn recheck_removals(tx: &Transaction<'_>, listing: ListingId) -> Resu
 
 /// Part of the final delta-page transaction. A saved next link retains the original
 /// enumeration ID. An unconfirmed POST can only be released by explicit review.
-pub(crate) fn reconcile(tx: &Transaction<'_>, listing: ListingId, live_checked: &[&Change]) -> Result<(), TreeError> {
+pub(crate) fn reconcile(tx: &Transaction<'_>, listing: ListingId, full: bool, live_checked: &[&Change]) -> Result<(), TreeError> {
     let mut pending = holds(tx)?;
     let listing = listing.as_u64();
     let mut dirty = false;
@@ -441,15 +444,26 @@ pub(crate) fn reconcile(tx: &Transaction<'_>, listing: ListingId, live_checked: 
                         hold.release = Release::FollowLive;
                         agreed
                     }
+                    // An inconclusive read leaves the choice pending. If the
+                    // approved revision or removal state changed, only another
+                    // explicit decision may let the queued deletion proceed.
+                    _ if verified.is_none() => false,
                     _ => {
-                        hold.reopen(listing);
+                        hold.release = Release::NeedsReview;
+                        dirty = true;
                         false
                     }
                 };
-                dirty = true;
+                dirty |= verified.is_some();
                 matches
             }
-            Release::FollowLive => listed_now.is_some_and(|listed| checked().as_ref() == Some(listed)),
+            Release::FollowLive => {
+                if full && hold.listed.as_ref().is_some_and(|sample| sample.listing != listing) {
+                    hold.listed = None;
+                    dirty = true;
+                }
+                hold.listed.as_ref().is_some_and(|sample| sample.complete && checked().as_ref() == Some(&sample.revision))
+            }
             _ => false,
         };
         if eligible { dirty = true; } else { remaining.push(hold); }

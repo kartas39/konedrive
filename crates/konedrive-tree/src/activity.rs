@@ -44,7 +44,7 @@ activity_kinds! {
     /// Added in OneDrive, and shown here.
     Added => "added",
     /// Changed in OneDrive: the file here takes the new content, and a downloaded copy
-    /// goes (`docs/design/decisions.md` §2.8).
+    /// goes.
     Updated => "updated",
     /// Removed from OneDrive, and so from here.
     Removed => "removed",
@@ -77,7 +77,7 @@ activity_kinds! {
     /// A file changed in OneDrive that could not be replaced here; the old version stays.
     /// Detail: why — exactly "not enough disk space" when the disk cannot hold both
     /// versions. No step records it: a downloaded copy that OneDrive changed is dropped,
-    /// not replaced (`docs/design/decisions.md` §2.8).
+    /// not replaced.
     UpdateFailed => "update-failed",
     /// Content made or changed here went up to OneDrive (a folder made
     /// here too). Detail: its size, or "folder".
@@ -125,7 +125,7 @@ impl TreeStore {
     /// Appends `events` to the activity log and drops all but
     /// the newest [`ACTIVITY_KEPT`], in one transaction.
     pub fn add_activity(&mut self, events: &[ActivityRow]) -> Result<(), TreeError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.begin_write()?;
         for event in events {
             tx.execute(
                 "INSERT INTO activity (at, kind, path, detail) VALUES (?1, ?2, ?3, ?4)",

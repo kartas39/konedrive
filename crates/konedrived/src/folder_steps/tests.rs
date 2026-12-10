@@ -1,11 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
 use konedrive_tree::{make_temporary_name, Change, Kind, ListingLink, OneDriveItemReference, Placement, Row};
 
 use super::*;
-use crate::sync_parts::running_steps::{RunningStep, StepClass};
+use crate::sync_parts::running_steps::{RunningStep, StepClass, WithdrawalCause};
 use crate::mount::{DownloadKey, ItemDownloadLanding};
 use crate::mount::item_fixture::{DiskMarksRead, ItemFixture, ONEDRIVE_MTIME, ROOT_ONEDRIVE_ID};
 use crate::status::report::Report;
@@ -14,11 +14,13 @@ use crate::status::report::Report;
 mod races;
 
 pub(super) fn make_steps(fixture: &ItemFixture) -> Arc<FolderSteps> {
-    let landing = Arc::new(ItemDownloadLanding::new(Arc::clone(&fixture.place_changes), fixture.store.clone(), Arc::clone(&fixture.running_steps), Arc::clone(&fixture.mount_take_down)));
+    let landing = Arc::new(ItemDownloadLanding::new(Arc::clone(&fixture.place_changes), fixture.store.clone(), Arc::clone(&fixture.mount_take_down)));
     let downloader = Arc::new(ItemDownloader::new(
         Arc::clone(&fixture.backing_directory),
         Arc::clone(&fixture.download_states),
+        Arc::clone(&fixture.directories_with_downloads),
         landing,
+        Arc::clone(&fixture.running_steps),
         Arc::clone(&fixture.inotify_bridge),
         Arc::clone(&fixture.write_operation_thread),
         fixture.content_source(),
@@ -45,9 +47,11 @@ pub(super) fn make_steps(fixture: &ItemFixture) -> Arc<FolderSteps> {
 
 pub(super) fn run(fixture: &ItemFixture, steps: &Arc<FolderSteps>, step: FolderStep) -> StepOutcome {
     if let FolderStep::DownloadContent { item } = &step {
-        // The plan's task says the step runs before it starts it.
-        fixture.running_steps.end(item.local_item_id);
-        assert!(fixture.running_steps.begin(RunningStep { class: StepClass::Download, item: item.local_item_id, other_items: Vec::new(), destination: None, sent: 0, total: 0 }));
+        // The plan downloads a file a pin holds for; its task says the step runs before it starts it.
+        let id = item.local_item_id;
+        fixture.write_rows(move |store| store.item_store().set_item_pin(id, true));
+        fixture.running_steps.end(id);
+        assert!(fixture.running_steps.begin(RunningStep { class: StepClass::Download, item: id, other_items: Vec::new(), destination: None, sent: 0, total: 0 }));
     }
     fixture.runtime().block_on(steps.run(step))
 }
@@ -595,6 +599,42 @@ fn a_pinned_files_content_is_downloaded_as_the_plans_step() {
     assert_eq!(run(&fixture, &steps, FolderStep::DownloadContent { item: ItemVersions::of(&other) }), StepOutcome::Refused(StepRefusal::ItemGone));
 }
 
+/// A stop withdrew the plan's download: its unfinished file is kept, to be gone on from,
+/// while a pin holds for the file, and let go by the first round after the pin comes off.
+#[test]
+fn the_unfinished_file_of_a_download_the_plan_withdrew_is_let_go_once_no_pin_holds_for_the_file() {
+    let fixture = ItemFixture::new();
+    let pinned = fixture.show_onedrive_file("pinned.bin", b"pinned");
+    let onedrive_id = pinned.onedrive_item.as_ref().expect("an item of OneDrive").item_id.as_str().to_owned();
+    let source = fixture.fixture_content_source();
+    source.hold(&onedrive_id);
+    let steps = make_steps(&fixture);
+    let item = pinned.local_item_id;
+    fixture.write_rows(move |store| store.item_store().set_item_pin(item, true));
+    assert!(fixture.running_steps.begin(RunningStep { class: StepClass::Download, item, other_items: Vec::new(), destination: None, sent: 0, total: 0 }));
+    let step = fixture.runtime().spawn({
+        let (steps, versions) = (Arc::clone(&steps), ItemVersions::of(&pinned));
+        async move { steps.run_download_content(versions).await }
+    });
+    let began = std::time::Instant::now();
+    while source.list_fetches().is_empty() {
+        assert!(began.elapsed() < std::time::Duration::from_secs(20), "waited too long for the download's fetch");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+
+    assert_eq!(fixture.running_steps.withdraw_downloads(&BTreeSet::from([item]), WithdrawalCause::SyncStopped), [item]);
+    assert_eq!(fixture.runtime().block_on(step).expect("the step's task"), StepOutcome::NotRun(StepObstacle::SendingStopped));
+    let kept = BTreeSet::from([item]);
+    assert_eq!(fixture.download_states.list_plan_unfinished_items(), kept);
+    fixture.runtime().block_on(steps.forget_unpinned_unfinished_files());
+    assert_eq!(fixture.download_states.list_plan_unfinished_items(), kept, "a pin holds for the file");
+
+    fixture.write_rows(move |store| store.item_store().set_item_pin(item, false));
+    fixture.runtime().block_on(steps.forget_unpinned_unfinished_files());
+    assert!(fixture.download_states.list_plan_unfinished_items().is_empty(), "no pin holds for it: it is let go");
+    source.let_go(&onedrive_id);
+}
+
 /// What the plan's download leaves after OneDrive stated another content, or had no such
 /// item, and no listing changed the row: the same step, run again, asks OneDrive anew.
 #[test]
@@ -799,12 +839,16 @@ fn every_step_announces_the_former_name_and_the_new_one() {
     let appeared = |item: &Item, directory: &str, name: &str| ItemAnnouncement::Appeared { item: item.local_item_id, place: place_at(&fixture, directory, name) };
     assert_eq!(list_announced(&fixture), [vec![appeared(&directory, "", "docs"), appeared(&inside, "docs", "a.txt")]]);
 
-    // A download: the file is shown as being downloaded, and then as downloaded.
+    // A download: the file is shown as being downloaded, and then as downloaded; so is the
+    // directory above it, which has a download below it until then. At the end the
+    // directory turns first: the file is announced once the download states say its
+    // download runs no more.
     let pinned = fixture.show_onedrive_file("docs/pinned.txt", b"pinned");
     let before = list_announced(&fixture).len();
     assert!(matches!(run(&fixture, &steps, FolderStep::DownloadContent { item: ItemVersions::of(&pinned) }), StepOutcome::Written { .. }));
     let changed = vec![ItemAnnouncement::ContentChanged { item: pinned.local_item_id, place: place_at(&fixture, "docs", "pinned.txt") }];
-    assert_eq!(list_announced(&fixture)[before..], [changed.clone(), changed]);
+    let below = vec![ItemAnnouncement::MarksChanged { item: directory.local_item_id, place: place_at(&fixture, "", "docs") }];
+    assert_eq!(list_announced(&fixture)[before..], [changed.clone(), below.clone(), below, changed]);
 }
 
 #[test]

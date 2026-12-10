@@ -4,7 +4,7 @@
 
 use std::fmt;
 
-use crate::account::account_trouble::{AccountTrouble, ReadWriteFailure, Refused, SignInFailure};
+use crate::account::account_trouble::{AccountTrouble, AppRegistrationFailure, ReadWriteFailure, Refused, SignInFailure};
 use crate::account::state::ModeNote;
 use crate::account::DRIVE_NOT_KNOWN;
 
@@ -20,7 +20,7 @@ impl fmt::Display for SignInFailure {
             SignInFailure::BrowserTimedOut => write!(
                 f,
                 "Timed out waiting for the browser. If Microsoft showed an error page, check the app registration: \
-                 client ID and redirect URI http://localhost."
+                 its client ID, its tenant and the redirect URI http://localhost."
             ),
             SignInFailure::Browser { detail } => write!(f, "{detail}"),
             SignInFailure::AccessDenied => write!(f, "Access was denied in the browser."),
@@ -28,6 +28,9 @@ impl fmt::Display for SignInFailure {
             SignInFailure::CodeNotExchanged { detail } => write!(f, "Sign-in failed: {detail}"),
             SignInFailure::NoRefreshToken => write!(f, "Microsoft did not return a refresh token."),
             SignInFailure::Unidentified { detail } => write!(f, "Could not check which account this is ({detail}); try again."),
+            SignInFailure::DeviceCodeNotIssued { detail } => write!(f, "Microsoft gave no sign-in code: {detail}"),
+            SignInFailure::DeviceCodeDeclined => write!(f, "The sign-in was declined."),
+            SignInFailure::DeviceCodeExpired => write!(f, "The code expired before the sign-in was finished."),
         }
     }
 }
@@ -73,13 +76,42 @@ impl fmt::Display for ReadWriteFailure {
     }
 }
 
+/// What every change of app registration that did not go through says last, but the one that
+/// reached another OneDrive, which says why in its own words.
+const NOT_CHANGED: &str = "The app registration was not changed.";
+
+/// `said`, as one sentence or more, followed by [`NOT_CHANGED`].
+fn not_changed(f: &mut fmt::Formatter<'_>, said: &dyn fmt::Display) -> fmt::Result {
+    let said = said.to_string();
+    let stop = if said.ends_with('.') { "" } else { "." };
+    write!(f, "{said}{stop} {NOT_CHANGED}")
+}
+
+impl fmt::Display for AppRegistrationFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            AppRegistrationFailure::Failed(failure) => not_changed(f, failure),
+            AppRegistrationFailure::Removed => write!(f, "This account was removed."),
+            AppRegistrationFailure::DriveNotKnown => not_changed(f, &"config.toml records no OneDrive drive for this account"),
+            AppRegistrationFailure::OtherOneDrive { who } => write!(
+                f,
+                "The browser signed in to a different OneDrive than {who}, so the app registration was not changed. Another \
+                 organization or another Microsoft account is a different OneDrive: add it as one more, or remove this one and \
+                 add that one."
+            ),
+            AppRegistrationFailure::ConfigUnreadable => not_changed(f, &"config.toml cannot be read now"),
+            AppRegistrationFailure::NotStored { detail } | AppRegistrationFailure::NotSaved { detail } => not_changed(f, detail),
+        }
+    }
+}
+
 impl fmt::Display for AccountTrouble {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             AccountTrouble::SignIn(refused) => refused.fmt(f),
             AccountTrouble::ReadWrite(failure) => failure.fmt(f),
+            AccountTrouble::AppRegistration(failure) => failure.fmt(f),
             AccountTrouble::ProfileNotRead { detail } => write!(f, "Could not load account info: {detail}"),
-            AccountTrouble::NoClientId => write!(f, "Set a client ID first, then sign in again."),
             AccountTrouble::StoredSignInLost => write!(f, "The stored sign-in was lost. Sign in again."),
             AccountTrouble::Token { detail } => write!(f, "{detail}"),
         }

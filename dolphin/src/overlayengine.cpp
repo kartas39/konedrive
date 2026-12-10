@@ -31,11 +31,11 @@ bool isInside(const QString &path, const QString &dir)
 }
 } // namespace
 
-OverlayEngine::OverlayEngine(QObject *parent, int directoryLimit, RootMarkReader hasMark, PinMarkReader hasPin)
+OverlayEngine::OverlayEngine(QObject *parent, int directoryLimit, RootMarkReader hasMark, PinReader readPin)
     : QObject(parent)
     , m_directoryLimit(std::max(directoryLimit, 2))
     , m_hasMark(std::move(hasMark))
-    , m_hasPin(std::move(hasPin))
+    , m_readPin(std::move(readPin))
 {
 }
 
@@ -66,7 +66,7 @@ QStringList OverlayEngine::overlays(const QUrl &url)
         return {};
     }
 
-    const Emblem emblem = itemEmblem(path, m_hasPin);
+    const Emblem emblem = itemEmblem(path, m_readPin);
     if (directory) {
         directory->files.insert(name, emblem);
     }
@@ -276,7 +276,7 @@ void OverlayEngine::recheck(const QString &dir, const QString &name, Changes &ch
         return;
     }
     const QString path = joinPath(dir, name);
-    const Emblem now = itemEmblem(path, m_hasPin);
+    const Emblem now = itemEmblem(path, m_readPin);
     if (now == file.value()) {
         return;
     }

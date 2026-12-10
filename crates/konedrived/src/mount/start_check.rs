@@ -52,7 +52,7 @@ pub(crate) struct StartCheckFindings {
 /// Called by the mount's build (`item_mount::build_order`, after `BackingDirectory::open`
 /// and the upload rules, before the mount goes over the folder): nothing else reads or
 /// writes the rows or the backing directory meanwhile. The mount waits for it
-/// (`docs/design/decisions.md` §2.10), and hands the findings out
+/// (`docs/design/mount.md` §7), and hands the findings out
 /// (`ItemMount::start_check_findings`).
 pub(super) fn check_backing_directory_at_start(backing_directory: Arc<BackingDirectory>, upload_rules: Arc<UploadRules>, drive_id: DriveId, store: &Store) -> Result<StartCheckFindings, TreeError> {
     let findings = store.call_blocking(move |tree_store| BackingDirectoryCheck::new(&backing_directory, &upload_rules, &drive_id).run(&mut tree_store.item_store()))?;
