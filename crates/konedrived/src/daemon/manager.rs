@@ -9,6 +9,12 @@ use tokio::task::JoinHandle;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 use zbus::Connection;
 use konedrive_graph::oauth::Endpoints;
+use konedrive_proxy::http_client::HttpClient;
+use konedrive_proxy::proxy_resolver::ProxyResolver;
+use konedrive_proxy::proxy_setting::{ProxyAddress, ProxySetting};
+use konedrive_proxy::system_proxy::ProxyEnvironment;
+use tokio::sync::watch;
+use url::Url;
 
 use crate::account::{AccountError, AccountService, Siblings};
 use sign_in::SignIns;
@@ -18,7 +24,12 @@ use crate::desktop::baloo::Baloo;
 use crate::account_folder::menu::{self, Menu};
 use crate::account_folder::registry::Registry;
 use crate::conditions::running::HoldSettings;
+use crate::daemon::build_version::BuildVersion;
+use crate::daemon::release_check::{self, NewerRelease};
 use crate::account_folder::{OneDrive, Persist, SyncError, SyncPaths, SyncService, Transfers, Wiring};
+
+/// How every request of the service names it: to Microsoft, and to GitHub for a new version.
+const USER_AGENT: &str = concat!("konedrive/", env!("CARGO_PKG_VERSION"));
 
 /// The drive an account's folder shows, asked once as the account is made
 /// ([`Options::drive`]).
@@ -26,7 +37,7 @@ pub type DriveOf = Arc<dyn Fn(&AccountService) -> anyhow::Result<Option<konedriv
 
 /// The account's own drive, in Graph, through its tokens: what `main` gives.
 pub fn own_drive() -> DriveOf {
-    Arc::new(|account| account.drive().map(Some))
+    Arc::new(|account| Ok(Some(account.drive())))
 }
 
 /// No drive: no folder can be registered.
@@ -35,9 +46,10 @@ pub fn no_drive() -> DriveOf {
 }
 
 /// What the daemon's accounts are made with. `main` gives Microsoft, the Secret Service, the
-/// real `balooctl6`, the freedesktop thumbnail cache and each account's own drive; a test
-/// gives wiremock, a wallet in memory (`account::testing::MemoryWallet`), [`Baloo::disabled`], no
-/// thumbnails, and the drive its folders show, or none.
+/// real `balooctl6`, the freedesktop thumbnail cache, each account's own drive, the
+/// process's proxy variables and GitHub; a test gives wiremock, a wallet in memory
+/// (`account::testing::MemoryWallet`), [`Baloo::disabled`], no thumbnails, the drive its
+/// folders show, or none, no proxy variables, and no check for a newer release.
 pub struct Options {
     pub endpoints: Endpoints,
     pub wallet: Arc<dyn Wallet>,
@@ -51,6 +63,12 @@ pub struct Options {
     /// How the objects get on the bus: `dbus::export::OnBus`, which `main` and every test
     /// give alike.
     pub bus: Arc<dyn Bus>,
+    /// What stands for the system's proxy settings where the desktop portal does not answer
+    /// (`docs/design/accounts.md` §12).
+    pub proxy_environment: ProxyEnvironment,
+    /// Where the check for a newer release asks (`docs/design/accounts.md` §13); none asks
+    /// nothing.
+    pub latest_release: Option<Url>,
 }
 
 /// The bus, as the daemon uses it: the manager's own objects and each account's are put on
@@ -133,14 +151,23 @@ pub struct AccountManager {
     registry: Arc<Registry>,
     /// The daemon's connection to the session bus, given to every account's folder.
     desktop_bus: Option<Connection>,
+    /// The one client every request of the service goes through, of every account, of a
+    /// sign-in and of the check for a new version; through the proxy `config.toml` says,
+    /// changed by [`set_proxy`](Self::set_proxy) alone.
+    http: HttpClient,
     siblings: Arc<Siblings>,
     accounts: Mutex<Vec<Arc<Account>>>,
     /// The sign-ins of `Accounts.SignIn`: the one under way belongs to no account, and is
     /// in none of the lists above.
     sign_ins: Mutex<SignIns>,
     /// [`add`](Self::add), `SignIn` and the making of its account, `Remove`,
-    /// `SetPauseOnMetered` and `SetOnBattery`, one at a time.
+    /// `SetPauseOnMetered`, `SetOnBattery`, `SetProxy` and `SetCheckVersions`, one at a time.
     changing: tokio::sync::Mutex<()>,
+    /// `Accounts.CheckVersions`, as `config.toml` says; the check for a newer release follows
+    /// it.
+    check_versions: watch::Sender<bool>,
+    /// `Accounts.NewerRelease`: what the check found; none while it is off.
+    newer_release: watch::Sender<Option<NewerRelease>>,
 }
 
 impl AccountManager {
@@ -148,20 +175,27 @@ impl AccountManager {
     /// listed.
     ///
     /// `desktop_bus` is the daemon's connection to the session bus, which every account's
-    /// folder tells the desktop's programs on (`Wiring::desktop_bus`); with none they are told
-    /// nothing.
+    /// folder tells the desktop's programs on (`Wiring::desktop_bus`), and the desktop portal
+    /// is asked for the system's proxy on; with none they are told nothing, and the proxy
+    /// variables stand for the system's settings.
     pub fn new(config: Arc<ConfigStore>, paths: Paths, options: Options, registry: Arc<Registry>, desktop_bus: Option<Connection>) -> Arc<Self> {
-        registry.set_hold_settings(HoldSettings::of(&config.snapshot()));
+        let snapshot = config.snapshot();
+        registry.set_hold_settings(HoldSettings::of(&snapshot));
+        let proxy = ProxyResolver::new(snapshot.proxy(), desktop_bus.clone(), options.proxy_environment.clone());
+        let http = HttpClient::new(&proxy, USER_AGENT);
         Arc::new(Self {
             config,
             paths,
             options,
             registry,
             desktop_bus,
+            http,
             siblings: Arc::new(Siblings::default()),
             accounts: Mutex::new(Vec::new()),
             sign_ins: Mutex::new(SignIns::default()),
             changing: tokio::sync::Mutex::new(()),
+            check_versions: watch::Sender::new(snapshot.check_versions()),
+            newer_release: watch::Sender::new(None),
         })
     }
 
@@ -258,7 +292,8 @@ impl AccountManager {
             self.options.endpoints.clone(),
             secrets,
             self.options.sign_in_timeout,
-        )?;
+            &self.http,
+        );
         self.siblings.add(&account);
         let persist = Persist { store: Arc::clone(&self.config), account: entry.id.clone(), record: paths.folder_record.clone() };
         let config = self.config.snapshot();
@@ -410,6 +445,64 @@ impl AccountManager {
             return Err(ManagerError::InvalidArgs(format!("{choice:?}: not sync, power-saver or pause")));
         };
         self.change_hold_settings(|config| config.set_on_battery(choice)).await
+    }
+
+    /// The proxy every connection goes through (`Accounts.Proxy`).
+    pub fn proxy(&self) -> &Arc<ProxyResolver> {
+        self.http.resolver()
+    }
+
+    /// `Accounts.CheckVersions`.
+    pub fn check_versions(&self) -> bool {
+        *self.check_versions.borrow()
+    }
+
+    /// `Accounts.SetCheckVersions`: written to `config.toml`, then followed by the check at
+    /// once.
+    pub(crate) async fn set_check_versions(&self, on: bool) -> Result<(), ManagerError> {
+        let _changing = self.changing.lock().await;
+        self.config.set_check_versions(on)?;
+        self.check_versions.send_replace(on);
+        Ok(())
+    }
+
+    /// `Accounts.NewerRelease`.
+    pub fn newer_release(&self) -> Option<NewerRelease> {
+        self.newer_release.borrow().clone()
+    }
+
+    /// Each change of `Accounts.NewerRelease`, as it comes.
+    pub fn newer_release_changes(&self) -> watch::Receiver<Option<NewerRelease>> {
+        self.newer_release.subscribe()
+    }
+
+    /// Starts the check for a newer release ([`release_check::run`]), where
+    /// [`Options::latest_release`] names a place to ask; a build whose version cannot be read
+    /// never asks. It ends with the manager.
+    pub fn start_release_check(&self) {
+        let (Some(url), Some(running)) = (self.options.latest_release.clone(), BuildVersion::parse(konedrive_dbus::version::VERSION)) else {
+            return;
+        };
+        tokio::spawn(release_check::run(url, self.http.clone(), running, self.check_versions.subscribe(), self.newer_release.clone()));
+    }
+
+    /// `Accounts.ProxyAddress`: the manual proxy's address `config.toml` keeps, gone through
+    /// or not.
+    pub fn kept_proxy_address(&self) -> Option<ProxyAddress> {
+        self.config.snapshot().kept_proxy_address()
+    }
+
+    /// `Accounts.SetProxy`: `system`, `none`, `manual` for the address kept, or an address of
+    /// its own, which is kept from then on; refused `InvalidArgs` with the reason otherwise
+    /// ([`ProxySetting::parse`]). Written to `config.toml`, then taken by the next request of
+    /// every account at once, and by its notification socket.
+    pub(crate) async fn set_proxy(&self, asked: &str) -> Result<(), ManagerError> {
+        let _changing = self.changing.lock().await;
+        let kept = self.config.snapshot().kept_proxy_address();
+        let setting = ProxySetting::parse(asked, kept.as_ref()).map_err(|refusal| ManagerError::InvalidArgs(refusal.to_string()))?;
+        self.config.set_proxy(&setting)?;
+        self.http.resolver().set_setting(setting);
+        Ok(())
     }
 
     /// One change of the hold's settings: one at a time, so that the file and what every

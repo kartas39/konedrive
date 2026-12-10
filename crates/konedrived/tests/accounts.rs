@@ -198,6 +198,134 @@ async fn the_hold_settings_are_one_pair_for_every_account() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
 }
 
+/// `Proxy` and `ProxyAddress` are the manager's, one for every account: `SetProxy` writes
+/// `config.toml`, announces both, and every connection takes it at once; the address given
+/// is kept while `system` or `none` is chosen, and `manual` takes it again. A refusal, with
+/// its reason, changes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_proxy_is_one_setting_for_every_account() {
+    use konedrive_proxy::proxy_setting::{ProxyAddress, ProxySetting};
+    let d = Daemon::start().await;
+    let file = d.config.path().join("config.toml");
+    let resolver = d.daemon.manager.proxy();
+    assert_eq!((d.manager.proxy().await.unwrap(), d.manager.proxy_address().await.unwrap()), ("system".into(), String::new()));
+    assert_eq!(resolver.setting(), ProxySetting::System);
+    let refused = d.manager.set_proxy("manual").await.unwrap_err();
+    assert_eq!(error_name(&refused), Some("org.freedesktop.DBus.Error.InvalidArgs"));
+    assert!(refused.to_string().contains("no proxy address is kept; give one, such as http://proxy.example:3128"), "{refused}");
+
+    let properties = zbus::fdo::PropertiesProxy::builder(&d.client)
+        .destination(konedrive_dbus::SERVICE_NAME)
+        .unwrap()
+        .path(ACCOUNTS_PATH)
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+    let mut changed = properties.receive_properties_changed().await.unwrap();
+    let mut announced = async || {
+        let mut names = Vec::new();
+        for _ in 0..2 {
+            let signal = tokio::time::timeout(Duration::from_secs(5), changed.next()).await.unwrap().unwrap();
+            names.extend(signal.args().unwrap().changed_properties.keys().map(|k| k.to_string()));
+        }
+        names
+    };
+
+    let address = ProxyAddress::parse("socks5://proxy.example:1080").unwrap();
+    d.manager.set_proxy(" socks5://Proxy.Example:1080 ").await.unwrap();
+    assert_eq!(announced().await, ["Proxy", "ProxyAddress"]);
+    assert_eq!((d.manager.proxy().await.unwrap(), d.manager.proxy_address().await.unwrap()), ("manual".into(), address.to_string()));
+    assert_eq!(resolver.setting(), ProxySetting::Manual(address.clone()));
+    d.manager.set_proxy("none").await.unwrap();
+    assert_eq!(announced().await, ["Proxy", "ProxyAddress"]);
+    assert_eq!((d.manager.proxy().await.unwrap(), d.manager.proxy_address().await.unwrap()), ("none".into(), address.to_string()));
+    assert_eq!(resolver.setting(), ProxySetting::NoProxy);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("proxy = \"none\"") && text.contains("proxy_address = \"socks5://proxy.example:1080\""), "{text}");
+
+    for (asked, reason) in [
+        ("ftp://proxy.example:21", "ftp:// proxies are not supported: http://, https:// or socks5://"),
+        ("http://ann:secret@proxy.example:3128", "a proxy that asks for a login is not supported"),
+    ] {
+        let refused = d.manager.set_proxy(asked).await.unwrap_err();
+        assert_eq!(error_name(&refused), Some("org.freedesktop.DBus.Error.InvalidArgs"));
+        assert!(refused.to_string().contains(reason) && !refused.to_string().contains("secret"), "{refused}");
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text, "a refusal changes nothing");
+    d.manager.set_proxy("manual").await.unwrap();
+    assert_eq!(resolver.setting(), ProxySetting::Manual(address), "the address kept");
+}
+
+/// `CheckVersions` is one setting, on until turned off and kept in `config.toml`. While it is
+/// on, a release newer than the daemon that GitHub names is `NewerRelease`; turned off, it is
+/// emptied, and turned on again, it is asked for at once. Each change is announced.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_newer_release_is_said_while_the_check_is_on() {
+    use wiremock::matchers::{method, path};
+    const PAGE: &str = "https://github.com/kartas39/konedrive/releases/tag/v999.0.0";
+    let github = wiremock::MockServer::start().await;
+    wiremock::Mock::given(method("GET"))
+        .and(path("/releases/latest"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(format!(r#"{{"tag_name": "v999.0.0", "html_url": "{PAGE}"}}"#)))
+        .mount(&github)
+        .await;
+    let bus = TestBus::start();
+    let config = tempfile::tempdir().unwrap();
+    let options = konedrived::daemon::manager::Options {
+        endpoints: Endpoints::microsoft(),
+        wallet: Arc::new(MemoryWallet::default()),
+        sign_in_timeout: Duration::from_secs(5),
+        baloo: konedrived::desktop::baloo::Baloo::disabled,
+        thumbnails: None,
+        drive: konedrived::daemon::manager::no_drive(),
+        bus: Arc::new(konedrived::dbus::export::OnBus),
+        proxy_environment: Default::default(),
+        latest_release: Some(url::Url::parse(&format!("{}/releases/latest", github.uri())).unwrap()),
+    };
+    let _daemon = start_daemon_with(&bus, config.path(), options).await;
+    let client = bus.connect().await;
+    let manager = AccountsProxy::builder(&client).cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
+    let newer = ("999.0.0".to_owned(), PAGE.to_owned());
+    assert!(manager.check_versions().await.unwrap());
+    let mut said = manager.newer_release().await.unwrap();
+    for _ in 0..500 {
+        if said == newer {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        said = manager.newer_release().await.unwrap();
+    }
+    assert_eq!(said, newer);
+
+    let properties = zbus::fdo::PropertiesProxy::builder(&client)
+        .destination(konedrive_dbus::SERVICE_NAME)
+        .unwrap()
+        .path(ACCOUNTS_PATH)
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+    let mut changed = properties.receive_properties_changed().await.unwrap();
+    let mut announced = async |name: &str| loop {
+        let signal = tokio::time::timeout(Duration::from_secs(5), changed.next()).await.unwrap().unwrap();
+        if signal.args().unwrap().changed_properties.contains_key(name) {
+            return;
+        }
+    };
+    manager.set_check_versions(false).await.unwrap();
+    announced("CheckVersions").await;
+    announced("NewerRelease").await;
+    assert!(!manager.check_versions().await.unwrap());
+    assert_eq!(manager.newer_release().await.unwrap(), Default::default());
+    let text = std::fs::read_to_string(config.path().join("config.toml")).unwrap();
+    assert!(text.contains("check_versions = false"), "{text}");
+
+    manager.set_check_versions(true).await.unwrap();
+    announced("NewerRelease").await;
+    assert_eq!(manager.newer_release().await.unwrap(), newer);
+}
+
 /// A hand-edited id that is not an account id: the account is not loaded, the others are,
 /// and `Accounts.LastError` says which and why, with the id as the file has it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -231,6 +359,8 @@ async fn a_second_daemon_on_the_same_configuration_is_refused() {
         thumbnails: None,
         drive: konedrived::daemon::manager::no_drive(),
         bus: Arc::new(konedrived::dbus::export::OnBus),
+        proxy_environment: Default::default(),
+        latest_release: None,
     };
     let second = konedrived::daemon::startup::start(other_bus.builder(), Paths::in_dir(d.config.path()), options).await;
     let error = second.err().expect("a second daemon was started").to_string();
@@ -291,6 +421,8 @@ async fn an_add_that_cannot_be_put_on_the_bus_leaves_nothing_behind() {
         thumbnails: None,
         drive: konedrived::daemon::manager::no_drive(),
         bus: exports.clone(),
+        proxy_environment: Default::default(),
+        latest_release: None,
     };
     let daemon = start_daemon_with(&bus, config.path(), options).await;
     let client = bus.connect().await;
@@ -375,6 +507,8 @@ async fn a_call_that_reaches_the_daemon_before_its_objects_is_answered() {
         thumbnails: None,
         drive: konedrived::daemon::manager::no_drive(),
         bus: held.clone(),
+        proxy_environment: Default::default(),
+        latest_release: None,
     };
     let client = bus.connect().await;
 

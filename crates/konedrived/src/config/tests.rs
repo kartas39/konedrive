@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use konedrive_proxy::proxy_setting::{ProxyAddress, ProxySetting};
+
 use super::*;
 
 const CLIENT: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -154,6 +156,50 @@ async fn the_hold_settings_are_global_keys() {
 
     std::fs::write(&paths.config_file, text.replace("\"pause\"", "\"whenever\"")).unwrap();
     assert_eq!(store.current().unwrap().on_battery(), OnBattery::PowerSaver, "an unknown value falls back");
+}
+
+/// The proxy is two global keys, absent until set: `proxy`, read as the system's settings
+/// when absent or unreadable, and `proxy_address`, kept when `proxy` leaves `manual`.
+#[tokio::test]
+async fn the_proxy_is_a_choice_and_an_address_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::in_dir(dir.path());
+    let store = open(&paths).await;
+    store.add_account("Personal").unwrap();
+    let config = store.snapshot();
+    assert_eq!((config.proxy.clone(), config.proxy_address.clone()), (None, None));
+    assert_eq!((config.proxy(), config.kept_proxy_address()), (ProxySetting::System, None));
+
+    let address = ProxyAddress::parse("socks5://proxy.example:1080").unwrap();
+    store.set_proxy(&ProxySetting::Manual(address.clone())).unwrap();
+    store.set_proxy(&ProxySetting::NoProxy).unwrap();
+    let text = std::fs::read_to_string(&paths.config_file).unwrap();
+    let top = text.split("[[accounts]]").next().unwrap();
+    assert!(top.contains("proxy = \"none\"") && top.contains("proxy_address = \"socks5://proxy.example:1080\""), "{text}");
+    let on_disk: Config = toml::from_str(&text).unwrap();
+    assert_eq!((on_disk.proxy(), on_disk.kept_proxy_address()), (ProxySetting::NoProxy, Some(address.clone())));
+
+    let manual = text.replace("proxy = \"none\"", "proxy = \"manual\"");
+    std::fs::write(&paths.config_file, &manual).unwrap();
+    assert_eq!(store.current().unwrap().proxy(), ProxySetting::Manual(address));
+    for unreadable in [manual.replace("socks5://proxy.example:1080", "socks4://proxy.example:1080"), text.replace("\"none\"", "\"direct\"")] {
+        std::fs::write(&paths.config_file, unreadable).unwrap();
+        assert_eq!(store.current().unwrap().proxy(), ProxySetting::System, "an unreadable value falls back");
+    }
+}
+
+/// The check for a new version is on until turned off, and the choice is kept.
+#[tokio::test]
+async fn the_check_for_new_versions_is_on_until_turned_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::in_dir(dir.path());
+    let store = open(&paths).await;
+    assert!(store.snapshot().check_versions());
+
+    store.set_check_versions(false).unwrap();
+    let text = std::fs::read_to_string(&paths.config_file).unwrap();
+    assert!(text.contains("check_versions = false"), "{text}");
+    assert!(!toml::from_str::<Config>(&text).unwrap().check_versions());
 }
 
 /// `docs/design/accounts.md` §4.2: a hand-edited file whose accounts collide loads every account, holds each

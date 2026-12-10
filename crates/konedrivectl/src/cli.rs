@@ -36,7 +36,8 @@ pub(crate) enum Cmd {
         command: AccountCmd,
     },
     /// Show or change the settings every account shares: what they do on a metered
-    /// connection and on battery
+    /// connection and on battery, and the proxy they connect through; and whether the service
+    /// checks for a new version
     Settings {
         #[command(subcommand)]
         command: SettingsCmd,
@@ -187,6 +188,21 @@ pub(crate) enum SettingsCmd {
     /// power-saver mode, or pause
     OnBattery {
         #[arg(value_parser = ["sync", "power-saver", "pause"])]
+        choice: Option<String>,
+    },
+    /// Show or change the proxy every account connects through: the system's settings
+    /// (system), none, or a manual proxy: an address given, which is kept from then on, or
+    /// the one kept (manual)
+    Proxy {
+        /// system, none, manual, or an address: http://, https:// or socks5://, with a host
+        /// and a port, such as http://proxy.example:3128. A proxy that asks for a login is not
+        /// supported
+        proxy: Option<String>,
+    },
+    /// Show or change whether the service asks GitHub once a day for a new version of
+    /// KOneDrive; `status` says when one is out
+    CheckVersions {
+        #[arg(value_parser = ["on", "off"])]
         choice: Option<String>,
     },
 }

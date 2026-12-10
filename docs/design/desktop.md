@@ -203,8 +203,20 @@ path is refused under its field.
 warn when changes are unsent.
 
 **Versions.** The sidebar shows the window's version, and says to restart the service when the
-daemon's `Version` or `Commit` differ. `release_check` asks GitHub for the latest release once a
-day, unless turned off, and only notifies.
+daemon's `Version` or `Commit` differ. The check for a new version is the daemon's
+([accounts.md](accounts.md) §13): Settings shows `Accounts.CheckVersions` and a change calls
+`SetCheckVersions`; the sidebar says `Accounts.NewerRelease`, and the window tells it once as a
+notification, keeping the version told in `NotifiedRelease`. `CheckForNewVersions`, where the
+window kept the setting in `konedriverc` before the daemon did, is taken out once the daemon says
+its own; turned off, it is given to the daemon first.
+
+**The proxy.** Settings' Network group shows `Accounts.Proxy` and `ProxyAddress`, and a choice
+calls `SetProxy`. Manual with no address kept calls nothing: it stays shown with an empty field,
+whatever `Proxy` says meanwhile, until an address given at Enter or as the field loses the focus
+goes through (`AccountList::manual_proxy_wanted`). A refusal shows in the page's error line, and
+the field keeps what was typed. A setting's changes are called one after another, in the order
+they were made, so the last one made is the one kept. The window makes no connection to the
+network of its own ([accounts.md](accounts.md) §12).
 
 **After an update** the packages restart the daemon, not the window. When the daemon comes back as
 another build and the program file changed, the window runs the new program in the same process
@@ -222,7 +234,7 @@ when it carries the click's serial: winit comes from a fork that sets it (#353).
 bookmarks, on any desktop. The user's own entries are never changed.
 
 **One instance.** The window owns `org.konedrive.konedrive`. A second start activates the first and
-exits. Its settings are in `konedriverc` (`[General]`), and the daemon knows none of them.
+exits. Its own settings are in `konedriverc` (`[General]`), and the daemon knows none of them.
 
 ## 5. The tray icon
 

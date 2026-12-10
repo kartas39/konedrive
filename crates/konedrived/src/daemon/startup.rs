@@ -51,7 +51,7 @@ fn lock_config(config_file: &Path) -> anyhow::Result<nix::fcntl::Flock<std::fs::
 /// 3. every account brought up: its session restored, and the folder `config.toml`
 ///    records for it taken up;
 /// 4. `/org/konedrive/Accounts` and every account's object exported, and only then
-///    `org.konedrive.Daemon` claimed;
+///    `org.konedrive.Daemon` claimed; then the check for a newer release started (§13);
 /// 5. every folder brought up: mounted, and its sync started; beside it, the refresh tokens
 ///    no account owns any more deleted from the wallet
 ///    ([`AccountManager::remove_unowned_tokens`]).
@@ -87,6 +87,7 @@ pub async fn start_on(
     let manager = AccountManager::new(config, paths, options, registry, Some(connection.clone()));
     manager.load().await;
     serve(&connection, &manager).await?;
+    manager.start_release_check();
     // Weak: a daemon that stops meanwhile is not kept for it.
     let cleaning = Arc::downgrade(&manager);
     tokio::spawn(async move {

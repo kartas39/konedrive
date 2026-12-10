@@ -99,6 +99,8 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
     store.on_set_check_versions({ let h = handler.clone(); move |on| h.act(Action::SetCheckVersions(on)) });
     store.on_set_pause_on_metered({ let h = handler.clone(); move |on| h.act(Action::SetPauseOnMetered(on)) });
     store.on_set_on_battery({ let h = handler.clone(); move |index| h.act(Action::SetOnBattery(usize::try_from(index).unwrap_or_default())) });
+    store.on_choose_proxy({ let h = handler.clone(); move |index| h.act(Action::ChooseProxy(usize::try_from(index).unwrap_or_default())) });
+    store.on_give_proxy_address({ let h = handler.clone(); move |typed| h.act(Action::GiveProxyAddress(typed.into())) });
     store.on_quit({ let h = handler.clone(); move || h.act(Action::Quit) });
 
     store.on_cancel_add({ let h = handler.clone(); move || h.act(Action::CancelAdd) });
