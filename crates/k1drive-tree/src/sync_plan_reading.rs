@@ -22,6 +22,8 @@
 // test: the_pinned_to_download_are_read_while_the_reader_is_asked_and_not_otherwise
 // test: the_holders_of_every_conflict_copy_name_the_plan_tries_until_a_free_one_are_given
 // test: the_holders_of_every_temporary_name_the_plan_tries_until_a_free_one_are_given
+// test: a_shortcut_whose_first_listing_has_not_ended_is_held_unless_the_caller_holds_it
+// test: the_removals_the_person_confirmed_are_given_to_the_plan
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -30,7 +32,7 @@ use k1drive_reason::Reason;
 
 use crate::item_store::{is_differing, ItemReader, PinnedDownloadTotal};
 use crate::model::{FolderVisibility, Item, ItemKind, ItemPlace, LocalItemId};
-use crate::sync_plan::{is_directory_removed_here, list_conflict_copy_names, list_temporary_names, make_sync_plan, NextTry, SyncPlan, SyncPlanInput, TriedStep, WaitReason};
+use crate::sync_plan::{is_directory_removed_here, list_conflict_copy_names, list_temporary_names, make_sync_plan, NextTry, ShortcutHold, SyncPlan, SyncPlanInput, TriedStep, WaitReason};
 use crate::{ItemMemory, TreeError};
 
 /// What only the caller of a plan knows of the folder as a whole, as values, for one plan.
@@ -66,6 +68,11 @@ pub struct CallerFacts {
     /// pinned directories: a pinned file may be missing its content. When not, no pinned
     /// file is given for its download alone.
     pub is_pinned_files_reader_asked: bool,
+    /// What holds back what is sent into each shared folder, by its shortcut's row, as the
+    /// caller knows the shortcut's rights and troubles. The plan's `shortcut_holds` are
+    /// these; and for a shortcut with none of them whose first listing has not ended, as the
+    /// store says it (`ItemReader::list_shortcuts_not_listed`), `FirstListingNotEnded`.
+    pub shortcut_holds: BTreeMap<LocalItemId, ShortcutHold>,
 }
 
 /// What only the caller of a plan knows of one row it is given: asked once of each row.
@@ -488,7 +495,7 @@ fn describe_folder(items: &ItemReader<'_>, facts: &CallerFacts) -> Result<SyncPl
         items_with_running_step,
         destinations_of_running_steps,
         pinned_items: BTreeSet::new(),
-        is_listing_under_way: items.find_listing_under_way()?.is_some(),
+        listings_under_way: items.list_roots_under_way()?.into_iter().collect(),
         name_rule: items.name_rule()?,
         is_cloud_full: facts.is_cloud_full,
         computer_name: facts.computer_name.clone(),
@@ -502,7 +509,19 @@ fn describe_folder(items: &ItemReader<'_>, facts: &CallerFacts) -> Result<SyncPl
         items_left_by_start_up_check: BTreeSet::new(),
         cloud_item_count_below: BTreeMap::new(),
         shown_item_count_in: BTreeMap::new(),
+        shortcut_holds: describe_shortcut_holds(items, facts)?,
+        confirmed_removals: BTreeSet::new(),
     })
+}
+
+/// The holds of the shared folders, the first that holds of each shortcut the rows have: the
+/// caller's; its first listing that has not ended.
+fn describe_shortcut_holds(items: &ItemReader<'_>, facts: &CallerFacts) -> Result<BTreeMap<LocalItemId, ShortcutHold>, TreeError> {
+    let mut holds = facts.shortcut_holds.clone();
+    for shortcut in items.list_shortcuts_not_listed()? {
+        holds.entry(shortcut).or_insert(ShortcutHold::FirstListingNotEnded);
+    }
+    Ok(holds)
 }
 
 /// Tells `input` the rows of `given` it does not say yet, each once however often the
@@ -517,8 +536,8 @@ fn describe_folder(items: &ItemReader<'_>, facts: &CallerFacts) -> Result<SyncPl
 /// `SyncPlanInput::own_upload_contents`); what `describe_item` says of it (a name the cloud
 /// cannot hold, its quiet time, open for writing); and whether the check at start left it.
 /// Then, of everything given so far: the rows by their id, the counts of the directories
-/// given whole, the next tries ([`describe_next_tries`]) and the refusals
-/// ([`describe_sending_refusals`]).
+/// given whole, the next tries ([`describe_next_tries`]), the refusals
+/// ([`describe_sending_refusals`]) and the removals the person confirmed.
 fn describe_given_items(items: &ItemReader<'_>, facts: &CallerFacts, describe_item: &dyn Fn(&Item) -> ItemFacts, given: &mut GivenItems, input: &mut SyncPlanInput) -> Result<(), TreeError> {
     for item in std::mem::take(&mut given.undescribed) {
         let Some(row) = given.rows.get(&item).cloned() else { continue };
@@ -564,6 +583,7 @@ fn describe_given_items(items: &ItemReader<'_>, facts: &CallerFacts, describe_it
     input.shown_item_count_in.clone_from(&given.shown_item_count_in);
     input.next_tries = describe_next_tries(&given.memories, &facts.next_tries);
     input.sending_refusals = describe_sending_refusals(&given.memories);
+    input.confirmed_removals = given.memories.iter().filter(|(_, memory)| memory.is_removal_confirmed).map(|(item, _)| *item).collect();
     Ok(())
 }
 

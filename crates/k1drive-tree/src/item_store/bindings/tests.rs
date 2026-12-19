@@ -1,5 +1,6 @@
 use crate::item_store::tests::{hashed, is_refused, is_refused_by_schema, item, make_directory, make_file, place, reference, synced};
 use crate::item_store::item_row::write_item;
+use crate::item_store::tests::listed_drive::other_reference;
 use crate::model::{ContentPresence, FileSyncState, Item, ItemKind, LocalItemId, LocalVersionChange};
 use super::take_over_binding;
 use crate::{TreeError, TreeStore};
@@ -103,6 +104,7 @@ fn give_up_binding_leaves_the_item_local_and_a_new_row_takes_the_binding() {
             is_executable: false,
             duplicate_number: None,
             cloud_web_link_extension: None,
+            shortcut_target: None,
         }
     );
     assert_eq!(bound_to(&mut store, "A"), Some(taker));
@@ -349,6 +351,7 @@ fn make_cloud_item_makes_a_row_with_the_binding_and_the_kind_alone() {
             is_executable: false,
             duplicate_number: None,
             cloud_web_link_extension: None,
+            shortcut_target: None,
         }
     );
     let file = store.item_store().make_cloud_item(&reference("F"), ItemKind::File).unwrap();
@@ -383,6 +386,8 @@ fn with_cloud_version(store: &mut TreeStore, id: LocalItemId, at: crate::model::
     if row.kind == ItemKind::File {
         row.duplicate_number = Some(2);
         row.cloud_web_link_extension = Some(".onenote.html".to_owned());
+    } else {
+        row.shortcut_target = Some(other_reference("T"));
     }
     row.placement = crate::model::Placement::Skipped(crate::model::SkipReason::NameTooLong);
     row.confirmed_at_count = 7;
@@ -412,7 +417,7 @@ fn an_item_that_takes_a_binding_takes_what_cloud_has_under_it() {
     store.item_store().merge_items(local, listed).unwrap();
     assert_eq!(
         item(&mut store, local),
-        Item { cloud_item: Some(reference("P")), cloud: listed_row.cloud, cloud_item_tag: Some("e-P".into()), placement: listed_row.placement, confirmed_at_count: 7, ..before }
+        Item { cloud_item: Some(reference("P")), cloud: listed_row.cloud, cloud_item_tag: Some("e-P".into()), placement: listed_row.placement, confirmed_at_count: 7, shortcut_target: Some(other_reference("T")), ..before }
     );
     assert_eq!(seen_in_full_listing(&store, local), 3);
     assert_eq!(item(&mut store, child).cloud.unwrap().place, Some(place(local, "child")), "what OneDrive has in the directory is in the row that has its binding");
@@ -446,10 +451,10 @@ fn give_up_binding_hands_what_cloud_has_to_the_row_that_takes_the_binding() {
 
     let taker = store.item_store().give_up_binding(directory, false).unwrap();
     let giver = item(&mut store, directory);
-    assert_eq!((giver.cloud, giver.cloud_item_tag, giver.placement, giver.confirmed_at_count), (None, None, crate::model::Placement::Placed, 0));
+    assert_eq!((giver.cloud, giver.cloud_item_tag, giver.placement, giver.confirmed_at_count, giver.shortcut_target), (None, None, crate::model::Placement::Placed, 0, None));
     assert_eq!(seen_in_full_listing(&store, directory), 0);
     let taker_row = item(&mut store, taker);
-    assert_eq!((taker_row.cloud, taker_row.cloud_item_tag, taker_row.placement, taker_row.confirmed_at_count), (listed_row.cloud, Some("e-P".into()), listed_row.placement, 7));
+    assert_eq!((taker_row.cloud, taker_row.cloud_item_tag, taker_row.placement, taker_row.confirmed_at_count, taker_row.shortcut_target), (listed_row.cloud, Some("e-P".into()), listed_row.placement, 7, Some(other_reference("T"))));
     assert_eq!(seen_in_full_listing(&store, taker), 3);
     assert_eq!(item(&mut store, child).cloud.unwrap().place, Some(place(taker, "child")));
 }

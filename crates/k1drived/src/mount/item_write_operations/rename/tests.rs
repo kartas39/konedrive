@@ -70,7 +70,7 @@ fn each_case_of_a_rename_is_decided() {
         assert_eq!(decide_rename(&RenameCase { mode: RenameMode::NoReplace, ..over(moved, displaced) }), Err(Errno::EEXIST), "the mode keeps what is there");
     }
     // A new name the cloud holds with an item the folder cannot show: in every mode, nothing shown being there to replace.
-    let not_shown = |name_match| Some(HolderNotShown { item: LocalItemId::new(9), reason: NotShownReason::ShownAsWebLink, name_match });
+    let not_shown = |name_match| Some(HolderNotShown { item: LocalItemId::new(9), reason: NotShownReason::ShownAsWebLink, name_match, is_owners: false });
     for moved in [&file, &directory] {
         let item = moved.local_item_id;
         for mode in [RenameMode::Replace, RenameMode::NoReplace] {

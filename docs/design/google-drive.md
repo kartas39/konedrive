@@ -513,9 +513,10 @@ columns are added; nothing is lost.
 
 A store of version 34 has OneDrive's rows only, so its folded names are right as they are.
 
-Version 36 adds nothing to the columns: the index of web links by their directory, and the triggers
-that let the cloud have items below a file. A store of 35 or before that holds a OneNote notebook
-asks for one full listing, which makes it a web link (cloud-services.md §6.4.1).
+Version 36 gives a Google Drive store what it gives every store: the index of web links by their
+directory, the triggers that let the cloud have items below a file (cloud-services.md §6.4.1), and
+the columns and the table of the shortcuts to shared folders, empty in it (shared-folders.md §3.3).
+No listing is asked for.
 
 ### 7.2 `config.toml`
 

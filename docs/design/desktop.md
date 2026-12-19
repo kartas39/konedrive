@@ -41,7 +41,7 @@ the call's failure, and is not taken for sent: what it held goes with the next c
 
 | Kind | Properties | Sent |
 |---|---|---|
-| coalesced | counters, `Conflicts.Count`, busy `Transfers` ones | at most every 250 ms |
+| coalesced | counters, `Conflicts.Count`, busy `Transfers` ones, `Folder.SharedFolders` | at most every 250 ms |
 | at once | state, `Path`, `Source`, errors, pause, hold, `Writable`, `LiveChanges`, `Overall`, `SyncReason`, `Trouble`, `Thumbnails`, `FreeSpaceReserve`, `IgnorePatterns`; every `Account` property; every `Accounts` property that changes | on change; a new `Overall` or `SyncReason` after pending counters |
 
 So a drive of many items cannot flood the bus, and a reason never arrives before its count.
@@ -84,7 +84,7 @@ decides it (`crates/k1drived/src/status/overall.rs`), and the first row that hol
 | `warning` | `conflicts` | Conflict copies are listed |
 | `warning` | `quota-full` | OneDrive is full |
 | `warning` | `too-big` | Files are too big for the space left |
-| `warning` | `blocked` | Changes cannot be uploaded |
+| `warning` | `blocked` | Changes made here wait for the person: they cannot be uploaded, or were removed in a shared folder and wait for an answer |
 | `paused` | `paused` | The user paused the account |
 | `paused` | `held-back` | The account holds back by itself |
 | `paused` | `throttled` | OneDrive asked to wait |
@@ -103,6 +103,16 @@ is doing, under whatever reason `Overall` says. It is the first of `paused`, `he
 `throttled`, `listing`, `transferring` and `up-to-date` that holds, in the order above, and empty
 while the folder does not run (the six rows before `conflicts`). The same rules decide it
 (`overall::sync_reason`), and it is sent the moment it changes, as `Overall` is.
+
+`Folder.SharedFolders` lists the folders shared with the account that the folder shows: each one's
+path, owner, access (`write`, `read`, `unknown`) and state (`syncing`, `unreachable`,
+`not-granted`, `changes-not-listed`). A shared folder's trouble is its own, not the account's:
+`Overall` does not count it ([shared-folders.md](shared-folders.md) §4).
+
+`UploadQueue.RemovalsToConfirm` lists what was removed here in shared folders and waits for the
+person's answer, by shared folder: its path and how many items. `DeleteRemoved(path)` and
+`RestoreRemoved(path)` answer for all that waits in one then
+([shared-folders.md](shared-folders.md) §3.11).
 
 ### 2.3 `Files`
 
@@ -194,6 +204,7 @@ What a code means to a person is written once, in English, in the crate `k1drive
 | `reasons` | `Reason`: why a change is not uploaded |
 | `waits` | `WaitsFor`: what keeps an item here |
 | `skipped` | `Folder.Skipped()`: why an item is not shown |
+| `shared_folders` | `Folder.SharedFolders`' access and state, and what `sync state` says of an item in one |
 | `files` | `Refusal`, for each file operation |
 | `menu` | `Files.Menu`'s `free-up-why` |
 | `service` | No code: the service not running, and a start of it |
@@ -320,6 +331,12 @@ window's card, as a change of app registration does, until `AllFilesConsent` rea
 it waits, Change… and Two-way sync wait too, and either of them asked for gives it up. `k1drivectl
 account consent` is its command (§3); nothing else of it is shown on the command line.
 
+**Folders shared with the account.** Status has a group "Shared With You" while the account
+syncs and the folder shows one: each by its name, "Shared by <owner> · Can edit" or "Can view",
+and what keeps it from syncing. Issues lists those that cannot sync under "Shared Folders That
+Can't Sync", with what to do; a folder that needs the consent to reach all files names Allow
+Access… on Account Settings. Both read `Folder.SharedFolders`.
+
 **Versions.** The sidebar shows the window's version and commit, and says to restart the service
 when the daemon's `Version` or `Commit` differ: it names the daemon's version, or its commit when
 only that differs, as between two builds of `main` ([releasing.md](../releasing.md#the-version)).
@@ -391,13 +408,17 @@ the hint `desktop-entry=io.github.kartas39.K1Drive`, so the desktop's settings c
 | `conflict` | A conflict copy was made |
 | `notRemovedHere`, `nameTaken` | OneDrive holds what the folder cannot show (F299, F304) |
 | `throttled` | A file was refused during OneDrive's wait |
+| `removalsWait` | What was removed in a shared folder waits for an answer, which its buttons give |
 | `newerRelease` | A newer release is out |
 
-An event is chosen by its kind and its code, never its wording: `diskFull` is a `failed` event
-whose code is `no-disk-space`. The first is sent at once, and the rest within
-10 s become one summary. With several accounts, the title names the account. A click opens the
-window where the event is dealt with (`Notice.section`). With the app quit, nothing notifies, and
-nothing is told later.
+An event is chosen by its kind and its code, never its wording: `diskFull` is a `failed` event whose
+code is `no-disk-space`. The first is sent at once, and the rest within 10 s become one summary.
+With several accounts, the title names the account. A click opens the window where the event is
+dealt with (`Notice.section`). `removalsWait` is a question, not an event (`removals_notice`): one
+notice for each shared folder, which stands until it is answered, follows the count and closes by
+itself ([shared-folders.md](shared-folders.md) §3.11). With the app quit, nothing notifies, and
+nothing is told later; the questions still shown are closed with it, and asked again at its next
+start.
 
 ## 7. Download and upload progress in Plasma
 
@@ -464,6 +485,10 @@ tested never to open a file in the folder (`dolphin/tests/noopentest.cpp`).
 The overlay plugin reads attributes by name with `lstat` and `lgetxattr`, and never opens anything
 (`dolphin/src/filestate.cpp`). The mount answers them from the item's row ([mount.md](mount.md)
 §4). The upload mark `user.k1drive.sync` decides alone when it is there.
+
+A folder shared with the account carries `emblem-shared` beside its own emblem, from
+`user.k1drive.shared` on its shortcut's directory, and `emblem-readonly` too when that says
+`read`. The mount announces the directory when its access changes, so the emblems follow.
 
 | `user.k1drive.sync` | Emblem |
 |---|---|

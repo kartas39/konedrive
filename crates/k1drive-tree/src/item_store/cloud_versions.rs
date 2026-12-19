@@ -27,7 +27,10 @@
 //!    asks of it; a file's is the parent of the file's inside, and a row nothing here knows
 //!    of takes the kind the page says (`listed_change`). No index asks for one item per
 //!    name in the cloud, so two rows may say one place between two statements and between
-//!    two pages, and a directory may be below what is below it.
+//!    two pages, and a directory may be below what is below it. With a shortcut's row, the
+//!    folder it points to is the shortcut's: a row another shortcut's listing made of that
+//!    folder says from then on that it is shown at the shortcut, and what is in it is in the
+//!    shortcut (`give_target_to_shortcut`).
 //! 4. Every item the page says is gone, after all of the above: its row has no cloud
 //!    version from then on, and neither has what the rows say the cloud has below it, which
 //!    a listing does not always name. What the same page moved out of a directory is not
@@ -106,9 +109,14 @@ use std::ffi::OsString;
 use rusqlite::Transaction;
 
 use super::bindings::{bind_root, make_cloud_item};
-use super::item_row::{clear_cloud_version, clear_cloud_versions_below, clear_cloud_versions_unseen, delete_rows_of_binding_alone, find_bound_item, is_parent_here_or_agreed, list_left_below_in_cloud, set_cloud_item_tag, set_cloud_version, shown_cloud_version, CloudVersionFacts};
+use super::item_pins::forget_pin_of_binding;
+use super::item_row::{
+    clear_cloud_version, clear_cloud_versions_below, clear_cloud_versions_unseen, delete_rows_of_binding_alone, find_bound_item, find_item, find_listing_root, find_listing_root_within, is_parent_here_or_agreed, list_children_in_cloud, list_left_below_in_cloud, list_shortcuts, move_children_in_cloud,
+    set_cloud_item_tag, set_cloud_version, set_placement, shown_cloud_version, CloudVersionFacts,
+};
+use crate::listing_root::{ListingRoot, Shortcut};
 use super::{refuse, ItemStore};
-use crate::model::{ChangePageEnd, CloudChange, CloudItemId, CloudItemKind, CloudItemReference, CloudItemState, ContentVersion, DriveId, Item, ItemKind, ItemPlace, ItemVersion, LocalItemId};
+use crate::model::{ChangePageEnd, CloudChange, CloudItemId, CloudItemKind, CloudItemReference, CloudItemState, ContentVersion, DriveId, Item, ItemKind, ItemPlace, ItemVersion, LocalItemId, Placement, SkipReason};
 use crate::{meta, TreeError};
 
 /// What the cloud confirmed of an item to a step, written into its row; the count of
@@ -128,6 +136,8 @@ pub(super) use confirmed_cloud_version::{confirm_cloud_version, read_confirmatio
 pub use listed_change::{ListedChangeOutcome, ListedChangeRefusal};
 use listed_change::{decide_listed_item, decide_listed_removal, decide_listed_root, fit_to_kind_of_row, is_listed_parent_outdated, ListedItem};
 pub use listing_under_way::{ListingId, ListingKind, ListingUnderWay};
+pub(crate) use listing_under_way::find_change_cursor;
+pub(super) use listing_under_way::list_roots_under_way;
 use listing_under_way::{decide_page_end, LeftToReadAgain, PageEnd, PageProgress};
 
 impl ItemStore<'_> {
@@ -217,14 +227,23 @@ pub fn name_in_store_of(state: &CloudItemState) -> OsString {
 
 /// What a listing says the cloud has of an item, in the store's own types. A time the cloud
 /// gave is whole seconds; a file it gives no hash for is told by its content tag alone.
-fn listed_item_of(state: &CloudItemState) -> ListedItem {
+///
+/// A shortcut to a folder of `own_drive`, the account's, is one the folder does not show, whatever
+/// drive it is in (`docs/design/shared-folders.md` §3.3): its target is not kept, so it has no
+/// listing, and the folder it points to is where the account has it and nowhere else.
+fn listed_item_of(state: &CloudItemState, own_drive: &DriveId) -> ListedItem {
     let kind = item_kind_of(state.kind);
     let file_content = state.content.as_ref().filter(|_| kind == ItemKind::File);
     let content = file_content.map(|content| ContentVersion::Hashed { size: content.size, mtime: content.mtime, mtime_nsec: 0, hash: content.hash.clone(), content_tag: content.content_tag.clone() });
     let mime = file_content.and_then(|content| content.mime.clone());
     let parent_id = state.parent.as_ref().map(|parent| parent.item_id.as_str().to_owned()).unwrap_or_default();
     let web_link_extension = state.web_link_extension.clone().filter(|_| kind == ItemKind::File);
-    ListedItem { item_id: state.item.item_id.as_str().to_owned(), parent_id, kind, name: name_in_store_of(state), content, item_tag: state.item_tag.clone(), mime, placement: state.placement, web_link_extension }
+    let target = state.shortcut_target.clone().filter(|_| kind == ItemKind::Directory);
+    let (placement, shortcut_target) = match target {
+        Some(target) if target.drive_id == *own_drive => (Placement::Skipped(SkipReason::Shared), None),
+        target => (state.placement, target),
+    };
+    ListedItem { item_id: state.item.item_id.as_str().to_owned(), parent_id, kind, name: name_in_store_of(state), content, item_tag: state.item_tag.clone(), mime, placement, web_link_extension, shortcut_target }
 }
 
 /// The row of `item` says the cloud has what `listed` says: a change that was decided to be
@@ -232,8 +251,8 @@ fn listed_item_of(state: &CloudItemState) -> ListedItem {
 /// one that is not there is made here, with the binding and the kind alone, the parent's
 /// first, so that a parent has its row before its child whichever the page names first. The
 /// kind of a parent no page named yet is a directory's by a guess.
-/// `seen_in_full_listing`: the id of the full listing under way, when one is.
-fn write_listed_item(tx: &Transaction<'_>, listed: &ListedItem, row: Option<&Item>, parent_row: Option<&Item>, drive_id: &DriveId, seen_in_full_listing: Option<u64>) -> Result<(), TreeError> {
+/// `seen_in_full_listing`: the id of the full listing under way, when one is. Answers the row.
+fn write_listed_item(tx: &Transaction<'_>, listed: &ListedItem, row: Option<&Item>, parent_row: Option<&Item>, drive_id: &DriveId, seen_in_full_listing: Option<u64>) -> Result<LocalItemId, TreeError> {
     let reference = |item_id: &str| CloudItemReference { drive_id: drive_id.clone(), item_id: CloudItemId::new(item_id) };
     let directory = match parent_row {
         Some(parent_row) => parent_row.local_item_id,
@@ -243,6 +262,11 @@ fn write_listed_item(tx: &Transaction<'_>, listed: &ListedItem, row: Option<&Ite
         Some(row) => row.local_item_id,
         None => make_cloud_item(tx, &reference(&listed.item_id), listed.kind)?,
     };
+    // A shortcut that points elsewhere, or nowhere any more, has none of what its rows below
+    // say of the folder it pointed to; its listing goes with its target (`shortcut_listings`).
+    if row.is_some_and(|row| row.shortcut_target.is_some() && row.shortcut_target != listed.shortcut_target) {
+        clear_cloud_versions_below(tx, item)?;
+    }
     let listed_version = ItemVersion { place: Some(ItemPlace { parent_local_item_id: directory, name: listed.name.clone() }), content: listed.content.clone() };
     let (cloud, duplicate_number) = shown_cloud_version(row, &listed_version, listed.web_link_extension.as_deref());
     let Some(place) = cloud.place.clone() else { return Err(refuse(format!("the item {:?} is listed with no place", listed.item_id))) };
@@ -262,8 +286,28 @@ fn write_listed_item(tx: &Transaction<'_>, listed: &ListedItem, row: Option<&Ite
         Some(ContentVersion::ChangedHere { .. }) | None => None,
     };
     forget_mismatched_item_listed_changed(tx, &reference(&listed.item_id), content_tag, listed.item_tag.as_ref())?;
-    let facts = CloudVersionFacts { item_tag: listed.item_tag.as_ref(), mime: listed.mime.as_deref(), duplicate_number, web_link_extension: listed.web_link_extension.as_deref() };
-    set_cloud_version(tx, item, listed.kind, &cloud, facts, listed.placement, seen_in_full_listing)
+    let facts = CloudVersionFacts { item_tag: listed.item_tag.as_ref(), mime: listed.mime.as_deref(), duplicate_number, web_link_extension: listed.web_link_extension.as_deref(), shortcut_target: listed.shortcut_target.as_ref() };
+    set_cloud_version(tx, item, listed.kind, &cloud, facts, listed.placement, seen_in_full_listing)?;
+    Ok(item)
+}
+
+/// The folder `target` of another drive is shown at `shortcut` from now on, the row of a shortcut
+/// that points to it (`docs/design/shared-folders.md` §3.3). A row it has, which the listing of a
+/// shortcut to a folder above it made before this one came, says so
+/// ([`Item::is_shown_at_shortcut`]) and loses its pin, and what the rows say the cloud has in it is
+/// in the shortcut, where the shortcut's listing has it. The folder then moves what it shows of it
+/// there, and takes the directory away.
+fn give_target_to_shortcut(tx: &Transaction<'_>, shortcut: LocalItemId, target: &CloudItemReference) -> Result<(), TreeError> {
+    let Some(directory) = find_bound_item(tx, target)?.filter(|row| row.cloud.is_some()).map(|row| row.local_item_id) else { return Ok(()) };
+    // A temporary name a step remembered of an item is of the directory it was in.
+    for child in list_children_in_cloud(tx, directory)? {
+        if let Some(place) = child.cloud.and_then(|cloud| cloud.place) {
+            forget_temporary_name_unless_at(tx, child.local_item_id, &ItemPlace { parent_local_item_id: shortcut, name: place.name })?;
+        }
+    }
+    move_children_in_cloud(tx, directory, shortcut)?;
+    forget_pin_of_binding(tx, target)?;
+    set_placement(tx, directory, Placement::Skipped(SkipReason::ShownAtShortcut))
 }
 
 /// [`ItemStore::write_listed_changes`], inside the caller's transaction, which is dropped
@@ -271,10 +315,12 @@ fn write_listed_item(tx: &Transaction<'_>, listed: &ListedItem, row: Option<&Ite
 /// ([`CloudChange`] and its item's state): each is taken apart here into the item's id, its
 /// kind, its version, item tag and placement.
 pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, changes: &[CloudChange], fetch_began_at_count: u64, page_end: &ChangePageEnd) -> Result<ListedPageOutcome, TreeError> {
-    let Some(drive_id) = meta::get(tx, meta::DRIVE_ID)?.and_then(DriveId::new) else {
+    let Some(own_drive) = meta::get(tx, meta::DRIVE_ID)?.and_then(DriveId::new) else {
         return Err(refuse("the store does not know its drive: a listing is not written".to_owned()));
     };
     let listing = ListingUnderWay::find_of_page(tx, listing, fetch_began_at_count)?;
+    let page_root = PageRoot::of(tx, listing.root, own_drive.clone())?;
+    let drive_id = page_root.drive_id.clone();
     let full_listing = listing.full_listing().map(ListingId::as_u64);
     // The row that has an item id of the cloud: none has the empty text for one.
     let find_row = |item_id: &str| -> Result<Option<Item>, TreeError> {
@@ -282,6 +328,13 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
             return Ok(None);
         }
         find_bound_item(tx, &CloudItemReference { drive_id: drive_id.clone(), item_id: CloudItemId::new(item_id) })
+    };
+    // The row of the directory an item is said to be in: a shortcut's own for its target.
+    let find_directory_row = |item_id: &str| -> Result<Option<Item>, TreeError> {
+        match page_root.shortcut_of_target(item_id) {
+            Some(shortcut) => find_item(tx, shortcut),
+            None => find_row(item_id),
+        }
     };
 
     let left = |items: &[CloudItemId]| if items.is_empty() { LeftToReadAgain::Nothing } else { LeftToReadAgain::Something };
@@ -298,7 +351,10 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
     for (at, change) in counted() {
         let CloudChange::Root(listed_root) = change else { continue };
         let root_id = listed_root.item.item_id.as_str();
-        outcomes[at] = decide_listed_root(root_id, find_row(root_id)?.as_ref());
+        outcomes[at] = match page_root.shortcut {
+            Some(_) => ListedChangeOutcome::Refused(ListedChangeRefusal::RootOutsideTarget),
+            None => decide_listed_root(root_id, find_row(root_id)?.as_ref()),
+        };
         match outcomes[at] {
             ListedChangeOutcome::Written => {
                 bind_root(tx, &CloudItemReference { drive_id: drive_id.clone(), item_id: listed_root.item.item_id.clone() })?;
@@ -308,19 +364,51 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
         }
     }
 
+    // The targets of the other shortcuts into the drive a shortcut's page lists: what is in
+    // them is theirs to list, whichever folder of the owner's holds them.
+    let other_targets: Vec<CloudItemId> = match &page_root.shortcut {
+        Some(own) => list_shortcuts(tx)?
+            .into_iter()
+            .filter(|other| other.target != own.target && other.target.drive_id == drive_id)
+            .map(|other| other.target.item_id)
+            .collect(),
+        None => Vec::new(),
+    };
     for (at, change) in counted() {
         let CloudChange::Present(listed_state) = change else { continue };
-        let listed = listed_item_of(listed_state);
-        let (row, parent_row) = (find_row(&listed.item_id)?, find_row(&listed.parent_id)?);
+        let listed = listed_item_of(listed_state, &own_drive);
+        // A shortcut's target is the shortcut's row, whose place is the drive's to say.
+        if page_root.shortcut_of_target(&listed.item_id).is_some() {
+            continue;
+        }
+        if page_root.shortcut.is_some() && listed_state.item.drive_id != drive_id {
+            outcomes[at] = ListedChangeOutcome::Refused(ListedChangeRefusal::OtherDrive);
+            tracing::warn!("what the listing of a shortcut says of the item {:?} of another drive is not written", listed.item_id);
+            continue;
+        }
+        let (row, parent_row) = (find_row(&listed.item_id)?, find_directory_row(&listed.parent_id)?);
+        if !other_targets.is_empty() && is_in_other_shortcut(tx, &listed, parent_row.as_ref(), &other_targets, listing.root)? {
+            continue;
+        }
         // Asked only of an item listed as another kind than its row.
         let is_parent_here_or_agreed = match &row {
             Some(row) if row.kind != listed.kind => is_parent_here_or_agreed(tx, row.local_item_id)?,
             _ => false,
         };
-        let listed = fit_to_kind_of_row(listed, row.as_ref(), is_parent_here_or_agreed);
+        let mut listed = fit_to_kind_of_row(listed, row.as_ref(), is_parent_here_or_agreed);
+        // What was shown at a shortcut that is gone stays so until a full listing of its root
+        // begins, which names what is in it too (`full_listing_request`).
+        if other_targets.iter().any(|target| target.as_str() == listed.item_id) || row.as_ref().is_some_and(Item::is_shown_at_shortcut) {
+            listed.placement = Placement::Skipped(SkipReason::ShownAtShortcut);
+        }
         outcomes[at] = decide_listed_item(&listed, row.as_ref(), parent_row.as_ref(), is_parent_here_or_agreed, fetch_began_at_count);
         match outcomes[at] {
-            ListedChangeOutcome::Written => write_listed_item(tx, &listed, row.as_ref(), parent_row.as_ref(), &drive_id, full_listing)?,
+            ListedChangeOutcome::Written => {
+                let item = write_listed_item(tx, &listed, row.as_ref(), parent_row.as_ref(), &drive_id, full_listing)?;
+                if let Some(target) = &listed.shortcut_target {
+                    give_target_to_shortcut(tx, item, target)?;
+                }
+            }
             ListedChangeOutcome::Outdated => {
                 outdated_items.push(CloudItemId::new(&listed.item_id));
                 // The directory it is said to be in, when that is what the page is older
@@ -336,7 +424,25 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
     for (at, change) in counted() {
         let CloudChange::Removed(item_id) = change else { continue };
         let item_id = item_id.as_str();
-        let row = find_row(item_id)?;
+        // A shortcut's target gone: what the rows say is in it goes, and the shortcut stays as
+        // the drive's listing has it (`docs/design/shared-folders.md` §3.4).
+        if let Some(shortcut) = page_root.shortcut_of_target(item_id) {
+            let left_below = list_left_below_in_cloud(tx, shortcut, fetch_began_at_count)?;
+            outcomes[at] = decide_listed_removal(item_id, None, fetch_began_at_count, left(&left_below));
+            match outcomes[at] {
+                ListedChangeOutcome::Written => clear_cloud_versions_below(tx, shortcut)?,
+                _ => {
+                    outdated_items.push(CloudItemId::new(item_id));
+                    outdated_items.extend(left_below);
+                }
+            }
+            continue;
+        }
+        // An item another shortcut lists now is not this listing's to take.
+        let row = match find_row(item_id)? {
+            Some(row) if !is_other_shortcut(find_listing_root(tx, row.local_item_id)?, listing.root) => Some(row),
+            Some(_) | None => None,
+        };
         // A removal takes what the rows say the cloud has below the item, which a listing
         // does not always name: it is written whole, or, when a row below is left to be
         // read again, not at all.
@@ -368,11 +474,11 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
     }
 
     // What ends the page: the link is written last, and only when nothing is left to read
-    // again. A full listing that ends takes what it did not see first; what was confirmed
-    // of that since the listing began is to be read again too.
+    // again. A full listing that ends takes what it did not see of its root first; what was
+    // confirmed of that since the listing began is to be read again too.
     let mut end = decide_page_end(listing.kind, page_end, PageProgress::Changes, left(&outdated_items));
     if let (PageEnd::FullListingSweeps, Some(full_listing)) = (end, full_listing) {
-        outdated_items.extend(clear_cloud_versions_unseen(tx, full_listing, listing.began_at_count)?);
+        outdated_items.extend(clear_cloud_versions_unseen(tx, listing.root, full_listing, listing.began_at_count)?);
         end = decide_page_end(listing.kind, page_end, PageProgress::ChangesAndSweep, left(&outdated_items));
     }
     // What the page and the sweep wrote that the cloud does not have is under no temporary
@@ -386,7 +492,7 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
         forget_taken_names_cloud_lacks(tx)?;
         give_duplicate_numbers(tx)?;
     }
-    delete_rows_of_binding_alone(tx, listing.binding_alone_left_after_count(end))?;
+    delete_rows_of_binding_alone(tx, listing.binding_alone_left_after_count(tx, end)?)?;
     listing.write_page_end(tx, end, page_end)?;
     let mut answered = HashSet::new();
     outdated_items.retain(|id| answered.insert(id.clone()));
@@ -394,6 +500,56 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
     // Each change of an item has the outcome of the last one of it.
     let changes = changes.iter().enumerate().map(|(at, change)| outcomes[last_change_of.get(change.item_id().as_str()).copied().unwrap_or(at)]).collect();
     Ok(ListedPageOutcome { changes, outdated_items })
+}
+
+/// Whether `listed`, said by the listing of `root`, a shortcut's, in the directory whose row is
+/// `parent_row`, is in another shortcut, whose listing has it, `other_targets` being the targets
+/// of the shortcuts into the same drive (`docs/design/shared-folders.md` §3.3): an item in such a
+/// target, or in a directory another root lists. No two listings then move the items of a folder
+/// between them. The target itself is in no shortcut: it is written where the owner has it, as a
+/// folder that is shown at its shortcut. Nor is a directory no listing has placed yet: the
+/// children named before it are written, as the page gives them.
+fn is_in_other_shortcut(tx: &Transaction<'_>, listed: &ListedItem, parent_row: Option<&Item>, other_targets: &[CloudItemId], root: ListingRoot) -> Result<bool, TreeError> {
+    if other_targets.iter().any(|target| target.as_str() == listed.parent_id) {
+        return Ok(true);
+    }
+    match parent_row {
+        Some(parent) => Ok(is_other_shortcut(find_listing_root_within(tx, parent.local_item_id)?, root)),
+        None => Ok(false),
+    }
+}
+
+/// Whether the root a walk up the rows ended at, `found`, is a shortcut other than the one
+/// `listed_root` is. The account's drive is none: a walk ends there too from a directory that no
+/// listing has placed yet.
+fn is_other_shortcut(found: ListingRoot, listed_root: ListingRoot) -> bool {
+    matches!(found, ListingRoot::Shortcut(_)) && found != listed_root
+}
+
+/// Where a page of a listing is written: the drive it lists, and for a shortcut's listing,
+/// the shortcut's row and its target.
+struct PageRoot {
+    drive_id: DriveId,
+    shortcut: Option<Shortcut>,
+}
+
+impl PageRoot {
+    /// The page root of a listing of `root`, in a store whose own drive is `own_drive`.
+    /// Refused for a shortcut's root whose row has no target: its listing went with it.
+    fn of(conn: &rusqlite::Connection, root: ListingRoot, own_drive: DriveId) -> Result<Self, TreeError> {
+        match root {
+            ListingRoot::Drive => Ok(Self { drive_id: own_drive, shortcut: None }),
+            ListingRoot::Shortcut(shortcut) => match find_item(conn, shortcut)?.and_then(|row| row.shortcut_target) {
+                Some(target) => Ok(Self { drive_id: target.drive_id.clone(), shortcut: Some(Shortcut { shortcut, target }) }),
+                None => Err(refuse(format!("item {shortcut} is no shortcut: its listing is not written"))),
+            },
+        }
+    }
+
+    /// The shortcut's row, when `item_id` is the target of the shortcut whose listing this is.
+    fn shortcut_of_target(&self, item_id: &str) -> Option<LocalItemId> {
+        self.shortcut.as_ref().filter(|shortcut| shortcut.target.item_id.as_str() == item_id).map(|shortcut| shortcut.shortcut)
+    }
 }
 
 #[cfg(test)]

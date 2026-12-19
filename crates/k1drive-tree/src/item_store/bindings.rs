@@ -19,8 +19,8 @@
 //! has that directory's binding.
 //!
 //! What is the cloud's goes with the binding, in every one of them: the cloud version, its
-//! item tag, the placement, the stamp of the last confirmation and the full listing that saw
-//! the item. An item that lets its binding go keeps none of it.
+//! item tag, the target of a shortcut, the placement, the stamp of the last confirmation and
+//! the full listing that saw the item. An item that lets its binding go keeps none of it.
 
 use rusqlite::{params, Connection, Transaction};
 
@@ -85,8 +85,9 @@ fn move_children_of_binding(conn: &Connection, from: LocalItemId, to: LocalItemI
 }
 
 /// What is the cloud's of `from` is `to`'s: the binding, the cloud version, its item tag, the
-/// MIME type of its content, its duplicate number and web link extension, the placement and
-/// the stamp. `from` keeps none of it.
+/// MIME type of its content, its duplicate number and web link extension, the target of a
+/// shortcut, the placement and the stamp. `from` keeps none of it. The listing of a shortcut's
+/// target is the row's, not the binding's (`shortcut_listings`): `to` is listed anew.
 fn move_cloud_side(from: &mut Item, to: &mut Item) {
     to.cloud_item = from.cloud_item.take();
     to.cloud = from.cloud.take();
@@ -94,6 +95,7 @@ fn move_cloud_side(from: &mut Item, to: &mut Item) {
     to.cloud_mime = from.cloud_mime.take();
     to.duplicate_number = from.duplicate_number.take();
     to.cloud_web_link_extension = from.cloud_web_link_extension.take();
+    to.shortcut_target = from.shortcut_target.take();
     to.placement = std::mem::replace(&mut from.placement, Placement::Placed);
     to.confirmed_at_count = std::mem::take(&mut from.confirmed_at_count);
 }
